@@ -2,8 +2,10 @@
 // grouped by area. A star's colour is its live state; tapping one zooms into it: what it does, its flow (when it has
 // one), its knobs as they really run, what watches it, the code and jobs underneath and the pages it shows on.
 // The one source is web/features.json, joined with live state by hub/featuremap.py (GET /api/map). Read-only.
+// Below the sky, every piece of data Beacon makes (task 2543): who makes it, where it is kept, and the pages that show
+// it, found in the code by the hub; a feed nothing reads is drawn unplugged, so data made for nobody shows at sight.
 import { $, ago, emptyState, h, num, s, signedOut, snap } from './shared.js';
-import { PAGES } from './nav-pages.js';
+import { GROUPS, PAGES } from './nav-pages.js';
 
 /** @type {any} */
 let data = null;
@@ -11,8 +13,11 @@ let data = null;
 let open = null;
 const phone = () => innerWidth <= 700;
 const STATE = {
-  ok: ['ok', 'Running'], bad: ['bad', 'Needs a look'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
+  ok: ['ok', 'Running'], bad: ['bad', 'A job fails or work is stuck'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
 };
+/** Under the name of a star in trouble: its colour in words, so the sky needs no legend (the hollow ones are named on their tile). */
+const SHORT = { bad: 'failing or stuck', warn: 'work piles up', missing: 'job is gone' };
+const TROUBLE = ['bad', 'warn', 'missing'];
 const pageOf = (part) => {
   const id = String(part).split('.')[0];
   return PAGES.find((p) => p.id === id) || (id === 'shell' ? { id, label: 'Every page', href: '' } : { id, label: id, href: '' });
@@ -32,6 +37,7 @@ async function load() {
 }
 
 function paint() {
+  data.feeds ??= [];  // a hub not restarted since web/ was pulled serves the map without its feeds: nothing is said about them
   const want = location.hash.slice(1);
   render(data.features.some((f) => f.id === want) ? want : null, false);
 }
@@ -41,7 +47,7 @@ function render(id, animate) {
   document.body.classList.toggle('map-zoomed', !!id);
   const view = $('view');
   if (!id) {
-    view.replaceChildren(hero(), sky());
+    view.replaceChildren(...[hero(), sky(), data.feeds.length ? feedsSec(data.feeds, 'all') : null].filter(Boolean));
     drawSky();
     history.replaceState(null, '', location.pathname);
     return;
@@ -59,7 +65,7 @@ function render(id, animate) {
 
 function hero() {
   const fs = data.features;
-  const bad = fs.filter((f) => ['bad', 'warn', 'missing'].includes(f.state)).length;
+  const bad = fs.filter((f) => TROUBLE.includes(f.state)).length;
   const blind = fs.filter((f) => f.state === 'unwatched').length;
   const tile = (n, label, tone) => h('div', { class: `map-stat ${tone}` }, h('b', {}, num(n)), h('span', {}, label));
   return h('header', { class: 'map-hero' },
@@ -69,9 +75,20 @@ function hero() {
       h('a', { href: '/map' }, 'Workflows'), '.'),
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
-      tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
-      tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
-      tile(data.mapped, 'drawn as a flow', 'accent')));
+      tile(bad, bad === 1 ? 'needs a look' : 'need a look', fs.some((f) => f.state === 'bad') ? 'bad' : bad ? 'warn' : 'ok'),
+      h('div', { class: 'map-stat plain' }, h('b', {}, num(blind)), h('span', {}, h('i', { class: 'map-hollow', 'aria-hidden': 'true' }), 'with no live check')),
+      tile(data.mapped, 'drawn as a flow', 'accent'),
+      data.feeds.length ? h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
+        h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`)) : null),
+    look(fs.filter((f) => TROUBLE.includes(f.state))));
+}
+
+// The stars in trouble by name, one line per kind of trouble, so the red number is one tap from what it means.
+function look(fs) {
+  const kinds = TROUBLE.map((k) => [k, fs.filter((f) => f.state === k)]).filter(([, list]) => list.length);
+  return kinds.length ? h('div', { class: 'map-look' }, kinds.map(([k, list]) => h('div', { class: `map-look-k ${STATE[k][0]}` },
+    h('b', {}, STATE[k][1]),
+    list.map((f) => h('button', { type: 'button', class: 'map-look-b', onclick: () => render(f.id, true) }, f.title))))) : null;
 }
 
 function sky() {
@@ -88,57 +105,63 @@ function drawSky() {
   const areas = data.areas;
   const ph = phone();
   const cols = ph ? 1 : 3;
-  const rowH = ph ? 170 : 320;
-  el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
   /** @type {DOMRect[]} */
   const taken = [];
   let low = 0;
+  let top = 0;
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
-    const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
-    const cy = ph ? Math.max(ai * rowH, low + 6) + rowH / 2 : Math.floor(ai / cols) * rowH + rowH / 2 + 15;  // a phone's group starts below the last name
-    const label = h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label);
+    if (ai % cols === 0) top = low + 22;  // a row starts under the last name of the row above, however many stars that had
+    const cx = (ai % cols + 0.5) / cols * W;
+    const label = h('div', { class: 'map-area', style: `left:${cx}px;top:${top + 8}px` }, a.label);
     el.append(label);
     taken.push(label.getBoundingClientRect());
     let prev = null;
     fs.forEach((f, i) => {
-      let x; let y;
-      if (ph) {
-        const per = Math.ceil(fs.length / 2);
-        x = 48 + (Math.floor(i / 2) + (i % 2) * 0.5) / Math.max(per - 0.5, 1) * (W - 96);
-        y = cy - rowH / 2 + (i % 2 ? 118 : 62);
-      } else {
-        const ang = i / fs.length * Math.PI * 2 + ai * 0.9;
-        x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
-        y = cy + Math.sin(ang) * 92;
-      }
+      const rows = ph || fs.length > RING_MAX;  // too many for a ring: their names would lie on each other
+      const at = rows ? inRow(i, fs.length, W / cols) : onRing(i, fs.length, W / cols, ai);
+      const x = cx + at[0];
+      let y = top + 42 + at[1];
       const [tone] = STATE[f.state] || STATE.unwatched;
       const star = h('button', {
         class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
         'aria-label': `${f.title}: ${(STATE[f.state] || STATE.unwatched)[1]}`,
         onclick: () => zoom(star, f.id),
-      }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title));
+      }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title, SHORT[f.state] ? h('small', {}, SHORT[f.state]) : null));
       el.append(star);
       y += clear(star, taken, y);
-      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      if (prev && !(rows && i % 3 === 0)) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
       prev = [x, y];
       low = Math.max(low, y + star.offsetHeight);
     });
   });
-  el.style.height = `${Math.max(low + 10, Number.parseFloat(el.style.height))}px`;
+  el.style.height = `${low + 22}px`;
 }
+
+// Where star i of n sits under its area's name, from the area's middle: three to a row, or on a ring as tall as it has stars.
+const RING_MAX = 8;
+const inRow = (i, n, w) => {
+  const across = Math.min(3, n - Math.floor(i / 3) * 3);
+  return [((i % 3 + 0.5) / across - 0.5) * w, Math.floor(i / 3) * 78 + (i % 3 === 1 ? 12 : 0)];
+};
+const onRing = (i, n, w, turn) => {
+  if (n === 1) return [0, 0];
+  const ry = n < 4 ? 34 : 92, ang = i / n * Math.PI * 2 + (n < 4 ? 0.35 : turn * 0.9);
+  return [Math.cos(ang) * Math.min(w * 0.34, 125), ry + Math.sin(ang) * ry];
+};
 
 /** Move a star down until its name touches no other name; returns by how much.
  * @param {HTMLElement} star @param {DOMRect[]} taken the names already placed @param {number} y */
 function clear(star, taken, y) {
   const name = /** @type {HTMLElement} */ (star.querySelector('b'));
   const at = name.getBoundingClientRect();
+  const dot = star.classList.contains('lit') ? 34 : 20;  // how far the star reaches above its name, a lit one's ring too
   let down = 0;
   /** @param {DOMRect} o */
-  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - 20 < o.bottom && at.bottom + down > o.top - 2;
-  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + 21;
+  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - dot < o.bottom && at.bottom + down > o.top - 2;
+  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + dot + 1;
   star.style.top = `${y + down}px`;
-  taken.push(new DOMRect(at.x, at.y + down, at.width, at.height));
+  taken.push(new DOMRect(at.x, at.y + down - dot + 6, at.width, at.height + dot - 6));  // with its star, so no later name lands on that
   return down;
 }
 
@@ -172,6 +195,7 @@ function detail(f) {
       f.flow ? h('p', { class: 'map-hint' }, 'Moving dots: work flowing now. A grey dashed line: nothing flowing. Red: where work piles up.') : null),
     live ? knobs(live) : null,
     watched(f),
+    f.feeds?.length && data.feeds.length ? feedsSec(data.feeds.filter((x) => f.feeds.includes(x.id)), 'one') : null,
     under(f));
 }
 
@@ -251,6 +275,53 @@ function under(f) {
       h('div', { class: 'map-code' }, ...f.code.map((c) => h('code', {}, c)), ...f.jobs.map((j) => h('code', { class: 'job' }, `⏱ ${j}`)))),
     pages.length ? h('div', { class: 'map-where' }, h('span', { class: 'map-where-l' }, 'Shows on'),
       ...pages.map((p) => p.href ? h('a', { href: p.href }, p.label) : h('span', {}, p.label))) : null);
+}
+
+// ------------------------------------------------------------------ the data feeds
+
+const PEN = { stroke: 'currentColor', 'stroke-width': '2', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+const FEED = {
+  ok: ['ok', ''], agents: ['warn', 'Only agents read it: no page shows it'], unplugged: ['bad', 'Plugged into nothing'],
+};
+const OUTSIDE = { wall: '📺', desk: '🎛️', labs: '🧪', shell: '🧭' };
+
+/** A page chip: the page's own nav icon, its name, a link when it lives in Beacon. */
+function pageChip(v) {
+  const page = PAGES.find((p) => p.id === v.id);
+  const g = page && GROUPS.find((x) => x.key === page.group);
+  const ic = OUTSIDE[v.id] ? h('span', { 'aria-hidden': 'true' }, OUTSIDE[v.id])
+    : g ? s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('g', { ...PEN, html: g.icon })) : h('span', { 'aria-hidden': 'true' }, '📄');
+  const href = v.href || page?.href || '';
+  return href ? h('a', { class: 'map-chip', href }, ic, v.label) : h('span', { class: 'map-chip' }, ic, v.label);
+}
+
+function feedRow(fd, where) {
+  const [tone, word] = FEED[fd.state] || FEED.unplugged;
+  const maker = data.features.find((x) => x.id === fd.from);
+  const to = fd.views.length ? fd.views.map(pageChip)
+    : [h('span', { class: `map-plug ${tone}` }, h('i', { 'aria-hidden': 'true' }), word)];
+  if (fd.views.length === 0 && fd.agents.length) to.push(h('small', { class: 'map-feed-who' }, `agents that read it: ${fd.agents.join(', ')}`));
+  return h('div', { class: `map-feed glass ${tone}` },
+    where === 'all' && maker ? h('button', { class: 'map-feed-from', type: 'button', onclick: () => render(maker.id, true) },
+      h('i', { class: `map-dot ${(STATE[maker.state] || STATE.unwatched)[0]}`, 'aria-hidden': 'true' }), maker.title) : null,
+    h('div', { class: 'map-feed-t' },
+      h('b', {}, fd.title),
+      h('small', {}, fd.what),
+      h('span', { class: 'map-feed-kept' }, fd.stored === 'memory' ? '🧠 kept in memory' : `🗄️ ${fd.tables.length} table${fd.tables.length === 1 ? '' : 's'}`)),
+    h('span', { class: 'map-feed-arrow', 'aria-hidden': 'true' }, '→'),
+    h('div', { class: 'map-feed-to' }, ...to));
+}
+
+function feedsSec(feeds, where) {
+  const order = { unplugged: 0, agents: 1, ok: 2 };
+  const rows = [...feeds].sort((a, b) => order[a.state] - order[b.state]);
+  const off = feeds.filter((x) => x.state !== 'ok').length;
+  return h('section', { class: 'map-sec', id: where === 'all' ? 'feeds' : null },
+    h('h3', {}, where === 'all' ? '🔌 Data Beacon makes, and where it shows' : '🔌 Data it makes'),
+    where === 'all' ? h('p', { class: 'map-note map-feeds-lede' }, off
+      ? `${off} of ${feeds.length} feeds reach no page. Who reads each one is found in the code itself, not written down.`
+      : `Every one of the ${feeds.length} feeds reaches a page. Who reads each one is found in the code itself.`) : null,
+    h('div', { class: 'map-feeds' }, ...rows.map((fd) => feedRow(fd, where))));
 }
 
 // ------------------------------------------------------------------ the flow

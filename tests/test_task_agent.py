@@ -1,6 +1,8 @@
 """The task agent (client/task-agent) against a real hub, with a stub in place of Claude Code."""
+import contextlib
 import datetime
 import importlib.machinery
+import io
 import json
 import importlib.util
 import os
@@ -8,6 +10,7 @@ os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.pa
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 import subprocess
 import sys
+import threading
 import time
 import tempfile
 import unittest
@@ -55,7 +58,14 @@ if os.environ.get('STUB_WRITES'):  # a Studio write the gate logged during the r
         now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
         f.write(now + '\tstudio-gate\texecute_luau(Server)\n')  # the repro's ClaudeAgentPlay mark: gone with the Play
         f.write(now + '\tstudio-gate\tgame.ServerScriptService.Digger\n')
-if mode == 'hang':
+if mode == 'later':
+    subprocess.run([cli, 'handoff', tid, 'read the night run', '--at', '2999-01-02T06:00'], check=True, stdout=sys.stderr)
+if mode == 'later-body':
+    subprocess.run([cli, 'set', tid, 'body=Not before: 2999-01-02'], check=True, stdout=sys.stderr)
+if mode == 'half':
+    with open('half.txt', 'w') as f:
+        f.write('half done')
+if mode in ('hang', 'half'):
     import time
     time.sleep(30)
 if mode == 'crash':
@@ -79,7 +89,9 @@ PROVEN = {'reproduced_without_fix': True, 'criteria': [{'line': 'Klíč po reset
 
 GH_STUB = r'''#!/bin/sh
 echo "$@" >> "$STUB_GH_LOG"
-[ "$1 $2" = "pr merge" ] && echo MERGED > "$STUB_GH_LOG.merged"
+[ "$1 $2" = "pr merge" ] && [ -n "$STUB_GH_REFUSE" ] && { echo "$STUB_GH_REFUSE" >&2; exit 1; }
+[ "$1 $2" = "pr merge" ] && [ "${STUB_GH_EXIT:-0}" = 0 ] && echo MERGED > "$STUB_GH_LOG.merged"
+[ "$1 $2 $5" = "pr view headRefOid" ] && { echo '{"headRefOid": "abc123"}'; exit 0; }
 run="{\"__typename\": \"CheckRun\", \"name\": \"ci\", \"status\": \"${STUB_GH_RUN:-COMPLETED}\""
 [ "$1 $2 $5" = "pr view statusCheckRollup" ] && {
   echo "{\"statusCheckRollup\": [$run, \"conclusion\": \"${STUB_GH_CHECK:-SUCCESS}\"}]}"; exit 0; }
@@ -142,8 +154,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_SOCK_DIR=os.path.join(self.dir.name, 'socks'))
         for k in [k for k in os.environ if k.startswith('TASK_AGENT_') and k not in self.env]:
             self.env[k] = os.environ.pop(k)  # a worker's settings (a run inside a live worker) never reach the tests
-        for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
-                  'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
+        for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_GH_REFUSE',
+                  'STUB_REVIEW', 'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
                   'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'STUB_LESSON'):
             os.environ.pop(k, None)
         loader = importlib.machinery.SourceFileLoader('task_agent', os.path.join(ROOT, 'client', 'task-agent'))
@@ -188,6 +200,229 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                 p.wait(timeout=60)
         picked = [sum(c['text'].startswith('🤖 Picked up') for c in self.tasks.get(i)['comments']) for i in ids]
         self.assertEqual(picked, [1] * len(ids))
+
+    def git_project(self, name='web'):
+        """A project folder with an origin, as the agent finds them."""
+        repo, bare = os.path.join(self.dir.name, name), os.path.join(self.dir.name, name + '.git')
+        for args in (['init', '-q', '--bare', '-b', 'main', bare], ['clone', '-q', bare, repo]):
+            subprocess.run(['git', *args], check=True, capture_output=True)
+        for args in (['checkout', '-q', '-B', 'main'],
+                     ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'start'],
+                     ['push', '-q', 'origin', 'main'], ['remote', 'set-head', 'origin', 'main']):
+            subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True)
+        return repo
+
+    def again(self, t):
+        self.tasks.update(t['id'], {'status': 'todo', 'tags': ['claude']})
+        self.agent.work(self.tasks.get(t['id']))
+        with open(self.seen) as f:
+            return json.load(f)
+
+    def chats_of(self, size):
+        """The stub writes no transcript: a chat it was started with counts as one of `size` tokens."""
+        def wrote(home, sid):
+            with contextlib.suppress(OSError), open(self.seen) as f:
+                return time.time() if sid in f.read() else None
+        self.agent.transcript_mtime = wrote
+        self.agent.cli.session_size = lambda sid=None: (size, 0.0)
+
+    def cut_short(self, size=250_000):
+        """A run on a repo's task stopped at its time limit with unsaved work in its worktree."""
+        self.git_project()
+        self.agent.spoke_since = lambda sid, at: True
+        self.chats_of(size)
+        t = self.hand('Long job', 'half', project='web', body='## Done-test\n- it works')
+        self.agent.TIMEOUT = 2
+        self.agent.work(t)
+        with open(self.seen) as f:
+            first = json.load(f)
+        self.assertIn('stopped after', self.tasks.get(t['id'])['comments'][-1]['text'])
+        os.environ['STUB_MODE'] = 'pr'
+        self.agent.TIMEOUT = 60
+        return t, first
+
+    def test_a_run_cut_short_goes_on_in_the_same_chat_and_folder(self):
+        t, first = self.cut_short()
+        second = self.again(t)
+        sid = first['argv'][first['argv'].index('--session-id') + 1]
+        self.assertEqual(second['argv'][second['argv'].index('--resume') + 1], sid)
+        self.assertEqual(second['cwd'], first['cwd'])
+        self.assertIn('do not start over', second['argv'][second['argv'].index('-p') + 1])
+        self.assertTrue(os.path.exists(os.path.join(first['cwd'], 'half.txt')))  # never cleaned away on the way
+        self.assertTrue(any('going on in the chat of its last run' in c['text'] for c in self.tasks.get(t['id'])['comments']))
+
+    def test_a_huge_chat_stays_behind_but_its_unsaved_work_does_not(self):
+        t, first = self.cut_short(size=700_000)
+        second = self.again(t)
+        self.assertNotIn('--resume', second['argv'])
+        self.assertEqual(second['cwd'], first['cwd'])
+        self.assertIn('an earlier run on this task worked in', second['argv'][second['argv'].index('-p') + 1])
+
+    def test_a_chat_he_has_open_is_left_alone_and_its_unsaved_work_is_named(self):
+        t, first = self.cut_short()
+        self.agent.cli.session_open = lambda sid, home: True
+        for _ in range(2):  # the second fresh run is told of it too
+            later = self.again(t)
+            self.assertNotIn('--resume', later['argv'])
+            self.assertNotEqual(later['cwd'], first['cwd'])
+            self.assertIn(f"left unsaved work in {first['cwd']}", later['argv'][later['argv'].index('-p') + 1])
+        self.assertTrue(os.path.exists(os.path.join(first['cwd'], 'half.txt')))
+
+    def test_every_folder_with_unsaved_work_is_named(self):
+        t, first = self.cut_short()
+        self.agent.cli.session_open = lambda sid, home: True
+        os.environ['STUB_MODE'], self.agent.TIMEOUT = 'half', 2
+        second = self.again(t)
+        os.environ['STUB_MODE'], self.agent.TIMEOUT = 'pr', 60
+        third = self.again(t)['argv']
+        self.assertIn(f"left unsaved work in {first['cwd']}, {second['cwd']}.", third[third.index('-p') + 1])
+
+    def test_a_killed_run_that_still_reads_as_working_goes_on(self):
+        t, first = self.cut_short()
+        real = self.agent.cli.call
+
+        def call(path, *a, **kw):  # the collector keeps a dead session "working" for minutes
+            out = real(path, *a, **kw)
+            for x in (out.get('sessions') or []) if isinstance(out, dict) else []:
+                x['state'] = 'working'
+            return out
+        self.agent.cli.call = call
+        self.assertEqual(self.again(t)['cwd'], first['cwd'])
+
+    def test_a_second_worker_neither_joins_nor_tidies_the_first_ones_run(self):
+        t, first = self.cut_short()
+        os.remove(self.seen)
+        with self.agent.only_one(t['id']) as mine:
+            self.assertTrue(mine)
+            self.tasks.update(t['id'], {'status': 'todo', 'tags': ['claude']})
+            self.assertEqual(self.agent.work(self.tasks.get(t['id'])), 0)
+        self.assertFalse(os.path.exists(self.seen))  # never started
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+        self.assertTrue(os.path.isdir(first['cwd']))
+
+    def test_a_clean_folder_of_an_earlier_run_stays_when_someone_took_the_task(self):
+        t, first = self.cut_short()
+        os.remove(os.path.join(first['cwd'], 'half.txt'))
+        self.agent.still_free = lambda tid: False
+        self.agent.work(self.tasks.get(t['id']))
+        self.assertTrue(os.path.isdir(first['cwd']))  # whoever took it may be working right there
+
+    def test_too_early_in_a_repo_goes_on_in_the_same_chat_without_a_branch(self):
+        self.git_project()
+        self.chats_of(50_000)
+        t = self.hand('Check the night run', 'later', project='web')
+        first = self.again(t)
+        self.assertFalse(os.path.isdir(first['cwd']))  # nothing in it: tidied
+        os.environ['STUB_MODE'] = 'pr'
+        second = self.again(t)
+        self.assertIn('--resume', second['argv'])
+        self.assertEqual(second['cwd'], first['cwd'])
+
+    def test_a_task_moved_to_another_project_starts_there(self):
+        self.chats_of(50_000)
+        t = self.hand('Look into it', 'later', project='personal')
+        self.again(t)
+        self.git_project()
+        self.tasks.update(t['id'], {'project': 'web'})
+        os.environ['STUB_MODE'] = 'pr'
+        second = self.again(t)
+        self.assertNotIn('--resume', second['argv'])
+        self.assertIn('task-', os.path.basename(second['cwd']))  # its own worktree, not the folder of live checkouts
+
+    def test_a_hand_off_whose_time_came_before_the_run_ended_still_counts(self):
+        t = self.hand('Check', 'later')
+        real = self.agent.cli.not_yet
+        self.agent.cli.not_yet = lambda body, now=None: real(body, '2999-06-01T00:00')
+        self.again(t)
+        now = self.tasks.get(t['id'])
+        self.assertEqual((now['status'], now['tags']), ('todo', ['claude']))
+        self.assertIn('goes on after 2999-01-02 06:00', now['comments'][-1]['text'])
+
+    def test_a_run_that_goes_on_counts_only_its_own_cost(self):
+        self.agent.transcript_cost = lambda home, sid: 5.0
+        self.assertEqual(self.agent.run_cost({'total_cost_usd': 4.0}, '', 's', 3.5), 1.5)  # 4.0 is the whole chat
+        self.assertEqual(self.agent.run_cost({'total_cost_usd': 4.0}, '', 's'), 4.0)
+
+    def test_a_chat_that_cannot_be_resumed_is_not_tried_again(self):
+        t, first = self.cut_short()
+        self.agent.spoke_since = lambda sid, at: False  # its transcript never moved
+        os.environ['STUB_MODE'] = 'crash'
+        self.assertIn('--resume', self.again(t)['argv'])
+        os.environ['STUB_MODE'] = 'pr'
+        third = self.again(t)
+        self.assertNotIn('--resume', third['argv'])
+        self.assertEqual(third['cwd'], first['cwd'])  # the work is still there
+
+    def test_a_tidied_folder_comes_back_on_its_branch(self):
+        repo = self.git_project()
+        self.agent.cli.session_size = lambda sid=None: (50_000, 0.0)
+        where = os.path.join(self.dir.name, 'work', 'task-7-1')
+        subprocess.run(['git', '-C', repo, 'worktree', 'add', '-q', '-b', 'fix/x', where], check=True, capture_output=True)
+        t = self.hand('Fix', 'pr', project='web')
+
+        def git(*a):
+            return subprocess.run(['git', '-C', where, *a], check=True, capture_output=True, text=True).stdout.strip()
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work')
+        git('push', '-q', 'origin', 'fix/x')
+        self.agent.gh_json = lambda args, env: []  # no merged PR
+        self.agent.keep_place(t['id'], {'sid': 's1', 'where': where, 'repo': repo, 'project': 'web', 'old': []})
+        self.assertIsNone(self.agent.tidy(where, repo))
+        self.assertFalse(os.path.isdir(where))
+        place = self.agent.last_place(t)
+        self.assertEqual((place['where'], place['chat']), (where, True))
+        self.assertEqual(git('branch', '--show-current'), 'fix/x')
+        self.agent.tidy(where, repo)
+        os.rename(repo + '.git', repo + '.away')
+        with self.assertRaises(self.agent.NoAnswer):  # GitHub away: the task waits, it never starts without its work
+            self.agent.last_place(t)
+        os.rename(repo + '.away', repo + '.git')
+        self.assertFalse(os.path.isdir(where))
+        self.assertTrue(self.agent.last_place(t)['chat'])
+        self.assertEqual(git('branch', '--show-current'), 'fix/x')
+        for ended in ('merged', 'deleted'):  # the chat goes on, its new work starts from the default branch
+            with self.subTest(ended):
+                self.agent.tidy(where, repo)
+                if ended == 'merged':
+                    self.agent.gh_json = lambda args, env: [{'number': 7}]
+                else:
+                    subprocess.run(['git', '-C', repo + '.git', 'branch', '-D', 'fix/x'], check=True, capture_output=True)
+                place = self.agent.last_place(t)
+                self.assertEqual((place['where'], place['chat']), (where, True))
+                self.assertEqual(git('branch', '--show-current'), '')
+                self.assertEqual(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
+
+    def test_too_early_keeps_the_task_queued_for_its_time(self):
+        for mode in ('later', 'later-body'):
+            with self.subTest(mode):
+                t = self.hand(f'Check the night run {mode}', mode)
+                self.agent.work(t)
+                now = self.tasks.get(t['id'])
+                self.assertEqual((now['status'], now['tags']), ('todo', ['claude']))
+                self.assertIn('Not before', now['body'])
+                said = now['comments'][-1]['text']
+                self.assertTrue(said.startswith('⏰ Set for later by the agent: it goes on after 2999-01-02'))
+                self.assertFalse([c for c in now['comments'] if 'stopped without finishing' in c['text']])
+                self.assertNotIn(t['id'], [x['id'] for x in self.agent.queue()])  # held till then, not run again now
+        self.assertFalse(os.path.exists(self.told))  # nothing for him to do
+
+    def test_a_task_put_off_again_and_again_goes_back_to_him(self):
+        t = self.hand('Check the night run', 'later')
+        for _ in range(self.agent.LATER_TRIES + 1):
+            self.again(t)
+        now = self.tasks.get(t['id'])
+        self.assertEqual((now['status'], now['tags']), ('todo', []))
+        self.assertIn('put the task off 6 times in a row', now['comments'][-1]['text'])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.agent.reply(t['id'], 'look at the other log')  # his word starts it now, not at the old date
+        self.assertIn('shortly', out.getvalue())
+        self.assertIn(t['id'], [x['id'] for x in self.agent.queue()])
+
+    def test_a_lost_claim_of_a_chat_that_goes_on_is_found(self):
+        full = {'sessions': [{'session_id': 'Claude Code:abcdefgh-1'}],
+                'comments': [{'author': 'task-agent', 'at': 100,
+                              'text': '🤖 Picked up by the agent on x (session abcdefgh, w).'}]}
+        self.assertTrue(self.agent.never_picked_up(full, 'abcdefgh-1', 200))  # that pickup was its earlier run
+        self.assertFalse(self.agent.never_picked_up(full, 'abcdefgh-1', 50))
 
     def test_a_claim_that_landed_without_an_answer_is_still_worked(self):
         for error in ('502 Bad Gateway', 'timed out'):
@@ -521,6 +756,99 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertEqual(self.tasks.get(t2['id'])['status'], 'todo')  # waits for tomorrow
 
+    def worker_beside(self, name):
+        """Another instance's state folder on this box, next to this one's."""
+        state = os.environ['TASK_AGENT_STATE']
+        self.agent.SIBLINGS = state + '*'
+        os.makedirs(state + name, exist_ok=True)
+        return state + name
+
+    def test_the_day_caps_count_every_worker_but_a_tap_counts_its_own(self):
+        other = self.worker_beside('-2')
+        with open(os.path.join(other, 'runs'), 'w') as f:
+            f.write(f'{time.time() - 60:.0f}\n{time.time() - 50:.0f}\n{time.time() - 2 * 86400:.0f}')
+        with open(os.path.join(other, 'spend.jsonl'), 'w') as f:
+            f.write(json.dumps({'at': time.time(), 'usd': 70}) + '\n')
+        self.agent.spend(self.tasks.create({'title': 'x'})['id'], 'fixer', 'sid', 40, 1)
+        self.agent.DAILY_USD, self.agent.MAX_RUNS_A_DAY = 200, 3
+        self.assertFalse(self.agent.held_back())
+        self.agent.log_run()  # the third in 24 h, two of them the other worker's
+        self.assertTrue(self.agent.held_back())
+        self.assertAlmostEqual(self.agent.spent_today(), 110)
+        self.agent.DAILY_USD = 100
+        self.assertIn('110.00', self.agent.money_stop())
+        self.agent.TAPPED_ONLY = True
+        self.assertAlmostEqual(self.agent.spent_today(), 40)
+        self.assertFalse(self.agent.held_back())
+
+    def test_tapped_moves_never_use_up_the_workers_day(self):
+        moves = self.worker_beside('-moves')
+        with open(os.path.join(moves, 'runs'), 'w') as f:
+            f.write('\n'.join([f'{time.time() - 60:.0f}'] * 50))
+        self.assertFalse(self.agent.day_full())
+
+    def test_a_task_that_got_ready_after_a_stop_or_the_days_last_run_stays_queued(self):
+        t = self.hand('Fix login', 'close')
+        ready = self.agent.get_ready
+        def cap(n):
+            self.agent.MAX_RUNS_A_DAY = n
+        for block, clear in ((lambda: self.agent.stop_agent('3 failed', self.agent.BREAKER), self.agent.start_agent),
+                             (lambda: cap(0), lambda: cap(30))):
+            def late(*a, block=block):  # it passed every gate, then the repo was cloned and its machine woken
+                block()
+                return ready(*a)
+            with unittest.mock.patch.object(self.agent, 'get_ready', late):
+                self.assertEqual(self.agent.main([]), 0)
+            self.assertFalse(os.path.exists(self.seen))
+            self.assertEqual((self.tasks.get(t['id'])['status'], self.tasks.get(t['id'])['tags']), ('todo', ['claude']))
+            self.assertEqual(self.agent.runs_today(), [])
+            clear()
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'done')
+
+    def test_the_breaker_leaves_live_jails_alone(self):
+        with unittest.mock.patch.object(self.agent, 'stop_leftover_jails') as jails:
+            self.agent.stop_agent('3 failed', self.agent.BREAKER)
+            jails.assert_not_called()
+            self.agent.stop_agent('enough')
+            jails.assert_called_once()
+
+    def test_his_stop_reaches_the_tapped_moves_too(self):
+        main = self.worker_beside('-main')
+        self.agent.STOP_DIR = main
+        self.assertFalse(self.agent.held_back())
+        with open(os.path.join(main, 'stopped'), 'w') as f:
+            f.write('2026-12-24 12:00 him: enough\n')
+        self.assertTrue(self.agent.held_back())
+        self.agent.start_agent()
+        self.assertFalse(self.agent.held_back())
+
+    def test_start_also_lifts_the_breaker_of_another_instance(self):
+        moves = self.worker_beside('-moves')
+        for name in ('stopped', 'streak'):
+            with open(os.path.join(moves, name), 'w') as f:
+                f.write('x')
+        self.agent.start_agent()
+        self.assertEqual(os.listdir(moves), [])
+
+    def test_his_stop_ends_a_run_going_and_the_breaker_does_not(self):
+        self.agent.STARTED = time.time() - 60
+        def stop_soon(*a):
+            threading.Timer(0.5, self.agent.stop_agent, a).start()
+        stop_soon('enough')
+        began = time.time()
+        with self.assertRaises(self.agent.Halted):
+            self.agent.run_timed(['sleep', '30'], 60, alive=time.time, stall=2)
+        self.assertLess(time.time() - began, 15)
+        self.agent.start_agent()
+        stop_soon('circuit breaker false alarm')  # his words, not the breaker's; its unit ended with an error first
+        with self.assertRaises(self.agent.Halted):
+            self.agent.run_timed(['sh', '-c', 'sleep 1; exit 143'], 60)
+        self.agent.start_agent()
+        stop_soon('3 failed runs', self.agent.BREAKER)
+        self.assertEqual(self.agent.run_timed(['sleep', '3'], 60, alive=time.time, stall=2).returncode, 0)
+        self.assertTrue(self.agent.stopped())
+
     def test_a_question_from_the_agent_reaches_his_phone_with_how_to_answer(self):
         self.hand('Pick a plan', 'ask')
         self.agent.main([])
@@ -546,6 +874,25 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
         self.assertIn(str(t['id']), open(os.path.join(os.environ['TASK_AGENT_STATE'], 'routed')).read().split())
+
+    def test_a_task_the_hub_released_is_never_routed_again(self):
+        import loose
+        self.assertTrue(loose.RELEASE_NOTE.startswith(self.agent.RELEASED))
+        old, talked = (self.tasks.create({'title': t})['id'] for t in ('Old one', 'Old one with a word since'))
+        for tid in (old, talked):
+            self.tasks.comment(tid, loose.RELEASE_NOTE, author='beacon')
+        self.tasks.comment(talked, 'a later note by someone')
+        new = self.tasks.create({'title': 'New one'})['id']
+        self.assertEqual([t['id'] for t in self.agent.to_route()], [new])
+        self.assertEqual(self.agent.read_ids('routed'), {old, talked})  # read once, then remembered
+
+    def test_the_moves_instance_keeps_its_own_smaller_day_of_money(self):
+        code = 'import runpy, sys; print(runpy.run_path(sys.argv[1])["DAILY_USD"])'
+        tapped = {'TASK_AGENT_TAPPED': '1'}
+        for env, usd in (({}, 100), (tapped, 25), ({**tapped, 'TASK_AGENT_DAILY_USD': '7'}, 7)):
+            got = subprocess.run([sys.executable, '-c', code, os.path.join(ROOT, 'client', 'task-agent')],
+                                 env={**os.environ, **env}, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(float(got), usd)
 
     def test_a_failed_run_waits_longer_each_time_and_the_third_one_is_his(self):
         os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'code'})
@@ -1109,6 +1456,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.agent.phone({'result': ending}), 'Fixed it.')
 
     def test_a_run_starts_from_what_earlier_runs_on_its_product_left(self):
+        real = self.agent.git  # GitHub's own answer for a product without a repo, not the network's
+        self.agent.git = lambda *args, cwd=None: (
+            subprocess.CompletedProcess(args, 128, '', 'ERROR: Repository not found.') if args[0] == 'ls-remote'
+            else real(*args, cwd=cwd))
         os.environ['STUB_LESSON'] = 'The  login check   lives in auth/guard.py.'
         first = self.hand('Fix login', 'close', project='alpha')
         self.agent.main([])
@@ -1285,6 +1636,361 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         os.environ['STUB_GH_EXIT'] = '1'
         self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
         self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def test_a_push_during_the_review_is_never_merged_unreviewed(self):
+        """The merge named no commit: whatever was pushed in the five minutes of the review went in with it."""
+        tid = self.with_pr()
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('--delete-branch --match-head-commit abc123', log)
+        self.assertLess(log.index('--json headRefOid'), log.index('pr diff'))  # read before the review, not after
+
+    def test_a_refused_merge_tells_him_githubs_words(self):
+        tid = self.with_pr()
+        os.environ['STUB_GH_REFUSE'] = 'GraphQL: Pull Request has merge conflicts'
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
+        self.assertEqual(out.getvalue().strip(), f"Not merged #{tid}: GraphQL: Pull Request has merge conflicts")
+        self.assertIn('merge conflicts', self.tasks.get(tid)['comments'][-1]['text'])
+
+    def test_merge_on_a_note_with_two_prs_keeps_the_task_until_both_are_in(self):
+        t = self.tasks.create({'title': 'Two parts', 'status': 'doing'})
+        one, two = (f'https://github.com/o/r/pull/{n}' for n in (7, 8))
+        self.tasks.comment(t['id'], f'👉 PR {one} and {two}: both parts', 'Claude Code 1234abcd')
+        merged = []
+        self.agent.merge_pr = lambda url, head, env: merged.append(url) or ''
+        self.agent.pr_state = lambda url, env: 'MERGED' if url in merged else 'OPEN'
+        self.assertEqual(self.agent.main(['reply', str(t['id']), 'merge']), 0)
+        self.assertEqual((merged, self.tasks.get(t['id'])['status']), ([one], 'doing'))
+        self.assertEqual(self.agent.main(['reply', str(t['id']), 'merge']), 0)
+        self.assertEqual((merged, self.tasks.get(t['id'])['status']), ([one, two], 'done'))
+
+    def test_a_tapped_move_github_refuses_to_merge_is_reviewed_once(self):
+        """A PR with a conflict was reviewed and commented again every minute, for good."""
+        self.agent.TAPPED_ONLY = True
+        self.agent.AGENT['self_merge'] = ['notes']
+        mine = self.tasks.create({'title': 'Write the draft', 'tags': ['claude'], 'status': 'doing', 'project': 'notes',
+                                  'body': 'Beacon move: draft'})
+        self.tasks.comment(mine['id'], '👉 PR https://github.com/o/notes/pull/7 (draft → main): the draft',
+                           'Claude Code 1234abcd')
+        os.environ.update(STUB_GH_STATE='OPEN', STUB_GH_REFUSE='Pull Request has merge conflicts')
+        for _ in range(3):
+            self.agent.land_moves()
+        with open(self.seen + '.review') as f:
+            self.assertEqual(f.read().count('\n---\n'), 1)
+        t = self.tasks.get(mine['id'])
+        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertIn('#7 not merged: Pull Request has merge conflicts', t['comments'][-1]['text'])
+
+    def test_the_kill_switch_stops_the_merge_of_a_tapped_move(self):
+        self.agent.TAPPED_ONLY = True
+        landed = []
+        self.agent.land_moves = lambda: landed.append(1)
+        self.agent.stop_agent('his stop')
+        self.agent.chores()
+        self.assertEqual(landed, [])
+        self.agent.start_agent()
+        self.agent.chores()
+        self.assertEqual(landed, [1])
+
+    def test_an_answer_given_during_the_run_is_worked_not_given_back(self):
+        """His answer queued the task again while its run was still going: the run's end took the tag off and told him
+        the agent had stopped short, so nobody ever read his answer."""
+        t = self.hand('Pick a plan', 'ask')
+        real = self.agent.run_claude
+        def answered(*a, **k):
+            got = real(*a, **k)
+            self.agent.reply(t['id'], 'yearly')
+            return got
+        self.agent.run_claude = answered
+        self.assertEqual(self.agent.main([]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags'], got['comments'][-1]['text']), ('todo', ['claude'], 'yearly'))
+        self.assertEqual([x['id'] for x in self.agent.queue()], [t['id']])
+
+    def test_a_run_that_puts_its_own_task_back_is_not_run_again(self):
+        """Only his word keeps the tag: a run that set its task to todo was started again every minute, with no end."""
+        t = self.hand('Loop', 'progress')
+        real = self.agent.run_claude
+        def back(*a, **k):
+            got = real(*a, **k)
+            self.tasks.update(t['id'], {'status': 'todo'})
+            return got
+        self.agent.run_claude = back
+        self.agent.main([])
+        self.assertEqual(self.agent.queue(), [])
+        self.assertIn('stopped without finishing', self.tasks.get(t['id'])['comments'][-1]['text'])
+
+    def test_an_answer_during_a_run_that_met_the_limit_still_holds_the_queue(self):
+        t = self.hand('Pick a plan', 'ask')
+        def answered(*a, **k):
+            self.agent.reply(t['id'], 'yearly')
+            return None, "You've hit your 5-hour limit"
+        self.agent.run_claude = answered
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['tags'], ['claude'])
+        self.assertTrue(self.agent.limited())
+        self.assertEqual(self.agent.runs_today(), [])
+
+    def test_an_answer_given_during_a_run_that_broke_is_kept(self):
+        t = self.hand('Pick a plan', 'ask')
+        def broke(*a, **k):
+            self.agent.reply(t['id'], 'yearly')
+            raise RuntimeError('no transcript')
+        self.agent.run_claude = broke
+        self.agent.main([])
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags'], got['comments'][-1]['text']), ('todo', ['claude'], 'yearly'))
+
+    def move_with_pr(self):
+        self.agent.TAPPED_ONLY = True
+        self.agent.AGENT['self_merge'] = ['notes']
+        t = self.tasks.create({'title': 'Write the draft', 'tags': ['claude'], 'status': 'doing', 'project': 'notes',
+                               'body': 'Beacon move: draft'})
+        self.tasks.comment(t['id'], '👉 PR https://github.com/o/notes/pull/7 (draft → main): the draft', 'Claude Code 1234abcd')
+        os.environ['STUB_GH_STATE'] = 'OPEN'
+        return t['id']
+
+    def test_a_tapped_move_waits_out_a_github_that_does_not_answer(self):
+        tid = self.move_with_pr()
+        def gate(*a):
+            return False, self.agent.agentrun.Unfinished('the review did not run (timed out)')
+        with unittest.mock.patch.object(self.agent.agentrun, 'merge_gate', gate):
+            for status, tags in (('doing', ['claude']), ('doing', ['claude']), ('todo', [])):  # GATE_TRIES, then his
+                self.agent.land_moves()
+                t = self.tasks.get(tid)
+                self.assertEqual((t['status'], t['tags']), (status, tags))
+        self.assertIn('the review did not run', t['comments'][-1]['text'])
+        self.tasks.update(tid, {'status': 'doing'})
+        self.tasks.comment(tid, '👉 PR https://github.com/o/notes/pull/7: again', 'Claude Code 1234abcd')
+        with unittest.mock.patch.object(self.agent, 'pr_head', lambda *a: ''):
+            self.agent.land_moves()  # a new count: the old one ended with its hand-back
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        self.assertFalse(os.path.exists(self.seen + '.review'))  # no head to pin: no review is paid for
+        self.agent.land_moves()
+        self.assertEqual(self.tasks.get(tid)['status'], 'done')
+
+    def test_a_tapped_move_too_long_to_review_whole_is_not_merged(self):
+        tid = self.move_with_pr()
+        with unittest.mock.patch.object(self.agent.agentrun, 'PARTS_MAX', 0):
+            self.agent.land_moves()
+        t = self.tasks.get(tid)
+        self.assertEqual(t['status'], 'todo')
+        self.assertIn('too big to be read whole', t['comments'][-1]['text'])
+        with open(self.gh_log) as f:
+            self.assertNotIn('pr merge', f.read())
+
+    def test_a_merge_reply_cut_off_after_the_merge_is_finished_by_the_next_one(self):
+        tid = self.with_pr()
+        with unittest.mock.patch.object(self.agent, 'note', side_effect=SystemExit('tasks: hub unreachable')), \
+                self.assertRaises(SystemExit):
+            self.agent.main(['reply', str(tid), 'merge'])
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        for _ in range(2):
+            self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)
+        t = self.tasks.get(tid)
+        self.assertEqual((t['status'], sum('✅ Merged' in c['text'] for c in t['comments'])), ('done', 1))
+        with open(self.gh_log) as f:
+            self.assertEqual(f.read().count('pr merge'), 1)
+        with open(self.seen + '.review') as f:
+            self.assertEqual(f.read().count('\n---\n'), 1)
+
+    def test_two_merge_replies_at_once_review_and_merge_once(self):
+        tid = self.with_pr()
+        cmd = [sys.executable, os.path.join(ROOT, 'client', 'task-agent'), 'reply', str(tid), 'merge']
+        both = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        said = sorted(p.communicate(timeout=60)[0].strip() for p in both)
+        self.assertEqual([p.returncode for p in both], [0, 0])
+        self.assertEqual(said, [f'#{tid} is done: its PR was merged already.', f'Merged. #{tid} is done.'])
+        with open(self.seen + '.review') as f:
+            self.assertEqual(f.read().count('\n---\n'), 1)
+
+    def test_his_later_word_during_the_review_stops_the_merge(self):
+        for word in ('mine', 'drop', 'make the button blue'):
+            with self.subTest(word):
+                tid = self.with_pr()
+                def gate(*a, tid=tid, word=word):
+                    self.agent.reply(tid, word)
+                    return True, 'ok'
+                with unittest.mock.patch.object(self.agent.agentrun, 'merge_gate', gate):
+                    self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
+                self.assertNotEqual(self.tasks.get(tid)['status'], 'done')
+        with open(self.gh_log) as f:
+            self.assertNotIn('pr merge', f.read())
+
+    def test_a_result_stands_when_only_the_report_after_it_broke(self):
+        for mode, stands in (('close', ('done', ['claude'])), ('pr', ('doing', ['claude']))):
+            with self.subTest(mode):
+                t = self.hand(f'Check {mode}', mode)
+                self.agent.report = lambda *a: sys.exit('tasks: hub unreachable')
+                self.agent.main([])
+                got = self.tasks.get(t['id'])
+                self.assertEqual((got['status'], got['tags']), stands)
+                self.assertFalse([c for c in got['comments'] if 'stopped without' in c['text']])
+
+    def test_a_tag_set_during_the_run_survives_a_hand_back(self):
+        t = self.hand('Vague thing', 'silent')
+        real = self.agent.run_claude
+        def tagged(*a, **k):
+            self.tasks.update(t['id'], {'tags': ['claude', 'parked']})
+            return real(*a, **k)
+        self.agent.run_claude = tagged
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['tags'], ['parked'])
+
+    def test_a_task_he_keeps_is_not_routed_to_the_agent(self):
+        """Handed over by hand it has no router note: a minute after his "mine" the router gave it to the agent."""
+        os.environ['STUB_ROUTE'] = '{"route": "agent", "why": "clear"}'
+        t = self.hand('Pick a plan', 'ask')
+        self.agent.main([])
+        self.server.Handler.questions.answer(self.agent.open_questions(t['id'])[0]['id'], {'answer': 'mine'})
+        self.agent.main(['reply', str(t['id']), 'mine'])
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['tags'], [])
+        self.assertFalse(os.path.exists(self.seen + '.route'))
+
+    def test_a_hub_blip_while_routing_never_strands_the_task(self):
+        """The note landed, the tag did not: the task read as routed for good and nobody worked it."""
+        t = self.tasks.create({'title': 'Fix login', 'tags': ['web']})
+        self.agent.decide = lambda *a: (self.tasks.update(t['id'], {'tags': ['web', 'urgent']})
+                                        and {'route': 'agent', 'why': 'clear'})
+        real, down = self.agent.cli.call, [True]
+        def call(path, body=None, auth=True):
+            if 'tags' in (body or {}) and down:
+                down.clear()
+                sys.exit('tasks: hub unreachable')
+            return real(path, body, auth)
+        with unittest.mock.patch.object(self.agent.cli, 'call', call):
+            for _ in range(2):  # the pass that met the blip, then the next one
+                for x in self.agent.to_route():
+                    self.agent.step('routing', self.agent.route, x)
+        self.assertEqual(self.tasks.get(t['id'])['tags'], ['web', 'urgent', 'claude'])  # the tag set meanwhile stays too
+
+    def test_a_timed_out_runs_children_die_with_it(self):
+        """Only claude was killed: a child of it kept the output open and the worker waited for that one instead."""
+        began = time.monotonic()
+        with self.assertRaises(self.agent.subprocess.TimeoutExpired):
+            self.agent.run_timed(['sh', '-c', 'sleep 25 & echo $! > "$0"; wait', os.path.join(self.dir.name, 'pid')], 1)
+        self.assertLess(time.monotonic() - began, 9)
+        with open(os.path.join(self.dir.name, 'pid')) as f:
+            pid = int(f.read())
+        for _ in range(50):  # a killed orphan is a zombie until init reaps it
+            try:
+                with open(f'/proc/{pid}/stat') as f:
+                    if f.read().rsplit(')', 1)[1].split()[0] == 'Z':
+                        break
+            except OSError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('the child still runs')
+
+    def test_commits_a_run_never_pushed_are_kept_and_named(self):
+        self.app_repo()
+        t = self.hand('Fix app', 'silent', project='app')
+        real = self.agent.run_claude
+        def commits(task, sid, where, *a, **k):
+            self.agent.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work', cwd=where)
+            return real(task, sid, where, *a, **k)
+        self.agent.run_claude = commits
+        self.agent.main([])
+        self.assertIn('unsaved work left in', self.tasks.get(t['id'])['comments'][-1]['text'])
+        self.assertEqual(len([x for x in os.listdir(self.agent.WORK) if x.startswith('task-')]), 1)
+
+    def test_a_github_outage_is_not_a_task_without_a_repo(self):
+        """The run then worked in the projects folder, among the live checkouts, told that no repo exists."""
+        real = self.agent.git
+        says = ['ERROR: Repository not found.']
+        def git(*args, cwd=None):
+            if args[0] == 'ls-remote':
+                return subprocess.CompletedProcess(args, 128, '', says[0])
+            return real(*args, cwd=cwd)
+        self.agent.git = git
+        self.assertEqual(self.agent.workdir({'id': 1, 'project': 'app'}), (self.agent.PROJECTS, None))
+        says[0] = 'ssh: connect to host github.com port 22: Connection timed out'
+        waits, other = self.hand('Fix app', 'close', project='app', priority=1), self.hand('Check mail', 'close')
+        self.assertEqual(self.agent.main([]), 0)
+        self.assertFalse(os.path.exists(self.seen))  # no run
+        got = self.tasks.get(waits['id'])  # still the agent's: an outage once handed the whole queue back to him
+        self.assertEqual((got['status'], got['tags'], got['comments']), ('todo', ['claude'], []))
+        self.agent.main([])  # it steps aside for a while: the task that needs no repo goes on
+        self.assertEqual(self.tasks.get(other['id'])['status'], 'done')
+        def hung(*args, cwd=None):
+            raise subprocess.TimeoutExpired(args, 300)
+        self.agent.git, self.agent.PREFLIGHT_WAIT = hung, 0
+        self.assertEqual(self.agent.main([]), 0)
+        self.assertEqual(self.tasks.get(waits['id'])['tags'], ['claude'])
+
+    def test_two_workers_cloning_one_repo_both_get_it(self):
+        self.app_repo()
+        repo = os.path.join(self.dir.name, 'app')
+        self.agent.shutil.rmtree(repo)
+        real, clones = self.agent.git, []
+        def git(*args, cwd=None):
+            if args[0] == 'ls-remote':
+                return subprocess.CompletedProcess(args, 0, '', '')
+            if args[0] == 'clone':
+                clones.append(1)
+                time.sleep(0.5)
+                return real('clone', '-q', os.path.join(self.dir.name, 'origin.git'), args[-1])
+            return real(*args, cwd=cwd)
+        self.agent.git = git
+        got = []
+        both = [threading.Thread(target=lambda i=i: got.append(self.agent.workdir({'id': i, 'project': 'app'})[1]))
+                for i in (1, 2)]
+        for th in both:
+            th.start()
+        for th in both:
+            th.join()
+        self.assertEqual((got, len(clones)), ([repo, repo], 1))
+
+    def test_a_hub_that_goes_away_before_the_claim_costs_no_run_and_no_folder(self):
+        self.app_repo()
+        self.hand('Fix app', 'pr', project='app')
+        real = self.agent.cli.call
+        for when in ('if_status', 'read'):
+            with self.subTest(when):
+                def call(path, body=None, auth=True, when=when):
+                    if 'if_status' in (body or {}) or (when == 'read' and path == '/api/tasks/1' and not body):
+                        sys.exit('tasks: hub unreachable at x (timed out)')
+                    return real(path, body, auth)
+                self.agent.CLAIM_WAITS = ()
+                with unittest.mock.patch.object(self.agent.cli, 'call', call), self.assertRaises(SystemExit):
+                    self.agent.work(self.agent.queue()[0])
+                self.assertEqual([x for x in os.listdir(self.agent.WORK) if x.startswith('task-')], [])
+                self.assertEqual(self.agent.runs_today(), [])
+
+    def test_drop_never_says_closed_for_a_pr_that_is_not(self):
+        for state, says in (('OPEN', 'could not be closed'), ('MERGED', 'was merged before'), ('CLOSED', 'Closed https')):
+            with self.subTest(state):
+                t = self.tasks.create({'title': 'x', 'status': 'doing'})
+                self.tasks.comment(t['id'], '👉 PR https://github.com/o/r/pull/7 (a → main): x', 'Claude Code 1234abcd')
+                os.environ['STUB_GH_EXIT'] = '1'
+                self.agent.pr_state = lambda url, env, state=state: state
+                self.agent.main(['reply', str(t['id']), 'drop'])
+                self.assertIn(says, self.tasks.get(t['id'])['comments'][-1]['text'])
+
+    def test_a_card_of_a_merged_and_a_closed_pr_says_which_is_which(self):
+        t = self.tasks.create({'title': 'Two parts', 'status': 'doing'})
+        one, two = (f'https://github.com/o/r/pull/{n}' for n in (7, 8))
+        self.tasks.comment(t['id'], f'⏳ Needs you: press Merge on “A”, “B”?\n{one}\n{two}\nThe merge gate leaves it to you.',
+                           author='task-agent')
+        self.agent.pr_state = lambda url, env: 'MERGED' if url == one else 'CLOSED'
+        self.agent.drop_dead_merge_cards()
+        self.assertIn(f'{one} is merged, {two} was closed without merging.', self.tasks.get(t['id'])['comments'][-1]['text'])
+
+    def test_a_pr_belongs_to_the_task_of_its_own_repo(self):
+        """Another project's task that mentioned the PR last was taken for its task: the hand-off was not found there."""
+        pr = 'https://github.com/o/app/pull/7'
+        other = self.tasks.create({'title': 'Announce it', 'status': 'doing', 'project': 'web', 'priority': 1})
+        self.tasks.comment(other['id'], f'Waits for {pr}', 'Claude Code 99999999')
+        self.assertEqual(self.agent.task_of(pr)['id'], other['id'])  # nobody else names it
+        own = self.tasks.create({'title': 'Build it', 'status': 'doing', 'project': 'app', 'priority': 4})
+        self.tasks.comment(own['id'], f'Ready for the merge gate: {pr} at {"a" * 40}', 'Claude Code 1234abcd')
+        self.tasks.comment(own['id'], 'Checks are green.', 'Claude Code 1234abcd')
+        self.assertEqual(self.agent.task_of(pr)['id'], own['id'])
+        self.assertEqual(self.agent.ready_head(pr), 'a' * 40)
 
     def test_merge_without_a_pr_says_so(self):
         t = self.tasks.create({'title': 'x'})
@@ -1894,13 +2600,33 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.ONLY = [('app', 'discord')]
         self.agent.weekly = lambda: None  # on a Monday the weekly summary is a second message (g7 tests it)
         t = self.conf_run()
-        self.agent.spend(999, 'fixer', 'x', 30.0, 10)
+        self.agent.spend(999, 'fixer', 'x', 120.0, 10)
         self.agent.main([])
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen))
         self.assertEqual(len(self.messages()), 1)
-        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', self.messages()[0])
+        self.assertIn('rozpočet agenta je vyčerpaný ($120.00 z $100', self.messages()[0])
         self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_g2_a_torn_line_in_the_ledger_never_lifts_the_cap(self):
+        """One half-written line read as an empty ledger: nothing spent, so no cap, from then on."""
+        self.agent.spend(1, 'fixer', 'x', 120.0, 10)
+        with open(os.path.join(self.agent.STATE, 'spend.jsonl'), 'a') as f:
+            f.write('{"at": 17\n')
+        self.assertIn('$120.00', self.agent.money_stop())
+
+    def test_g2_a_timed_out_runs_subagents_count_as_spent(self):
+        home = os.path.join(self.dir.name, 'home')
+        line = {'type': 'assistant', 'message': {'model': 'claude-opus-4-5', 'usage': {'output_tokens': 100_000}}}
+        for name in ('sid.jsonl', os.path.join('sid', 'subagents', 'agent-1.jsonl')):
+            path = os.path.join(home, 'projects', 'p', name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(json.dumps({**line, 'message': {**line['message'], 'id': name}}) + '\n')
+        both = self.agent.transcript_cost(home, 'sid')
+        os.remove(path)
+        self.assertGreater(both, 0)
+        self.assertAlmostEqual(both, 2 * self.agent.transcript_cost(home, 'sid'))
 
     def usage(self, **kw):
         import datetime, json
@@ -2101,6 +2827,26 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(got['status'], 'dropped')
         self.assertTrue(got['comments'][-1]['text'].startswith('⌛ Bez odpovědi 7 dní: zavřeno'))
 
+    def test_g8_a_hub_blip_never_sends_the_same_reminder_again(self):
+        """What was sent was saved only after the whole list: a blip on a later task buzzed him again every minute."""
+        A = self.agent
+        A.ONLY = [('app', 'discord')]
+        ids = []
+        for days in (-8, -3):  # one to close (where the hub goes away), one to remind: the newest is read first
+            t = self.tasks.create({'title': f'Bug {days}', 'project': 'app', 'tags': ['discord']})
+            ids.append(t['id'])
+            self.tasks.comment(t['id'], '⏳ Needs you: Otestuj: Play', 'Claude Code 1234abcd',
+                               at=self.prague(12, days=days) - 100)
+        real = A.cli.call
+        def call(path, body=None, auth=True):
+            if path == f'/api/tasks/{ids[0]}':
+                sys.exit('tasks: hub unreachable')
+            return real(path, body, auth)
+        with unittest.mock.patch.object(A.cli, 'call', call):
+            for _ in range(3):
+                A.step('stale reports', A.stale_reports)
+        self.assertEqual(len(self.messages()), 1)
+
     def test_g8_a_stale_fix_still_in_the_game_goes_back_to_be_reverted(self):
         A = self.agent
         A.ONLY = [('app', 'discord')]
@@ -2292,6 +3038,25 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         # task 1944: the run shows on its task page, where its steps can be followed live
         self.assertIn('Claude Code:sess1', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
+
+    def test_a_big_cold_chat_still_gets_its_own_answer(self):
+        # 2026-12-26: 10 of 21 answers went to a new chat only because the asking one was past 200k, or 100k and idle
+        home = os.path.join(self.dir.name, 'claude-home')
+        os.makedirs(os.path.join(home, 'projects', 'p'))
+        with open(os.path.join(home, 'projects', 'p', 'big1.jsonl'), 'w') as f:
+            f.write(json.dumps({'cwd': self.dir.name}) + '\n')
+        self.d.CLAUDE_HOME, self.d.live_sessions = home, lambda: {}
+        for size, same in ((364_000, True), (700_000, False)):
+            with self.subTest(size):
+                self.d.cli.session_size = lambda sid=None, n=size: (n, 9 * 3600.0)
+                t = self.tasks.create({'title': f'Pick a plan {size}', 'project': 'web'})
+                q = self.qs.create({'question': f'Monthly or yearly, {size}?', 'options': ['monthly', 'yearly'],
+                                    'task_id': t['id'], 'session_id': 'Claude Code:big1', 'project': 'web', 'blocking': True})
+                os.environ.update(STUB_MODE='progress', STUB_TASK=str(t['id']))
+                self.call(f"/api/questions/{q['id']}/answer", {'answer': 'yearly'}, self.me())
+                self.d.tick()
+                with open(self.seen) as f:
+                    self.assertEqual('--resume' in json.load(f)['argv'], same)
 
     def test_a_forked_run_gets_its_own_id_linked_to_the_task(self):
         home = os.path.join(self.dir.name, 'claude-home')
@@ -2697,6 +3462,8 @@ class AutoMergeTest(unittest.TestCase):
         self.addCleanup(setattr, self.agent.cli, 'call', self.agent.cli.call)  # shared module
         self.agent.up_to_date = lambda pr, repo, env: True
         self.agent.repo_slug = lambda d: 'o/app'
+        self.rule_repos = self.agent.github_rule_repos  # its own test below; the rest see the checkouts only
+        self.agent.github_rule_repos = lambda env: []
         self.gh_rules = {'o/app': self.RULES}  # the rules on each repo's default branch on GitHub
         self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
         self.pr_commits = []
@@ -3239,6 +4006,42 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn('zastaven', self.sent[0][-1])
 
+    def test_a_conventional_revert_trips_the_breaker_too(self):
+        """The repo's title rule takes `revert: ...`, the breaker knew only GitHub's `Revert "..."`: merges went on."""
+        for head, yes in (('revert: fix(web): the login', True), ('revert(web): the login (#9)', True),
+                          ('revert: "fix(web): the login"', True), ('Revert "fix(web): the login (#1)"', True),
+                          ('revert(web): the login page', False), ('fix(web): the login', False), ('revert: other', False)):
+            with self.subTest(head):
+                self.assertEqual(self.agent.reverts(head, 'fix(web): the login'), yes)
+        self.prs = [self.pr(1, 'fix(web): the login')]
+        self.agent.automerge()
+        self.commits = [{'commit': {'message': 'revert(web): the login (#9)'}}]
+        self.prs = [self.pr(2, 'fix: b')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+
+    def test_a_merge_that_landed_without_an_answer_is_recorded(self):
+        """GitHub merged it, the call hung or failed after: the day's cap and the revert breaker never heard of it."""
+        run = self.agent.subprocess.run
+        for how in ('hung', 'failed'):
+            with self.subTest(how):
+                self.prs = [self.pr(1 if how == 'hung' else 2, f'fix: {how}')]
+                def lost(cmd, *a, how=how, **k):
+                    got = run(cmd, *a, **k)
+                    if cmd[:3] == [self.agent.GH, 'pr', 'merge'] and how == 'hung':
+                        raise subprocess.TimeoutExpired(cmd, 120)
+                    if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                        got.returncode, got.stderr = 1, 'failed to delete the branch'
+                    if cmd[:3] == [self.agent.GH, 'pr', 'view']:
+                        got.stdout = 'MERGED\n'
+                    return got
+                self.agent.subprocess.run = lost
+                self.agent.automerge()
+                with open(os.path.join(self.dir.name, 'automerged.json')) as f:
+                    log = json.load(f)
+                self.assertIn(self.prs[0]['url'], [x['url'] for x in log['o/app']])
+                self.assertIn(f'fix: {how}', log['_titles']['o/app'])
+
     def test_a_merge_is_recorded_even_when_its_task_cannot_be_closed(self):
         self.prs = [self.pr(1, 'fix: a')]
         self.agent.task_of = lambda url: {'id': 5, 'tags': []}
@@ -3323,6 +4126,32 @@ class AutoMergeTest(unittest.TestCase):
         for line in ("    '/api/x': ('x', Handler.get_x),", '        who = self.task_writer()', "        if who != 'owner':"):
             self.assertEqual(self.agent.files_problem([self.file('hub/server.py', patch=f'+{line}')], rules), '', line)
 
+    def test_beacon_does_not_hold_words_that_only_look_like_keys(self):
+        """Each held a safe PR for the owner in December 2026: a count of model tokens, a list of field
+        names. Any other name still waits, plural or not."""
+        rules = self.beacon_rules()
+        for line in ["cap = consts['DAILY_TOKENS']", 'MAX_TOKENS = 4096', "HANDS_KEYS = (':sources',)", 'const WEEK_KEYS = []']:
+            self.assertEqual(self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), '', line)
+        for line in ['TASKS_TOKENS = []', 'MAX_TOKEN = x', 'API_KEYS = {}', 'SSH_KEYS = []', 'MY_SECRETS', 'VAPID_KEY',
+                     'DAILY_TOKENS = GH_TOKEN', 'WEEK_KEYS = [MCP_KEY]', 'AUTHORIZED_KEYS = [k]', 'ADMIN_KEYS', 'X_WEEK_KEYS']:
+            self.assertIn('it adds', self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), line)
+
+    def test_a_green_pr_a_branch_rule_blocks_is_not_reviewed_and_merges_once_it_is_free(self):
+        state, real = {'mergeStateStatus': 'BLOCKED'}, self.agent.gh_json
+        self.agent.gh_json = lambda args, env: state if args[-1] == 'mergeStateStatus' else real(args, env)
+        self.prs = [self.pr(1, 'fix: a')]
+        told = []
+        self.agent.say_stuck = lambda rules, prs, waiting, log: told.append(next(iter(waiting.values()), ''))
+        for status in ('BLOCKED', 'UNKNOWN'):
+            state['mergeStateStatus'] = status
+            self.agent.automerge()
+            self.assertEqual((self.gates, self.merged), ([], []))
+        self.assertIn('open review comment', told[0])  # the stuck notice names the real reason
+        self.assertIn('GitHub has not worked out', told[1])
+        state['mergeStateStatus'] = 'CLEAN'
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 1)
+
     def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
         rules = self.beacon_rules()
         held = ['con.execute("CREATE INDEX IF NOT EXISTS i ON t(a)")', 'DROP VIEW v', 'DROP TRIGGER t',
@@ -3386,6 +4215,33 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
+    def test_a_repo_with_rules_only_on_github_is_found_without_a_checkout(self):
+        """A repo whose rules file is on GitHub but has no checkout here (or a stale one) still joins the gate; a
+        failed GitHub read keeps the checkouts' list."""
+        pages = [{'data': {'repositoryOwner': {'repositories': {
+                     'pageInfo': {'hasNextPage': True, 'endCursor': 'c1'},
+                     'nodes': [{'nameWithOwner': 'o/fresh', 'agent': {'id': 'x'}, 'claude': None},
+                               {'nameWithOwner': 'o/plain', 'agent': None, 'claude': None},
+                               {'nameWithOwner': 'O/App', 'agent': {'id': 'y'}, 'claude': None}]}}}},
+                 {'data': {'repositoryOwner': {'repositories': {
+                     'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                     'nodes': [{'nameWithOwner': 'o/old', 'agent': None, 'claude': {'id': 'z'}}]}}}}]
+        asked = []
+        def gh_json(args, env):
+            asked.append(args)
+            return pages[len(asked) - 1]
+        self.agent.gh_json = gh_json
+        self.agent.github_rule_repos = self.rule_repos
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app', 'o/fresh', 'o/old'])  # o/app: the checkout's case
+        self.assertIn('after=c1', asked[1])  # the second page is asked from where the first ended
+        self.assertNotIn('after=c1', asked[0])
+        def broken(args, env):
+            raise RuntimeError('HTTP 502')
+        self.agent.gh_json = broken
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app'])
+        self.agent.gh_json = lambda args, env: {'errors': [{'message': 'rate limited'}]}  # no data: a failed read
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app'])
+
     def test_github_rules_for_another_repo_are_ignored(self):
         loader = importlib.machinery.SourceFileLoader('task_agent_gh2', os.path.join(ROOT, 'client', 'task-agent'))
         spec = importlib.util.spec_from_loader('task_agent_gh2', loader)
@@ -3396,6 +4252,39 @@ class AutoMergeTest(unittest.TestCase):
         fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(
             cmd, 0, json.dumps(dict(self.RULES, repo='o/web')), '')
         self.assertIsNone(fresh.github_rules('o/app', {}))
+
+    def test_the_starter_rules_work_copied_as_is(self):
+        """docs/automerge.starter.json, copied unchanged into a new repo, is that repo's rules: its own slug, only the
+        owner's PRs, and its denials hold (its own file, CI, dependencies, auth, a schema line)."""
+        with open(os.path.join(ROOT, 'docs', 'automerge.starter.json')) as f:
+            starter = json.load(f)
+        self.assertNotIn('repo', starter)
+        self.assertNotIn('authors', starter)
+        loader = importlib.machinery.SourceFileLoader('task_agent_gh3', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_gh3', loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        real = fresh.subprocess.run
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(starter), '')
+        rules = fresh.github_rules('o/new', {})
+        self.assertEqual(fresh.github_rules('O/New', {})['repo'], 'o/new')  # one key whatever the case it was found in
+        self.assertEqual(rules['repo'], 'o/new')
+        self.assertEqual(fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}), rules), '')
+        self.assertIn('own PR', fresh.below_line(self.pr(1, 'Fix the header'), rules))  # 'bot' is not the owner
+        self.assertIn('own PR', fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}),
+                                                 dict(rules, authors=[])))  # an explicit empty list stays empty
+        for path in ('.agent/automerge.json', '.github/workflows/check.yml', 'package.json', 'pnpm-lock.yaml',
+                     'lib/auth/session.ts', 'supabase/migrations/1.sql', 'CLAUDE.md', 'scripts/check', 'uv.lock',
+                     'web/vite.config.ts', 'web/.claude/settings.json', 'deploy/app.service', '.sops.yaml',
+                     'app/checkout/page.tsx', 'lib/pricing.ts', 'web/price.js', 'REVIEW.md', 'osv-scanner.toml'):
+            self.assertIn('touches', fresh.files_problem([self.file(path)], rules), path)
+        self.assertEqual(fresh.files_problem([self.file('app/page.tsx', patch='+<h1>Hi</h1>')], rules), '')
+        self.assertTrue(fresh.files_problem([self.file('app/db.py', patch='+DELETE FROM users')], rules))
+        self.assertTrue(fresh.files_problem([self.file('app/pay.ts', patch="+import Stripe from 'stripe'")], rules))
+        named = dict(starter, repo='o/web')  # a copy that names another repo stays that repo's
+        fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(named), '')
+        self.assertIsNone(fresh.github_rules('o/new', {}))
 
     def test_only_prs_an_unattended_run_labelled_qualify(self):
         self.assertEqual(self.agent.below_line(self.pr(1, 'fix: a'), self.RULES), '')

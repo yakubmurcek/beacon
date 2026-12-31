@@ -1,6 +1,12 @@
 // What the parts of /market share: icons, the five kinds of firm with their mark and colour, the words for a site's
 // state, and small bars. The marks here are the very ones the map draws (market-map.js), so no legend is needed.
+import { LOGO } from './logos.js';
 import { h, num, s } from './shared.js';
+
+/** The city on the page (its file's name in the brain); every call for a part of the market names it. */
+export const at = { city: '', year: 0 };      // and the year its data was made
+/** @param {string} part @param {Record<string, string>} [q] */
+export const marketUrl = (part, q = {}) => `/api/market/${part}?${new URLSearchParams({ ...q, city: at.city })}`;
 
 const ICONS = {
   // what a niche is
@@ -23,22 +29,16 @@ const ICONS = {
   code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>',
   store: '<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12v8h13v-8"/>',
   // what the page says and does
+  back: '<path d="m14.5 6-6 6 6 6"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   megaphone: '<path d="M4 10v4h3l9 4.5v-13L7 10z"/><path d="M8 14.5 9.5 20M19 9.5a4 4 0 0 1 0 5"/>',
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.8M17.5 14.4c2.2.8 3.5 2.8 3.5 5.6"/>',
-  coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5a3 3 0 0 0-3-1.5c-1.7 0-3 .9-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2a3 3 0 0 1-3-1.5"/><path d="M12 6v2M12 16v2"/>',
-  broken: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/><path d="m9.5 12 5 5M14.5 12l-5 5"/>',
-  bulb: '<path d="M9 17h6M10 20.5h4"/><path d="M8.5 14.5a6 6 0 1 1 7 0c-.6.5-1 1.3-1 2.5h-5c0-1.2-.4-2-1-2.5z"/>',
-  shield: '<path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.5 7 9 4.1-1.5 7-4.7 7-9V6z"/><path d="m9 12 2.2 2.2L15 10"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
   phone: '<path d="M6 3.5h3.5l1.5 4.5-2 1.5a12 12 0 0 0 5.5 5.5l1.5-2 4.5 1.5V18a2.5 2.5 0 0 1-2.7 2.5C10.5 20 4 13.5 3.5 6.2A2.5 2.5 0 0 1 6 3.5z"/>',
-  mobile: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.500h2"/>',
-  tag: '<path d="M4 4h8l8.500 8.500-8 8L4 12z"/><path d="M8.500 8.500h.01"/>',
-  cart: '<path d="M3 4h2.5l2.2 11h10l2-8H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M8 7h7"/>',
   star: '<path d="m12 4 2.5 5.2 5.7.7-4.2 3.9 1.1 5.7L12 16.7 6.9 19.5 8 13.8 3.8 9.9l5.7-.7z"/>',
@@ -49,23 +49,19 @@ const ICONS = {
   cross: '<path d="M6 6l12 12M18 6 6 18"/>',
   out: '<path d="M8 16 17 7"/><path d="M9.5 7H17v7.5"/>',
   down: '<path d="m6 9.5 6 6 6-6"/>',
+  up: '<path d="m6 14.5 6-6 6 6"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  funnel: '<path d="M4 5h16l-6 7.500V19l-4 1.500v-8z"/>',
+  bolt: '<path d="M13 3 5 13.500h6L10.500 21 19 10.500h-6z"/>',
   expand: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
 };
 const paths = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.store}</svg>`;
 export const ic = (name) => h('span', { class: 'ic', 'aria-hidden': 'true', html: paths(name) });
-/** The icon inside an SVG drawing, centred on x, y. */
-export function icAt(name, x, y, size) {
-  const g = s('g', { transform: `translate(${x - size / 2} ${y - size / 2}) scale(${size / 24})`, class: 'mk-glyph' });
-  g.innerHTML = ICONS[name] || ICONS.store;
-  return g;
-}
-
 /** @type {[RegExp, string][]} the first that fits a niche's name or group gives its icon */
-const NICHE_ICONS = [[/dent/, 'tooth'], [/\bvet|animal|pet\b/, 'paw'], [/hair|barber|beaut|nail|cosmet|massage|salon|tattoo/, 'scissors'],
+const NICHE_ICONS = [[/dent/, 'tooth'], [/\bvet|animal|\bpet\b|\bdog/, 'paw'], [/theat|cinema|museum/, 'camera'], [/scaffold|plumb|tailor/, 'wrench'], [/hair|barber|beaut|nail|cosmet|massage|salon|tattoo/, 'scissors'],
   [/law|notar|legal|attorney/, 'scale'], [/account|tax|financ|insur|mortgage|bookkeep/, 'coins'],
   [/hotel|hostel|guest|accommod|apartment/, 'bed'], [/restaur|caf|food|bar\b|pub\b|baker|cater|wine/, 'fork'],
   [/driving|school|educat|language|kindergarten|course|tutor|child/, 'cap'], [/\bcars?\b|auto|garage|tyre|moto/, 'car'],
@@ -91,10 +87,10 @@ export const tile = (n, cls = '') => h('span', { class: `mk-tile ${cls}`, style:
 export const KINDS = {
   unknown: { label: 'Not judged', shape: 'dot', color: '--dim', r: 1.4 },
   skip: { label: 'Leave', shape: 'square', color: '--dim', r: 1.6 },
-  small: { label: 'Small money', shape: 'triangle', color: '--orange', r: 2.8, rim: true },
-  premium: { label: 'Rich, good site', shape: 'ring', color: '--violet', r: 3, rim: true },
-  look: { label: 'Look first', shape: 'gem', color: '--cyan', r: 4.4, rim: true },
-  first: { label: 'Go first', shape: 'diamond', color: '--green', r: 5.8, rim: true },
+  small: { label: 'Small budget', shape: 'triangle', color: '--orange', r: 2.8, rim: true },
+  premium: { label: 'Has money, good site', shape: 'ring', color: '--violet', r: 3, rim: true },
+  look: { label: 'Worth a look', shape: 'gem', color: '--cyan', r: 4.4, rim: true },
+  first: { label: 'Write first', shape: 'diamond', color: '--green', r: 5.8, rim: true },
 };
 export const RANK = Object.keys(KINDS);
 export const kindOf = (id) => KINDS[id] || KINDS.unknown;
@@ -115,7 +111,9 @@ export function mark(id) {
 
 // ------------------------------------------------------------------ words
 
-export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns visitors', none: 'No website found', platform: 'Only a profile page', free: 'Free builder address', unknown: 'Not checked' };
+export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', lost: 'Address lost', hacked: 'Site was hacked', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
+/** An old address that is not the firm's any more: who has it now. @type {Record<string, string>} */
+export const LOST = { betting: 'Their old address shows betting ads now', parked: 'Their old address is empty or for sale', other: 'Their old address opens another site now' };
 export const AI = { proven: 'Proven', likely: 'Likely', maybe: 'Maybe' };
 export const SURE = { high: 'Sure', mid: 'Fairly sure', low: 'A guess' };
 export const STALE = { xmas: 'Old holiday hours', closure: 'Old closing notice', covid: 'Covid notice still up' };
@@ -127,33 +125,45 @@ export function compact(n) {
   return n >= 1e4 ? `${num(n / 1e3)}K` : num(n);
 }
 
-/** What a site lacks, in two words with a picture. A wording not listed here shows as it came. @type {Record<string, [string, string]>} */
-const LACKS = { 'not made for phones': ['mobile', 'Bad on phones'], 'no tap-to-call': ['phone', 'No call button'], 'no clear prices': ['tag', 'No prices'],
-  "doesn't say what happens next": ['right', 'No next step'], 'old technology': ['clock', 'Old tech'], 'no easy way to ask for a quote': ['pen', 'No quote form'],
-  "doesn't say who does the work": ['people', 'No faces'], 'no finished jobs shown': ['camera', 'No past jobs'], 'no online booking': ['calendar', 'No booking'],
-  'no map': ['pin', 'No map'], 'no opening hours': ['clock', 'No hours'], 'no menu or offer to read': ['book', 'No menu'] };
-export function lack(text) {
-  const [icon, word] = LACKS[String(text).toLowerCase()] || ['cross', String(text)];
-  return h('span', { class: 'mk-tag bad', title: cap(text) }, ic(icon), word);
+/** What a site lacks, in two or three words. A wording not listed here shows as it came. @type {Record<string, string>} */
+const LACKS = { 'not made for phones': 'Does not fit a phone', 'no tap-to-call': 'No call button', 'no clear prices': 'No prices', "doesn't say what happens next": 'No next step',
+  'old technology': 'Old technology', 'no easy way to ask for a quote': 'No quote form', "doesn't say who does the work": 'No faces', 'no finished jobs shown': 'No past jobs',
+  'no menu or offer to read': 'No menu', 'built with 2000s web technology': 'Old technology', 'no https': 'Browsers call it “Not secure”', 'no prices on the main pages': 'No prices', 'no phone number to tap on the website': 'No phone number',
+  'only a page on a free builder': STATES.free, 'browsers show a security warning instead of the site': STATES.warns };
+/** '' for the footer's year: that is told once, by `age`, and only when it is old enough to mean something. */
+export const lack = (text) => (/footer still says/i.test(text) ? '' : LACKS[String(text).toLowerCase().split(':')[0]] || cap(text));
+
+/** What is wrong with a site in a few words each, the worst first: a list row has room for one. @returns {string[]} */
+export function faults(f) {
+  const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [STATES[f.state]] : [];
+  if (f.looks != null && f.looks < UGLY) out.push(cap(f.looks_why || 'Looks bad'));
+  if (f.age >= OLD) out.push(`Footer still says ${at.year - f.age}`);
+  if (f.speed > SLOW) out.push(`${num(f.speed, 1)} s to load`);
+  if (STALE[f.stale]) out.push(STALE[f.stale]);
+  return [...new Set([...out, ...(f.lacks || []).map(lack).filter(Boolean)])];   // the state and a lack can say the same
 }
 
-/** @type {[RegExp, string, string][]} why a firm can pay: how the reason reads, its icon, its short word ('' = as it came) */
-const PAYS = [[/paid ads/, 'megaphone', 'Set up for ads'], [/big tickets/, 'coin', 'Big jobs'], [/\bstaff\b/, 'people', ''], [/studio/, 'pen', 'Paid for a site before'], [/since \d{4}/, 'calendar', '']];
-export function pays(text) {
-  if (!text) return null;
-  const [, icon, word] = PAYS.find(([re]) => re.test(text)) || [null, 'coin', ''];
-  return h('span', { class: 'mk-tag gold', title: cap(text) }, ic(icon), word || cap(String(text).replace(/^in business /, '')));
+/** How much room a firm has for more clients, in a few words; '' when it was not measured. */
+export function roomy(f) {
+  if (f.room != null) return `${f.room}% free online`;
+  return f.dead_link || f.demand?.dead_link ? 'Booking link is dead' : '';
 }
 
-/** 0-100 as a ring with its number. `tone` is a colour's name; without one, low is red and high is green. */
-export function gauge(word, n, tone = '') {
-  const v = Math.max(0, Math.min(100, n || 0)), fair = v < 60 ? '--orange' : '--good', c = tone || (v < 40 ? '--bad' : fair);
-  const circle = (cls, more = {}) => s('circle', { cx: 20, cy: 20, r: 16, class: cls, ...more });
-  return h('span', { class: 'mk-gauge', style: `--c:var(${c})` },
-    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), h('b', null, n == null ? '?' : num(n))),
-    h('span', null, word));
+/** @type {[RegExp, string][]} why a firm can pay: how the reason reads, and shorter words for it */
+const PAYS = [[/paid ads/, 'Set up for ads'], [/big tickets/, 'Big jobs'], [/studio/, 'Paid for a site before']];
+export const pays = (text) => PAYS.find(([re]) => re.test(text))?.[1] || cap(text);
+
+/** What a site is built with: the product's own mark where there is one. */
+const MADE = { 'next.js': 'nextdotjs', 'asp.net': 'dotnet', typo3: 'typo3' };
+export function madeWith(name) {
+  const key = String(name || '').toLowerCase(), path = LOGO[MADE[key] || key.replaceAll(/[^a-z0-9]/g, '')];
+  return path ? h('span', { class: 'ic mk-logo', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="${path}"/></svg>` }) : ic('code');
 }
 
+/** Seconds on a slow phone connection until something shows: up to 1.8 is good, over 3 is slow (web.dev's own lines for a phone). */
+export const SLOW = 3;
+export const UGLY = 30;   // under this a site looks bad to anybody: at 40 an independent reviewer disagreed on 5 sites of 15
+export const OLD = 6;     // years since anybody touched the footer
 export const outLink = (href, icon, text) => h('a', { class: 'mk-link', href, target: '_blank', rel: 'noopener noreferrer' }, ic(icon), text);
 /** A reason from the data starts like a sentence. */
 export const cap = (text) => String(text || '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());

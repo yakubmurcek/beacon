@@ -117,12 +117,23 @@ FEEDBACK_KIND = 'feedback'  # his marked-up screenshot from a page's feedback bu
 DECISION_TAG = 'decision'  # the small task filed for a question asked outside any task (task 1776)
 HANDED_BACK = ('↩️ His answer went back to the chat that asked, so the work goes on there; this task only held '
                'the question. That session reports its own result.')
+NOT_AN_ANSWER = ('↔️ His note above is not taken as an answer: {} questions are open on this task ({}), and it does '
+                 'not say which one it answers. Each still waits for his answer on its own card.')
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
+REASK_SEC = 120  # a `⏳` note this soon after its author's `tasks ask` may ask the same (all seen: under 30 s)
+NOTE_SOURCE = 'task-note:'  # the card a `⏳` note on a task became
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
 APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
+# What Claude Code's AskUserQuestion returns when he typed a message instead of tapping a button: never his answer
+# (task 2076). The chat hook stores the message he typed; an answer stored as this text may be corrected once.
+CHAT_PLACEHOLDER = '[User did not answer this question'
+
+
+def chat_placeholder(v):
+    return isinstance(v, str) and v.lstrip().startswith(CHAT_PLACEHOLDER)
 
 
 def shape_lint(context):
@@ -182,6 +193,13 @@ def put_off(label):
     return bool(PUT_OFF.match(' '.join(re.sub(r'\(recommended\)', '', str(label or ''), flags=re.I).split())))
 
 
+def his_answer(v, required=False):
+    """An answer's text; the chat's placeholder is refused, so it never stands in for what he said."""
+    if chat_placeholder(v):
+        raise ValueError('answer: that is the chat placeholder, not his answer; send the message he typed')
+    return text(v, 'answer', TEXT_MAX, required=required)
+
+
 def created_at(v):
     """An asked time (epoch seconds), or None for now."""
     if not v:
@@ -236,6 +254,47 @@ def same(a, b):
 
 
 
+def signed(session_id):
+    """How a session signs its notes and cards (client/tasks author()). A `⏳` note's card names the task's newest
+    session, which need not be the one that wrote it."""
+    kind, _, sid = (session_id or '').partition(':')
+    return f'agent in hc {sid}' if kind == 'hc' else f'{kind} {sid[:8]}'
+
+
+FILLER = {'the', 'a', 'an', 'these', 'those', 'this', 'that', 'your', 'his', 'my', 'its', 'from', 'of'}
+TURNS = {'not', 'no', 'never', 'off', 'out', 'without', 'except', 'only', 'don', 'dont',  # they turn a question round
+         'ne', 'není', 'nikdy', 'bez', 'kromě', 'jen'}
+
+
+def words(s):
+    """A question's words, short verbs and numbers too, without filler and English endings."""
+    found = (w.casefold() for w in re.findall(r'\w+', s or ''))
+    return {re.sub(r'(ed|es|s)$', '', w) if len(w) > 4 else w for w in found if w not in FILLER}
+
+
+def reworded(a, b):
+    """b asks a again in more or fewer words: neither says something the other does not, nor another number or a
+    "not". Strict on purpose: a second copy of a card costs a tap, a question taken off by mistake is lost."""
+    few, more = sorted((words(a), words(b)), key=len)
+    extra = more - few
+    return len(few) >= 3 and few <= more and not extra & TURNS and not any(c.isdigit() for w in extra for c in w)
+
+
+def cut(line):
+    return line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…'
+
+
+def asked_again(q, question, note):
+    """A `⏳` note asks open card q again, so it takes q's place: the same words, whoever asked; the same author's
+    earlier note card; or a card that author filed with `tasks ask` just before and the note only rewords. All else stays."""
+    if same(q['question'].rstrip('? '), question.rstrip('? ')):
+        return True
+    if q['asked_by'] != str(note['author'])[:80]:
+        return False
+    return (q['source'] or '').startswith(NOTE_SOURCE) or (
+        note['at'] - q['created_at'] <= REASK_SEC and reworded(q['question'], question))
+
+
 def long_hub_link(s):
     """A long tailnet name in a card ("we dont use those ugly links no more", 2026-11-24): only short names, or ''."""
     m = re.search(r'\b[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b', s or '', re.I)
@@ -250,6 +309,7 @@ STALE_DAYS = 7
 # (?328 "plug in a cable" stayed after the pad worked, 2026-11-23). Cards asked together, in one go, are kept.
 SUPERSEDED_SEC = 600
 SUPERSEDED_NOTE = 'he answered a newer card of the same session (?{})'  # reopen() finds them by it
+TASK_CLOSED = 'task closed'
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
@@ -297,7 +357,8 @@ class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
         self.tasks = tasks
-        self.on_created = self.on_answered = None  # hub/rules.py listens: propose rules, answer by them
+        # hub/rules.py listens: propose rules, answer by them, follow a proposal that is withdrawn or undone
+        self.on_created = self.on_answered = self.on_withdrawn = self.on_reopened = None
         self.cardrules = None  # hub/cardrules.py, set by the server: his 👎 teaches it, refusals are logged there
         self.harvesting = False  # the live hub (server.py) turns it on: tests never run `gh`
         with store.connect() as con:
@@ -614,7 +675,7 @@ class Questions:
             project = project if project_asked else t['project']
         ask.update(
             task_id=task_id, project=project, project_asked=project_asked,
-            answer=text(fields.get('answer'), 'answer', TEXT_MAX),  # a question answered elsewhere, logged
+            answer=his_answer(fields.get('answer')),  # a question answered elsewhere, logged
             session_id=text(fields.get('session_id'), 'session_id', 200),
             source=text(fields.get('source'), 'source', 200),
             kind=kind_of(fields.get('kind')),
@@ -799,19 +860,26 @@ class Questions:
         q = self.get(qid)
         if not q:
             return None
+        answer = his_answer(fields.get('answer'), required=True)
+        via = answered_via(fields.get('via'), via, hands)
+        if q['status'] == 'answered' and chat_placeholder(q['answer']) and via == 'chat':
+            return self.correct_placeholder(q, answer, fields)
         if q['status'] != 'open':
             raise ValueError(f'status: this question is already {q["status"]}')
-        answer = text(fields.get('answer'), 'answer', TEXT_MAX, required=True)
-        via = answered_via(fields.get('via'), via, hands)
         now = time.time()
-        # Taken at once only when he answered in the asking session's own chat (it carries on); every other
-        # answer, his note on the task too, waits for the asker or the dispatcher to claim it (task 1776).
-        applied = now if via == 'chat' else None
+        # Taken at once only when he answered in the asking session's own chat (it carries on), or the chat that
+        # records it says it carries it out itself (`here`); every other answer, his note on the task too, waits for
+        # the asker or the dispatcher to claim it (task 1776). One write decides who has it, so it never runs twice.
+        # A client too old to say who it is sends no session_id: as the asker, or both chats might act on it.
+        caller = text(fields.get('session_id'), 'session_id', 200)
+        asker = 'session_id' not in fields or caller == q['session_id'] or signed(caller) == q['asked_by']
+        here = bool(fields.get('here')) and bool(caller) and not asker
+        applied = now if via == 'chat' and (asker or here) else None
         with self.store.connect() as con:
             cur = con.execute('UPDATE questions SET status = ?, answer = ?, answer_note = ?, standing = ?, answered_via = ?, '
-                        'answered_at = ?, applied_at = ?, updated_at = ? WHERE id = ? AND status = ?',
+                        'answered_at = ?, applied_at = ?, taken_by = ?, updated_at = ? WHERE id = ? AND status = ?',
                         ('answered', answer, text(fields.get('note'), 'note', TEXT_MAX), int(bool(fields.get('standing'))),
-                         via, now, applied, now, qid, 'open'))
+                         via, now, applied, caller if applied and here else None, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
         q = self.get(qid) or q
@@ -820,6 +888,23 @@ class Questions:
         self.notify(self.supersede, q)
         self.notify(self.on_answered, q)
         return q
+
+    def correct_placeholder(self, q, answer, fields):
+        """A chat answer stored as the placeholder (before task 2076) gets the words he typed: the answer only,
+        its status and who took it stay. The task's note and the rules then learn from his real words."""
+        with self.store.connect() as con:
+            cur = con.execute('UPDATE questions SET answer = ?, answer_note = COALESCE(?, answer_note), updated_at = ? '
+                              'WHERE id = ? AND answer = ?',
+                              (answer, text(fields.get('note'), 'note', TEXT_MAX), time.time(), q['id'], q['answer']))
+        if not cur.rowcount:
+            raise ValueError('status: this question was just answered')
+        fixed = self.get(q['id'])
+        if not fixed:
+            raise ValueError('status: this question was just removed')
+        if fixed.get('applied_at'):
+            self.notify(self.note_answer, fixed)
+        self.notify(self.on_answered, fixed)
+        return fixed
 
     def reopen(self, qid, withdrawn=False):
         """Undo an answer the asker hasn't taken yet, or a withdrawal, with what it took along: the older cards that
@@ -848,6 +933,7 @@ class Questions:
             self.tasks.update(t['id'], {'status': 'todo'})
         for old in behind:
             self.reopen(old)
+        self.notify(self.on_reopened, q)
         return self.get(qid)
 
     @staticmethod
@@ -884,8 +970,16 @@ class Questions:
             if cur.rowcount and drop and q['task_id'] and self.tasks is not None:
                 self.drop_emptied(q['task_id'])
             q = self.get(qid) or q
-            if hands and not cur.rowcount:
+            if cur.rowcount:
+                self.notify(self.on_withdrawn, {**q, 'dismissed': hands or note == TASK_CLOSED})
+            elif hands:
                 self.still_open(q)
+        elif q['status'] == 'answered' and chat_placeholder(q['answer']):  # no words of his to keep (task 2537)
+            with self.store.connect() as con:
+                con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = ?, updated_at = ? '
+                            'WHERE id = ? AND status = ? AND answer = ?',
+                            ('withdrawn', text(note, 'note', TEXT_MAX), time.time(), qid, 'answered', q['answer']))
+            q = self.get(qid) or q
         return q
 
     def drop_emptied(self, task_id, status='dropped', why=''):
@@ -952,33 +1046,40 @@ class Questions:
         return self.get(qid)
 
     def task_note(self, task_id, note):
-        """A note on a task: an agent's `⏳` question becomes a question here (replacing an older
-        open one on that task); his own note answers the open one."""
+        """A note on a task: an agent's `⏳` question becomes a question here (in place of the open one it
+        asks again, asked_again); his own note answers the task's open question when there is just one (a
+        session's reply card, kind `ending`, is not one). With several nobody can tell which he meant, so none is
+        answered and a note under his says so."""
         author, body = note['author'], note['text']
         with self.store.connect() as con:
-            open_ids = [r['id'] for r in con.execute(
-                'SELECT id FROM questions WHERE task_id = ? AND status = ? ORDER BY id', (task_id, 'open'))]
+            cards = [dict(r) for r in con.execute(
+                'SELECT id, question, source, asked_by, created_at FROM questions WHERE task_id = ? AND status = ? '
+                "AND kind != 'ending' ORDER BY id", (task_id, 'open'))]
         if author == OWNER_ID:
-            for qid in open_ids:
-                self.answer(qid, {'answer': body[:TEXT_MAX]}, via='task')
+            if len(cards) == 1:
+                self.answer(cards[0]['id'], {'answer': body[:TEXT_MAX]}, via='task')
+            elif cards and self.tasks is not None:
+                names = ', '.join(f"?{q['id']} „{q['question'][:80]}“" for q in cards)
+                self.tasks.comment(task_id, NOT_AN_ANSWER.format(len(cards), names), ANSWER_AUTHOR)
             return
         if not body.startswith('⏳'):
-            return
-        for qid in open_ids:
-            self.withdraw(qid, 'asked again on the task')
-        t = self.tasks.get(task_id)
-        if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
             return
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
+        for q in cards:
+            if asked_again(q, cut(line), note):  # never drop the emptied task: the new card goes on it
+                self.withdraw(q['id'], 'asked again on the task', drop=False)
+        t = self.tasks.get(task_id)
+        if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
+            return
         more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
-            'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
+            'question': cut(line),
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
             'kind': 'task', 'task_id': task_id, 'asked_by': author, 'blocking': True,
             'session_id': (t['sessions'][-1]['session_id'] if t['sessions'] else None),
-            'source': f'task-note:{note["id"]}',
+            'source': f'{NOTE_SOURCE}{note["id"]}',
         }, author)
 
     def withdraw_closed(self, task_id=None):
@@ -991,7 +1092,7 @@ class Questions:
                 "WHERE q.status = 'open' AND t.status IN ('done', 'dropped')"
                 + (' AND q.task_id = ?' if task_id is not None else ''), () if task_id is None else (task_id,))]
         for qid in ids:
-            self.withdraw(qid, 'task closed')
+            self.withdraw(qid, TASK_CLOSED)
         return len(ids)
 
     # ------------------------------------------------------------ the gate's approvals and log

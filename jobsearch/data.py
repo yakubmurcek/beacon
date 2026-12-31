@@ -7,14 +7,21 @@ Inside it, `profile.toml` (who they are, the search words, the rating rules, the
 examples/job-search/profile.toml) and the files the jobs and the page share (see jobsearch/README.md).
 """
 
+import gzip
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
+from datetime import UTC, datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 import settings  # noqa: E402  (the hub's settings, read the same way the hub reads them)
+
+STARTED = datetime.now(UTC)  # names this run's raw file: two jobs at once, or a killed one, never spoil another's
+MIN_FREE = 15 * 1024**3  # bytes left on the disk: below this the raw archive stops rather than fill it
 
 
 def folder():
@@ -42,6 +49,32 @@ def profile(base=None):
 def inside_repo(p):
     """True when a path is inside this code repo, the example included: the jobs never write or commit there."""
     return os.path.realpath(p).startswith(ROOT + os.sep)
+
+
+def market_folder():
+    """Where raw job-market inputs are kept (JOB_MARKET_DATA, outside any git repo); '' = keep none."""
+    return os.path.expanduser(os.environ.get('JOB_MARKET_DATA', ''))
+
+
+def keep_raw(job, url, answer, asked=None):
+    """Keep the text a board answered with, whole, one line in raw/boards/DATE-TIME-JOB-PID.jsonl.gz: boards drop an
+    ad when it closes, and its text and pay can't be read again. Never stops the job that called it."""
+    base = market_folder()
+    if not base or inside_repo(base):
+        return
+    now = datetime.now(UTC)
+    line = {'at': now.isoformat(timespec='seconds'), 'job': job, 'url': url, 'asked': asked, 'answer': answer}
+    try:
+        boards = os.path.join(base, 'raw', 'boards')
+        os.makedirs(boards, exist_ok=True)
+        if shutil.disk_usage(boards).free < MIN_FREE:
+            print('job search: raw answer not kept: less than 15 GB free', file=sys.stderr)
+            return
+        name = f'{STARTED:%Y-%m-%d-%H%M%S}-{job}-{os.getpid()}.jsonl.gz'
+        with gzip.open(os.path.join(boards, name), 'at', encoding='utf8') as f:
+            f.write(json.dumps(line, ensure_ascii=False) + '\n')
+    except OSError as e:
+        print(f'job search: raw answer not kept: {e}', file=sys.stderr)
 
 
 def commit(files, message, base=None):

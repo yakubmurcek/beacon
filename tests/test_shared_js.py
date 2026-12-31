@@ -43,6 +43,16 @@ console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12', 'task-42-17000
 process.exit(0);
 """), ['No project', 'No project', 'Snow game', 'Run 12', 'Task 42', 'Task 42 scratch', 'Scratch'])
 
+    def test_clean_up_never_offers_to_drop_a_task_planned_ahead(self):
+        self.assertEqual(self.run_js("""
+const { isStale } = await import('file://' + shared.replace('shared.js', 'tasks-rules.js'));
+const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+const task = (o) => ({ tags: [], status: 'todo', due: null, updated_at: Date.now() / 1000 - 30 * 86400, ...o });
+console.log(JSON.stringify([task({}), task({ due: day(-3) }), task({ due: day(0) }), task({ due: day(20) + 'T09:00' }),
+  task({ updated_at: Date.now() / 1000 }), task({ tags: ['parked'] }), task({ tags: ['auto'] })].map(isStale)));
+process.exit(0);
+"""), [True, True, False, False, False, False, False])
+
     def markdown(self, *texts):
         return self.run_js(f"""
 const {{ markdown }} = await import('file://' + shared);

@@ -24,7 +24,7 @@ STATUSES = ('todo', 'doing', 'done', 'dropped')
 OPEN = ('todo', 'doing')
 CLOSED = ('done', 'dropped')
 HOLD_TAG = 'awaiting-merge'  # a task kept doing while its PR is open (hub/loose.py)
-STALE_AFTER = 14 * 86400   # open and untouched this long: ask keep or drop
+STALE_AFTER = 14 * 86400   # open, untouched this long and not planned ahead: ask keep or drop
 SETTLE_SLACK = 30 * 60     # a task linked this long before a session's last reply belongs to that reply
 TITLE_MAX = 120
 DUE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$')
@@ -318,7 +318,9 @@ class Tasks:
                            [*cols.values(), tid, only])
         if done.rowcount:
             if claim:
-                con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+                # a chat that takes its task again is its newest session: the sweep of lost claims reads who came last
+                con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?) '
+                            'ON CONFLICT (task_id, session_id) DO UPDATE SET linked_at = excluded.linked_at',
                             (tid, str(claim)[:200], time.time()))
         elif not (claim and con.execute(
                 'SELECT 1 FROM tasks t JOIN task_sessions s ON s.task_id = t.id WHERE t.id = ? AND t.status = ? '
@@ -401,9 +403,9 @@ class Tasks:
         if session:  # the tasks one session filed or took (the Stop hook's question)
             where.append('id IN (SELECT task_id FROM task_sessions WHERE session_id = ?)')
             params.append(session)
-        if stale:
-            where.append('updated_at < ?')
-            params.append(time.time() - STALE_AFTER)
+        if stale:  # the page's rule too (web/tasks-rules.js): one planned for today or later waits for its day
+            where.append('updated_at < ? AND (due IS NULL OR substr(due, 1, 10) < ?)')
+            params += [time.time() - STALE_AFTER, self.today()]
         sql = f'SELECT * FROM tasks WHERE {" AND ".join(where)} ORDER BY updated_at DESC, id DESC'
         with self.store.connect() as con:
             rows = [self.row(r) for r in con.execute(sql, params)]

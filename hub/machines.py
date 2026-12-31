@@ -43,6 +43,8 @@ Alarms (only where HUB_ALARMS=1, i.e. the live hub), as notices in the inbox (hu
   - an always-on machine that stops reporting for 10 min (tailscale-only ones: offline 30 min);
   - a disk over 90% full on any machine that is online, unless that machine runs its own disk-watch job
     (it cleans first and tells him itself);
+  - Claude working on a machine (its session logs grow) while no Claude usage was read there for an hour, held
+    30 min: the usage reader parses Claude Code's undocumented log format, so an update that changes it is told;
   - each once per 24 h while it stays bad, a quiet 🟢 line after a good run (not a scan that caught it running);
   - the first run sends one summary of everything already broken instead of a line each.
 """
@@ -60,6 +62,7 @@ from datetime import datetime
 import freshness
 import jobruns
 import limits
+import parts
 from apps import NET_ERRORS
 from flows import Flows
 from jobruns import plain_why
@@ -91,6 +94,10 @@ DISK_ROOMY = 0.12         # a told full disk is fixed with this share free, not 
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
+WRITING_SEC = 600         # a Claude session whose log grew this recently is working
+UNREAD_SEC = 3600         # ...while no Claude usage was read on its machine for this long
+BLIND_GRACE_SEC = 1800    # and both held this long: the collector can't read Claude's logs (a format change)
+CLAUDE = 'Claude Code'    # the agent name both the usage rows and the live sessions carry (collector/collect.py, live.py)
 DISK_FULL_PCT = 90        # a disk this full, as the card shows it (rounded), is a problem
 DISK_WARN_PCT = 80        # ...and this full is drawn in the warning colour
 MAIN_MOUNTS = ('/', '/System/Volumes/Data')  # the system disk, on Linux and on a Mac
@@ -411,7 +418,7 @@ def machine_state(m, mine, reported, now):
 
 
 class Machines:
-    def __init__(self, store, alarms=None, runs=None):
+    def __init__(self, store, alarms=None, runs=None, used=None):
         self.store = store
         self.alarms = os.environ.get('HUB_ALARMS') == '1' if alarms is None else alarms
         self._ts = (0, {})
@@ -420,12 +427,16 @@ class Machines:
         self._last = (0, None)  # (when, what) view() last built
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
+        self.code = freshness.Running()  # what this process started from: a pull without a restart is told
         self.routes = Routes(store)
         self.flows = Flows()
         self.owners = lambda machines: {}  # (machine, job) -> its registry workflow (set by hub/featuremap.py)
         self.runs = runs  # every job's last runs (hub/jobruns.py JobRuns)
+        self.used = used  # setup parts that said they were used (hub/parts.py Used)
         if runs:
             runs.prune()
+        self._blind_since = {}  # machine -> first time Claude was seen working there with no usage read
+        self._calls_read = set()  # machines with Claude calls read in the last UNREAD_SEC: the only fix for claude-logs
         self.uptime = Uptime()
         self.uptime.warm()
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
@@ -543,9 +554,11 @@ class Machines:
         out = [self.machine(n, (hosts.get(n), pushes.get(n)), seen.get(n, {}), ts.get(n), now, runs) for n in names]
         out = [m for m in out if worth_listing(m, now)]
         lag = self._lag(out, now)
+        blind = self._blind_logs(now)
         for m in out:  # outdated copies the per-machine view can't see alone: tool versions, dead hooks
             if m['online']:
-                add_drift(m, lag.get(m['machine'], []) + ([deaf[m['machine']]] if m['machine'] in deaf else []))
+                add_drift(m, lag.get(m['machine'], []) + ([deaf[m['machine']]] if m['machine'] in deaf else [])
+                          + ([blind[m['machine']]] if m['machine'] in blind else []))
         out.sort(key=lambda m: (STATE_ORDER[m['state']], not m['always_on'], m['machine']))
         pages = self.pages(now)
         for m in out:
@@ -567,7 +580,22 @@ class Machines:
                     if owner['jobs'] > 1:  # its failing jobs are one line and one count on the page
                         j['flow_title'] = owner['title']
         gate, seen = self.gate()
-        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+        return dict(out, flows=self.flows.view(out['machines']), setup=self.setup(out['machines']),
+                    limits=limits.view(gate=gate, gate_seen=seen))
+
+    def setup(self, machines):
+        """What the owner's setup can give each machine and which of it is on (hub/parts.py)."""
+        try:
+            return parts.build(self.flows.registry.read(), machines, used=self.used.read() if self.used else None)
+        except Exception as e:  # a hand edit in the registry must not take the page down
+            log.warning('setup parts: %s: %s', type(e).__name__, e)
+            return []
+
+    def part_used(self, body):
+        """POST /api/setup/used: a part of the setup says it was just used on a machine."""
+        if not self.used:
+            raise ValueError('nowhere to keep it here')
+        return self.used.save(self.flows.registry.read(), body)
 
     def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
@@ -603,6 +631,38 @@ class Machines:
             deaf = freshness.deaf_hooks(con, now)
         return hosts, seen, pushes, deaf
 
+    def _blind_logs(self, now):
+        """{machine: problem} where Claude keeps working (its session logs grow, seen from file times in the live
+        push) but no Claude usage was read from those logs for an hour, held for half an hour. The usage reader
+        parses Claude Code's own log files, an undocumented format: an update that changes it would otherwise
+        only show as wrong numbers."""
+        try:
+            with self.store.connect() as con:
+                live = con.execute('SELECT machine, sessions FROM live WHERE seen_at > ?',
+                                   (now - WRITING_SEC,)).fetchall()
+                read = {r['machine'] for r in con.execute(
+                    "SELECT DISTINCT machine FROM events WHERE agent = ? AND kind = 'call' AND ts > ?",
+                    (CLAUDE, now - UNREAD_SEC))}
+        except Exception as e:  # a bad report never breaks the view
+            log.warning('claude logs: %s: %s', type(e).__name__, e)
+            return {}
+        working = set()
+        for r in live:
+            try:
+                sessions = json.loads(r['sessions'])
+            except ValueError:
+                continue
+            if any(isinstance(x, dict) and x.get('agent') == CLAUDE and ':pid-' not in str(x.get('id', ''))
+                   and isinstance(x.get('last'), (int, float)) and now - x['last'] <= WRITING_SEC for x in sessions):
+                working.add(r['machine'])
+        self._calls_read = read
+        blind = working - read
+        self._blind_since = {k: self._blind_since.get(k, now) for k in blind}
+        return {k: {'key': f'drift:{k}:claude-logs', 'since': since, 'name': "Beacon's Claude log reader",
+                    'text': 'Claude is working but Beacon read no model calls from its logs for 1 h '
+                            "(Claude's log format changed, or every call fails on a limit)"}
+                for k, since in self._blind_since.items() if now - since >= BLIND_GRACE_SEC}
+
     def _lag(self, machines, now):
         """{machine: [problem]}: tools behind another machine's copy, and the hub's own blind spot."""
         lag = freshness.version_lag(machines)
@@ -611,6 +671,9 @@ class Machines:
             lag.setdefault(HUB_MACHINE, []).append({
                 'key': f'drift:{HUB_MACHINE}:sources', 'since': None, 'name': 'GitHub login',
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
+        old = self.code.problem(HUB_MACHINE, now) if HUB_MACHINE else None
+        if old:
+            lag.setdefault(HUB_MACHINE, []).append(old)
         phone = PHONE(now) if PHONE and HUB_MACHINE else None
         if phone:  # with no second channel, a dead one would be silent: the hub's card says it, and so does the TV
             lag.setdefault(HUB_MACHINE, []).append({'key': f'drift:{HUB_MACHINE}:phone', 'since': None,
@@ -764,6 +827,8 @@ class Machines:
         for k, r in gone.items():
             if k.endswith(':disk') and not has_room(stats.get(k.split(':')[1]), r['text'] or ''):
                 continue  # just under the line, or no numbers this pass: still told, not fixed
+            if k.endswith(':claude-logs') and k.split(':')[1] not in self._calls_read:
+                continue  # Claude only went quiet (a break, a hub restart): fixed once its calls are read again
             fixed = is_fixed(k, r, listed, online)
             if fixed is None:  # no longer listed and no longer shown as gone: let it go quietly
                 self._delete(k)

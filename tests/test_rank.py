@@ -94,6 +94,18 @@ class RankStoreTest(unittest.TestCase):
         self.assertEqual(users["value"], 105)
         self.assertEqual(users["last7"], 5)
 
+    def test_sessions_are_those_usage_counts_as_typed(self):
+        noon = self.store.day_bounds(self.day(1))[0] + 12 * 3600
+        said = {'typed': ['fix the login'], 'job': ['[scheduled] nightly check'], 'command': ['/clear'],
+                'joined': ['[scheduled] nightly check', 'stop that']}
+        self.store.ingest('devbox', [
+            {'id': f'{s}{i}', 'agent': 'Claude Code', 'session': s, 'project': 'shop', 'ts': noon + i, 'kind': 'prompt',
+             'text': t}
+            for s, texts in said.items() for i, t in enumerate(texts)])
+        usage = [s for s in self.store.day_aggs([self.day(1)])[self.day(1)]['sessions'].values() if s['prompts']]
+        self.assertEqual(self.rank.local_days(noon - 3600), {self.day(1): {'sessions': 2}})
+        self.assertEqual(len(usage), 2)
+
     def test_failed_source_keeps_the_good_days(self):
         self.rank.ingest({"sources": {"roblox": {"ok": True}}, "days": {self.day(3): {"roblox_new": 40}}})
         self.rank.ingest({"sources": {"roblox": {"ok": False, "why": "timeout"}}, "days": {}})

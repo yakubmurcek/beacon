@@ -10,6 +10,7 @@ GitHub refresh failed on an expired login, 2026-11-22). Each fix covered one cop
   or a file of the hub's own checkout. A copy older than the source past its grace is a machine problem: red on
   /machines and one alarm line in the inbox (hub/machines.py).
 - The collector pulls a clean checkout the hub calls stale (`git pull --ff-only`), so he only hears when that failed.
+- The hub itself: Python code its checkout got after the process started runs only after a restart (`Running`).
 - Two checks need no list: a tool (Claude Code, Codex) far behind the newest version on another machine, and a
   machine whose sessions post no cards through their hook while the nightly backstop keeps filling them in.
 
@@ -22,8 +23,10 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
+from datetime import datetime
 
 from settings import CONFIG
 
@@ -54,6 +57,71 @@ def inventory(machine):
             'files': [{'name': f['name'], 'paths': paths(f)} for f in s.get('files') or [] if applies(f, machine)]}
 
 
+class Running:
+    """The code this process started from, against what its checkout holds now. A pull changes `web/` at once and the
+    server only at its next restart: on 2026-12-26 the hub ran hours-old code while every page looked fine."""
+    GRACE = 600                # a deploy restarts within this
+    FOLDERS = ('hub', 'collector', 'jobsearch')
+    LOOSE = ('client/tasks', 'collector/collect.py')  # loaded by path (hub/gate.py, hub/week.py), so not in sys.modules
+
+    def __init__(self, root=ROOT, loaded=None):
+        self.root = root
+        self.loaded = loaded or self._loaded
+        self._seen = {}        # path -> ((mtime, size), sha): a file is read again only once it changed
+        self.since = None      # when the checkout was first seen to differ
+        self.started_at = time.time()
+        self.commit = self._commit()
+        self.had = {p: self._sha(p) for p in self._python()}
+
+    def _commit(self):
+        try:
+            return subprocess.check_output(['git', '-C', self.root, 'rev-parse', 'HEAD'], text=True, timeout=5,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.SubprocessError):  # no git here, or a copy that is no checkout
+            return None
+
+    def _python(self):
+        out: set[str] = set(self.LOOSE)
+        for top in self.FOLDERS:
+            for d, _, files in os.walk(os.path.join(self.root, top)):
+                out.update(self._rel(os.path.join(d, f)) for f in files if f.endswith('.py'))
+        return out
+
+    def _rel(self, path):
+        return os.path.relpath(path, self.root).replace(os.sep, '/')
+
+    def _loaded(self):
+        """The checkout's files this process runs: a changed collector or test file needs no restart."""
+        files = [getattr(m, '__file__', None) for m in list(sys.modules.values())]
+        return {self._rel(f) for f in files if f and os.path.abspath(f).startswith(self.root + os.sep)} | set(self.LOOSE)
+
+    def _sha(self, path):
+        full = os.path.join(self.root, path)
+        try:
+            st = os.stat(full)
+            mark = (st.st_mtime_ns, st.st_size)
+            if self._seen.get(path, (None,))[0] != mark:
+                with open(full, 'rb') as f:
+                    self._seen[path] = (mark, hashlib.sha256(f.read()).hexdigest())
+        except OSError:
+            return None
+        return self._seen[path][1]
+
+    def view(self, now):
+        """GET /api/meta `code`: the commit it started from, and what changed under it since when."""
+        changed = sorted(p for p in self.loaded() if p in self.had and self._sha(p) != self.had[p])
+        self.since = (self.since or now) if changed else None
+        return {'commit': self.commit, 'started_at': self.started_at, 'changed': changed, 'changed_since': self.since}
+
+    def problem(self, machine, now):
+        """The hub's own drift line once the grace is over, else None."""
+        since = self.view(now)['changed_since']
+        if since is None or now - since < self.GRACE:
+            return None
+        return {'key': f'drift:{machine}:hub-code', 'since': since, 'name': 'Beacon (restart its service)',
+                'text': 'Beacon runs older code than its checkout holds: restart it'}
+
+
 def version_tuple(text):
     m = re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)', text or '')  # a number's start only: one try per digit run
     return tuple(int(x) for x in m.groups()) if m else None
@@ -75,7 +143,6 @@ class Sources:
         if out.returncode != 0:
             return None
         sha, _, date = out.stdout.strip().partition(' ')
-        from datetime import datetime
         return sha, datetime.fromisoformat(date.replace('Z', '+00:00')).timestamp()
 
     def head(self, repo, now):
@@ -96,6 +163,33 @@ class Sources:
             self._heads[repo] = (now, got)
         return got
 
+    def missing_since(self, repo, sha, head, now):
+        """When a checkout at `sha` started missing changes: the time of the oldest commit between it and `head`, through
+        GitHub's compare. None when GitHub can't say (a commit it never saw, no answer). Measured from the newest commit
+        instead, a repo that changes every day kept an old checkout inside its grace for good."""
+        if not sha:
+            return None
+        key = f'since:{repo}:{sha}'
+        with self._lock:
+            at, got = self._heads.get(key, (0, None))
+            if (got and got[0] == head) or now - at < HEAD_EVERY:
+                return got[1] if got else None
+        try:
+            since = self.oldest(repo, sha, head)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            since = None
+        with self._lock:
+            self._heads[key] = (now, (head, since) if since else None)
+        return since
+
+    @staticmethod
+    def oldest(repo, sha, head):
+        out = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{sha}...{head}',
+                              '--jq', '.commits[0].commit.committer.date // ""'],
+                             capture_output=True, text=True, timeout=15, check=False)
+        said = out.stdout.strip()
+        return datetime.fromisoformat(said.replace('Z', '+00:00')).timestamp() if out.returncode == 0 and said else None
+
     def repo_file(self, repo, source, now):
         """(sha256, last commit time) of a file in another repo, through GitHub, cached like the heads."""
         key = f'{repo}:{source}'
@@ -108,7 +202,6 @@ class Sources:
                                  capture_output=True, timeout=15, check=False)
             when = subprocess.run(['gh', 'api', f'repos/{repo}/commits?path={source}&per_page=1',
                                    '--jq', '.[0].commit.committer.date'], capture_output=True, text=True, timeout=15, check=False)
-            from datetime import datetime
             got = (hashlib.sha256(raw.stdout).hexdigest(),
                    datetime.fromisoformat(when.stdout.strip().replace('Z', '+00:00')).timestamp()) \
                 if raw.returncode == 0 and when.returncode == 0 else None
@@ -200,12 +293,12 @@ def check(machine, fresh, sources, now):
         head = sources.head(c['repo'], now)
         if not head or mine.get('sha') == head[0] or (mine.get('time') or 0) >= head[1]:
             continue  # the same, or ahead (a local commit not pushed yet)
-        grace = 3600 * c.get('grace_h', DEFAULT_GRACE_H)
-        if now - head[1] < grace:
+        since = sources.missing_since(c['repo'], mine.get('sha'), head[0], now) or head[1]
+        if now - since < 3600 * c.get('grace_h', DEFAULT_GRACE_H):
             continue
-        hours = round((now - head[1]) / 3600)
+        hours = round((now - since) / 3600)
         dirty = ' (local edits block its update)' if mine.get('dirty') else ''
-        out.append({'key': f"drift:{machine}:{c['name']}", 'since': head[1], 'fix': 'pull' if not mine.get('dirty') else None,
+        out.append({'key': f"drift:{machine}:{c['name']}", 'since': since, 'fix': 'pull' if not mine.get('dirty') else None,
                     'name': c['name'], 'text': f"{c['name']} is outdated: missing {hours} h of changes{dirty}"})
     files = {f['name']: f for f in (fresh or {}).get('files') or []}
     for f in s.get('files') or []:

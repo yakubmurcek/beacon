@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.parse
@@ -39,6 +40,37 @@ def reader(hub, env):
         finally:
             conn.close()
     return get
+
+
+class TestHubThatKnowsHim(unittest.TestCase):
+    def start(self, **env):
+        return subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'hub_as_him.py')], capture_output=True, text=True,
+                              timeout=60, check=False,
+                              env={**os.environ, 'HUB_LOOPS': '0', 'USAGE_PORT': str(layout_check.free_port()), **env})
+
+    def test_it_never_starts_on_a_real_database(self):
+        with tempfile.TemporaryDirectory(prefix='beacon-layout-') as tmp, tempfile.TemporaryDirectory() as real:
+            db = os.path.join(real, 'usage.db')
+            os.symlink(db, os.path.join(tmp, 'linked.db'))
+            dots = os.path.join(tmp, '..', os.path.basename(real), 'usage.db')
+            for folder, path in ((tmp, db), ('', db), (real, db), (tmp, dots), (tmp, os.path.join(tmp, 'linked.db')), (tmp, '')):
+                with self.subTest(folder=folder, db=path):
+                    r = self.start(LAYOUT_TMP=folder, USAGE_DB=path)
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn('only on the throwaway database', r.stderr)
+            self.assertEqual(os.listdir(real), [])
+
+    def test_only_his_device_is_him(self):
+        with throwaway_hub(him=True) as (hub, _):
+            def add(**headers):
+                conn = http.client.HTTPConnection('127.0.0.1', urllib.parse.urlsplit(hub).port, timeout=30)
+                self.addCleanup(conn.close)
+                conn.request('POST', '/api/tasks', json.dumps({'title': 'Water the plants', 'project': 'snow-game'}),
+                             {'Content-Type': 'application/json', **headers})
+                return conn.getresponse().status
+            self.assertEqual(add(**{'X-Forwarded-For': '100.64.0.99'}), 201)
+            self.assertEqual(add(**{'X-Forwarded-For': '100.64.0.98'}), 401)
+            self.assertEqual(add(), 401)
 
 
 class TestDemoData(unittest.TestCase):

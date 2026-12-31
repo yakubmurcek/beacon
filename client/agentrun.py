@@ -116,6 +116,8 @@ REVIEW_SCHEMA = json.dumps({'type': 'object', 'required': ['pass', 'findings'], 
     'pass': {'type': 'boolean', 'description': 'true only when the change does what the task asks and nothing in it is a bug'},
     'findings': {'type': 'array', 'items': {'type': 'string'}, 'description': 'each real problem, one line'}}})
 DIFF_MAX = 60000   # characters one reviewer reads; a bigger change is read in parts, side by side, and every part must pass
+REVIEW_SEC = (150, 250)  # a reviewer answers within a minute (measured 2026-12-31) or hangs: a short try, then a longer
+# one; both together fit the dispatcher's 600 s
 PARTS_MAX = 8
 
 
@@ -132,12 +134,19 @@ class AtLimit(Unfinished):
 LIMIT_HIT = re.compile(r'\bhit your\b.{0,40}\blimit\b|\busage limit reached\b', re.I)
 
 
+def ask(cmd: list[str], env: dict[str, str]) -> 'subprocess.CompletedProcess[str]':
+    """One call to GitHub; one that hangs or can't start reads as a failed one, so the gate still ends with an answer."""
+    try:
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 124, '', str(e))
+
+
 def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     """(state, why): 'green' when every check passed or was skipped (a repo with no CI has nothing to be red),
     'pending' while one still runs, 'red' otherwise. `gh pr view --json statusCheckRollup`: the box's gh (2.46)
     has no `gh pr checks --json`."""
-    r = subprocess.run([gh, 'pr', 'view', pr, '--json', 'statusCheckRollup'], env=env, capture_output=True, text=True,
-                       timeout=60, check=False)
+    r = ask([gh, 'pr', 'view', pr, '--json', 'statusCheckRollup'], env)
     try:
         got: Any = json.loads(r.stdout or 'null')
         rollup: Any = cast(J, got).get('statusCheckRollup') if isinstance(got, dict) else None
@@ -232,7 +241,7 @@ def outline(diff: str) -> str:
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
     without him) the repo's merge policy. A diff over DIFF_MAX is read whole, by one reviewer a part; all must pass."""
-    d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
+    d = ask([gh, 'pr', 'diff', pr], env)
     if d.returncode or not d.stdout.strip():
         return False, [Unfinished(f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})")]
     parts = parts_of(d.stdout)
@@ -279,9 +288,11 @@ def ask_reviewer(name: str, prompt: str, claude: str, env: dict[str, str]) -> tu
     """One reviewer's verdict on a whole change, or on one part of it."""
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
-        r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
-                            '--name', name], input=prompt, env=env,
-                           capture_output=True, text=True, timeout=300, check=False)  # the gate fits the dispatcher's 600 s
+        cmd = [claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA, '--name', name]
+        try:
+            r = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=REVIEW_SEC[0], check=False)
+        except subprocess.TimeoutExpired:  # it never got an answer: asked once more, no verdict was given
+            r = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=REVIEW_SEC[1], check=False)
         if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
             return False, [AtLimit("the review waits for the plan's usage limit to reset")]
         out: J = json.loads(r.stdout or '{}')
@@ -307,8 +318,7 @@ def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
         return (None if isinstance(findings[0], AtLimit) else False), findings[0]
     body = ('Independent review: passed.' if passed else 'Independent review: not passed.') + \
         ''.join(f'\n- {f}' for f in findings)
-    subprocess.run([gh, 'pr', 'comment', pr, '--body', body], env=env, capture_output=True, text=True, timeout=60,
-                   check=False)
+    ask([gh, 'pr', 'comment', pr, '--body', body], env)  # a comment that fails never costs the verdict
     if not passed:
         return False, 'the independent review found: ' + ('; '.join(findings)[:300] or 'no reason given')
     return True, why + ', independent review passed'

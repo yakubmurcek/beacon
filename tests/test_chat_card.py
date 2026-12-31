@@ -29,6 +29,7 @@ class ChatCard(unittest.TestCase):
         sent = []
         with mock.patch.object(cli, 'hooks_off', return_value=False), \
                 mock.patch.object(cli, 'open_question_for_box', return_value=None), \
+                mock.patch.object(cli, '_news_quietly', return_value=''), \
                 mock.patch.object(cli, 'quick', side_effect=lambda path, body=None, **k: sent.append((path, body))):
             cli.hook_ask_shown(ev)
         self.assertEqual(len(sent), 1)

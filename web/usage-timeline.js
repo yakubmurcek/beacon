@@ -149,14 +149,15 @@ export function renderTimeline(d) {
   // Labels keep ~48px apart whatever the screen width.
   const trackPx = Math.max(200, ($('timeline').clientWidth || 1000) - (innerWidth <= 720 ? 112 : 200));
   const minGap = (48 / trackPx) * 100;
+  const nearEnd = (/** @type {number} */ x) => ((100 - x) / 100) * trackPx < 24;
   for (const p of pieces) {
     if (p.idle) {
       const mins = (p.b - p.a) / 60;
       if (p.x + p.w / 2 - lastX < minGap) { lastX = Math.max(lastX, p.x + p.w); continue; }
       // a label centred on a sliver at the right edge would hang out of the card ("lat"): it ends at the edge instead
-      const mid = p.x + p.w / 2, atEnd = ((100 - mid) / 100) * trackPx < 24;
+      const mid = p.x + p.w / 2, atEnd = nearEnd(mid);
       ticks.push(h('span', { class: atEnd ? 'idle-l at-end' : 'idle-l', style: `left:${atEnd ? 100 : mid}%`, title: `${clock(p.a)}–${clock(p.b)} ${p.future ? 'still ahead' : 'nothing running'}` },
-        p.future ? 'later' : [h('small', null, 'break'), fmtMin(mins).replace(/ 00m$/, 'h').replace(' ', '')]));
+        p.future ? 'later' : [h('small', null, 'break'), fmtMin(mins).replace(/ 00m$/, '').replace(' ', '')]));
       lastX = p.x + p.w;
       continue;
     }
@@ -167,7 +168,7 @@ export function renderTimeline(d) {
     for (const ts of marks) {
       const x = pct(ts);
       if (ts > p.b || x - lastX < minGap) continue;
-      ticks.push(h('span', { style: `left:${x}%` }, clock(ts)));
+      ticks.push(h('span', { class: nearEnd(x) ? 'at-end' : null, style: `left:${nearEnd(x) ? 100 : x}%` }, clock(ts)));
       lastX = x;
     }
   }
@@ -203,8 +204,8 @@ export function renderTimeline(d) {
         style: `left:${pct(m.a)}%;width:${w}%;top:11px;--c:${projectColor(main.project)}`,
         onmouseenter: (e) => showTip(e, spanTip(m, list, main)), onmousemove: moveTip, onmouseleave: hideTip,
         onclick: () => { void openSession(main); }, onkeydown: onPress(() => void openSession(main)),
-      }, px > 64 ? h('span', { class: 'bl' }, fmtMin(mins)) : null,
-      peak > 1 && px > 26 ? h('span', { class: 'bx' }, `×${peak}`) : null));
+      }, px > (peak > 1 ? 96 : 64) ? h('span', { class: 'bl' }, fmtMin(mins)) : null,
+      peak > 1 && px > 46 ? h('span', { class: 'bx' }, `×${peak}`) : null));
     }
     const track = h('div', { class: 'lane-track', style: 'height:46px' }, idleEls(), blocks);
     let label;

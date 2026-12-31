@@ -17,6 +17,7 @@ Direct API callers (no log of their own) show the model their script names and "
 """
 import bisect
 import datetime
+import hashlib
 import json
 import logging
 import re
@@ -133,6 +134,23 @@ def prompt_label(text):
     first = re.split(r'(?<=[.!?:])\s', t, maxsplit=1)[0]
     return (first[:90] + '…') if len(first) > 90 else first
 
+
+
+UNNAMED = {'loop': 'Loop in a session', 'prompt': 'Sessions another agent started'}
+
+
+def without_prompts(view):
+    """The page's data for a caller who may not read what he typed (task 2089): a job known only by a prompt
+    (`linked` false) is named and keyed from that prompt's first words, or from its session's own name, so it
+    gets the plain name of its kind and a key that says nothing. The numbers stay; the cached build is not changed."""
+    def plain(x):
+        if x.get('linked', True):
+            return x
+        kind = x['id'].split('/', 1)[-1].split(':', 1)[0]
+        mark = hashlib.sha256(x['id'].encode()).hexdigest()[:12]
+        return {**x, 'id': f"{x['machine']}/{kind}:{mark}", 'name': UNNAMED.get(kind, UNNAMED['prompt'])}
+    jobs = [plain(x) for x in view.get('jobs') or []]
+    return {**view, 'jobs': jobs}
 
 
 def listed_jobs(hosts):
@@ -327,12 +345,15 @@ class AIJobs:
         if not isinstance(runs, list) or not runs:
             return
         now = time.time()
-        rows = []
+        rows, named = [], []
         for r in runs[:200]:
             if not isinstance(r, dict) or not isinstance(r.get('job'), str):
                 continue
             sess = r.get('session') if isinstance(r.get('session'), str) else None
-            run = sess or f"pid:{r.get('pid')}:{int(r.get('started') or 0)}"
+            run = by_pid = f"pid:{r.get('pid')}:{int(r.get('started') or 0)}"
+            if sess:
+                run = sess
+                named.append((str(machine)[:64], by_pid))
             opt = lambda v: str(v)[:60] if isinstance(v, str) and v else None  # noqa: E731
             rows.append((str(machine)[:64], run[:200], r['job'][:200], str(r.get('agent') or '')[:40] or None,
                          sess and sess[:200], now, now, opt(r.get('model')), opt(r.get('effort'))))
@@ -344,6 +365,8 @@ class AIJobs:
                     'last_seen = excluded.last_seen, job = excluded.job, '
                     'model = coalesce(excluded.model, job_runs.model), effort = coalesce(excluded.effort, job_runs.effort)',
                     rows)
+                # Seen a moment before its session file was there: the same run, not a second one that logged nothing.
+                con.executemany('DELETE FROM job_runs WHERE machine = ? AND run = ?', named)
         except Exception as e:  # never fail a push over this
             log.warning('%s: runs not stored: %s: %s', str(machine).replace('\r', ' ').replace('\n', ' '), type(e).__name__, e)
 
@@ -543,9 +566,9 @@ class AIJobs:
     @staticmethod
     def name_of(gid, job, g):
         if gid.startswith('loop:'):
-            return g['label'] or 'Loop in a session'
+            return g['label'] or UNNAMED['loop']
         if gid.startswith('prompt:'):
-            return g['label'] or 'Sessions another agent started'
+            return g['label'] or UNNAMED['prompt']
         name = gid.split(':', 1)[1].rsplit('\\', 1)[-1]  # a Windows task sits under a folder path (\\Name)
         name = re.sub('^' + re.escape(LAUNCHD_PREFIX), '', name)
         if ' ' in name:  # already words ("Smash the Car session"): keep its capitals

@@ -2,6 +2,7 @@
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { backupList } from './backups-rows.js';
+import { setupView } from './setup-view.js';
 import { storageView } from './storage-view.js';
 import { $, api, DAY, date, dayName, emptyState, h, keepFresh, s, shape, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
@@ -426,6 +427,7 @@ function route() {
   if (hash.startsWith('desk')) return { view: 'desk' };
   if (hash.startsWith('backups')) return { view: 'backups' };
   if (hash.startsWith('storage')) return { view: 'storage' };
+  if (hash.startsWith('setup')) return { view: 'setup', machine: decodeURIComponent(hash.slice(6)) };
   if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
   if (hash.startsWith('flows')) return { view: 'flows' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
@@ -443,6 +445,7 @@ function clearSearch() {
 /** The tab's content for a route. */
 function viewFor(r, list) {
   const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, backups: backupsView, storage: () => storageView(storage),
+    setup: () => setupView(data.setup || [], r.machine, query),
     flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
   return (views[r.view] || (() => overview(list)))();
 }

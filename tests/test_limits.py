@@ -55,10 +55,40 @@ class Limits(unittest.TestCase):
         self.assertEqual(quiet['state'], 'closed')
         self.assertEqual(by_id(at(12))['agent-quiet']['state'], 'open')
 
+    def agent_lines(self, **units):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(limits, 'units_dir', return_value=d):
+            for name, env in units.items():
+                with open(os.path.join(d, name.replace('_', '-') + '.service'), 'w', encoding='utf-8') as f:
+                    f.write('[Service]\n' + ''.join(f'Environment=TASK_AGENT_{k}={v}\n' for k, v in env.items()))
+            return by_id(at(12))
+
+    def test_the_task_agents_caps_are_its_units(self):
+        got = self.agent_lines(task_agent={'MAX_RUNS': 100000, 'DAILY_USD': 100000, 'WEEK_PCT': 100},
+                               task_agent_moves={'TAPPED': 1, 'MAX_RUNS': 10})
+        self.assertIn("No daily limit on runs or work · stops when the week's plan is used up", got['agent-cap']['rule'])
+        self.assertNotIn('30 runs', got['agent-cap']['rule'])
+        self.assertEqual(got['agent-moves']['rule'],
+                         'At most 10 runs in 24 h · stops for the day past 25 USD of work at API prices')
+        got = self.agent_lines(task_agent={'MAX_RUNS': 12}, task_agent_2={'MAX_RUNS': 12})
+        self.assertIn('At most 12 runs in 24 h · stops for the day past 100 USD', got['agent-cap']['rule'])
+        self.assertIn('90 % of the week', got['agent-cap']['rule'])
+        self.assertNotIn('agent-moves', got)
+        self.assertIn('No limit on runs', self.agent_lines(task_agent={'MAX_RUNS': 100000})['agent-cap']['rule'])
+
+    def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):
+        self.assertIn('Its caps are not known here · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])
+
+    def test_the_event_rides_show_the_planners_cap(self):
+        cap = limits.constants(limits.TRIPS)['DAILY']
+        self.assertIn(f'At most {cap} questions a day', by_id(at(12))['event-rides']['rule'])
+
     def test_the_job_scout_shows_its_nightly_caps(self):
         scout = by_id(at(12))['job-scout']
         self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
         self.assertIn('at most 30 LinkedIn ads, one call every 5 min', scout['rule'])
+
+    def test_the_sales_notice_shows_its_hour(self):
+        self.assertIn('from Friday 15:00 to Sunday', by_id(at(12))['sales-week']['rule'])
 
     def test_the_brain_index_shows_the_cap_of_the_script_that_spends(self):
         with tempfile.TemporaryDirectory() as d:
@@ -71,6 +101,22 @@ class Limits(unittest.TestCase):
                 with open(script, 'w', encoding='utf-8') as f:
                     f.write('OTHER = 1\n')
                 self.assertEqual(by_id(at(12))['brain-embed']['state'], 'broken')
+
+    def test_the_iphone_job_shows_its_hours_and_caps(self):
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, 'iphone-watch.py')
+            with mock.patch.object(limits, 'IPHONE_WATCH', script):
+                self.assertNotIn('iphone-watch', by_id(at(12)))  # no such job here: no line
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write("HOURS = (9, 22)\nGAP_H = 3\nMAX_MIN = 60\nMAX_USD = 10\nTAG = 'iphone-test'\n")
+                line = by_id(at(12))['iphone-watch']
+                self.assertIn('Only 9:00 to 22:00, only when a task tagged iphone-test waits', line['rule'])
+                self.assertIn('3 h apart · each at most 60 min and 10 USD', line['rule'])
+                self.assertEqual(line['state'], 'open')
+                self.assertEqual(by_id(at(23))['iphone-watch']['state'], 'closed')
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write('OTHER = 1\n')
+                self.assertEqual(by_id(at(12))['iphone-watch']['state'], 'broken')
 
     def test_phone_and_labs_read_their_modules(self):
         sys_notify = limits.constants(limits.NOTIFY)
@@ -135,7 +181,11 @@ class GateSwitches(unittest.TestCase):
                 json.dump({'o/a': [{'at': 99000.0}, {'at': 1.0}], '_stopped': {'o/b': 'reverted "x"'}}, f)
             with open(os.path.join(d, 'stopped'), 'w', encoding='utf-8') as f:
                 f.write('stop\n')
+            self.assertFalse(host.gate(100000.0)['paused'])
+            with open(os.path.join(d, 'paused'), 'w', encoding='utf-8') as f:
+                f.write('2026-01-01 10:00\n')
             got = host.gate(100000.0)
+        self.assertTrue(got['paused'])
         self.assertEqual(got['stopped'], 'stop')
         self.assertEqual(got['repos']['o/a'], {'merged_24h': 1, 'breaker': ''})
         self.assertEqual(got['repos']['o/b']['breaker'], 'reverted "x"')

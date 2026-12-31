@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT, LiveHub  # noqa: E402
@@ -266,6 +267,43 @@ class EndingsStoreTest(unittest.TestCase):
         self.assertEqual(self.e.clear(ids=ids), {'cleared': 2})
         self.assertEqual([x['state'] for x in self.e.feed()], ['stuck'])
 
+    CLAIMS = json.dumps({'claims': [{'page': 'Start small', 'ok': True},
+                                    {'page': '3 tips', 'ok': False, 'why': 'number: 5 in the note'}]}, indent=1)
+    IN_WORDS = ('2 claims, 1 not ok: number: 5 in the note', None, [])
+
+    def json_reply(self, sid, reply, **kw):
+        """As the Stop hook posts a job's JSON reply: its first line, its last as the next step, the stand-in button."""
+        rows = reply.splitlines()
+        return self.e.post({'session_id': sid, 'line': rows[0], 'next': rows[-1], 'actions': ['Go ahead'], 'reply': reply, **kw})
+
+    def test_a_json_reply_is_told_in_words(self):
+        e = self.json_reply('j', self.CLAIMS)
+        self.assertEqual((e['line'], e['next'], e['actions']), self.IN_WORDS)
+        q = self.e.act(e['id'], None, words='ok')['question']
+        self.assertEqual(q['question'], f'Session: {self.IN_WORDS[0]}')
+
+    def test_a_stored_json_row_reads_as_words_and_stays_as_it_was(self):
+        e = self.e.post({'session_id': 'j', 'line': 'x', 'reply': self.CLAIMS})
+        with self.store.connect() as con:  # as the hub wrote it before
+            con.execute("UPDATE endings SET line = '{', next = '}', actions = '[\"Go ahead\"]'")
+        shown = self.e.feed()[0]
+        self.assertEqual((shown['line'], shown['next'], shown['actions']), self.IN_WORDS)
+        self.assertEqual(self.e.get(e['id'])['line'], '{')
+        self.e.clear(e['id'])
+        self.json_reply('j', self.CLAIMS)  # the same reply again keeps his "Got it"
+        self.assertEqual(self.e.feed(), [])
+
+    def test_words_of_any_json(self):
+        for text, want in ((self.CLAIMS[:60], 'A list of claims: Start small'), ('{"claims": [', 'A list of claims'),
+                           ('{', 'Sent back data, with no words in it'),
+                           ('```json\n{"summary": "All good", "n": 2}\n```', 'All good'),
+                           ('{"rows": 3, "failed": 0}', 'rows: 3, failed: 0'),
+                           ('[{"title": "A"}]', '1 item: A'), ('{"claims": [{"ok": true}]}', '1 claim, all ok'),
+                           ('Done.', None), ('[x] all done', None), ('[ ] left', None),
+                           ('[the page](http://x) is live', None), ('', None)):
+            with self.subTest(text=text):
+                self.assertEqual(sys.modules['endings'].data_words(text), want)
+
 
 class EndingsServerTest(LiveHub, unittest.TestCase):
     def setUp(self):
@@ -281,7 +319,7 @@ class EndingsServerTest(LiveHub, unittest.TestCase):
         code, e = self.call('/api/endings', {'session_id': 'x', 'line': '✅ Shipped', 'actions': ['Go ahead']},
                             {'Authorization': 'Bearer tok'})
         self.assertEqual(code, 201)
-        code, out = self.call('/api/endings')
+        code, out = self.call('/api/endings', headers=self.me())
         self.assertEqual([x['line'] for x in out['endings']], ['Shipped'])
         code, out = self.call(f"/api/endings/{e['id']}/act", {'label': 'Go ahead'}, self.me())
         self.assertEqual((code, out['question']['answered_via']), (200, 'page'))
@@ -451,6 +489,25 @@ class HookEndingTest(unittest.TestCase):
                          ('⚠️ Not yet', 'I fix it', ['Fix now', 'Later']))
         self.assertEqual(cli.ending_of('Just chat.'), ('Just chat.', None, []))
         self.assertIsNone(cli.ending_of('  \n'))
+
+    def test_a_job_on_a_box_without_ps_posts_no_card(self):
+        """Windows has no `ps`, so every job's `claude -p` there counted as a session he talks to (108 cards, 2026-12-26)."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ), \
+                mock.patch.object(cli.subprocess, 'run', side_effect=FileNotFoundError('ps')):
+            for k in ('TASKS_HOOKS', 'BEACON_ENDINGS'):
+                os.environ.pop(k, None)
+            for entry, wanted in (('sdk-cli', False), ('remote-control', True), ('claude-desktop', True), (None, True)):
+                log = os.path.join(d, f'{entry}.jsonl')
+                with open(log, 'w', encoding='utf-8') as f:
+                    rows = [{'entrypoint': 'cli'}, {'entrypoint': entry, 'text': 'says "entrypoint":"sdk-cli"'}]
+                    f.write('\n'.join(json.dumps(r, separators=(',', ':')) for r in rows if entry))
+                ev = {'session_id': 's', 'transcript_path': log}
+                with self.subTest(entry=entry):
+                    self.assertEqual(cli._ending_wanted(ev, '✅ Done'), wanted)
+            self.assertTrue(cli._ending_wanted({'session_id': 's'}, '✅ Done'))  # no log to ask
+            os.environ['BEACON_ENDINGS'] = '1'  # answer-dispatcher's runs keep their card
+            ev = {'session_id': 's', 'transcript_path': os.path.join(d, 'sdk-cli.jsonl')}
+            self.assertTrue(cli._ending_wanted(ev, '✅ Done'))
 
 
 if __name__ == '__main__':

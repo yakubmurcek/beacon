@@ -5,8 +5,10 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
@@ -181,16 +183,102 @@ class LooseTest(unittest.TestCase):
         old = self.tasks.create({'title': 'Forgotten ask', 'project': 'beacon', 'status': 'doing'})
         self.tasks.create({'title': 'Fresh ask', 'project': 'beacon', 'status': 'doing'})
         with self.store.connect() as con:
-            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 3 * 86400, old['id']))
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 2.5 * 86400, old['id']))
         self.questions.create({'question': 'Pick one?', 'project': 'beacon', 'options': ['a', 'b'], 'kind': 'choice',
                                'context': 'x'})
         lo, _ = self.make([])
         lo.refresh()
         v = lo.view()
         self.assertEqual([s['title'] for s in v['stalled']], ['Forgotten ask'])
-        self.assertEqual(v['stalled'][0]['idle_days'], 3)
+        self.assertEqual(v['stalled'][0]['idle_days'], 2)
         self.assertEqual(v['counts']['waiting'], 1)
 
+    def test_doing_idle_three_days_goes_back_to_todo_unless_someone_is_on_it(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing', **kw})['id']
+        idle = new('Forgotten', tags=['claude', 'marketing'])
+        fresh = new('Two days quiet')
+        with_pr = new('PR open')
+        pr_closed = new('PR closed')
+        live = new('Session at work')
+        self.tasks.comment(with_pr, f'👉 PR {GH}/beacon/pull/8 (x → main)', author='agent')
+        self.tasks.comment(pr_closed, f'👉 PR {GH}/beacon/pull/9 (x → main)', author='agent')
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id != ?', (time.time() - 4 * 86400, fresh))
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 2 * 86400, fresh))
+            con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, 1)', (live, 's-live'))
+        lo, _ = self.make([node('beacon', 8)])
+        sessions = [{'id': 's-live', 'state': 'working', 'idle_s': 5}]
+        with mock.patch.object(self.store, 'live_now', return_value={'machines': [{'sessions': sessions}]}):
+            lo.refresh()
+        status = {t: self.tasks.get(t)['status'] for t in (idle, fresh, with_pr, pr_closed, live)}
+        self.assertEqual(status, {idle: 'todo', fresh: 'doing', with_pr: 'doing', pr_closed: 'todo', live: 'doing'})
+        t = self.tasks.get(idle)
+        self.assertEqual(t['tags'], ['marketing'])  # no `claude`: the task agent starts nothing by itself
+        self.assertEqual(t['comments'][-1]['text'], loose.RELEASE_NOTE + ' Tag taken off: claude.')
+        self.assertEqual(self.questions.list(limit=50), [])  # the note asks him nothing
+
+    def test_a_jobs_own_task_and_one_due_later_stay_and_the_log_can_undo_the_rest(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing', **kw})['id']
+        job = new('A job filed this', tags=['auto', 'claude'])
+        later = new('Due in a while', due='2999-01-02')
+        timed = new('Due at an hour', due='2999-01-02T09:00')
+        past = new('Was due', due='2020-01-02', tags=['claude', 'marketing'])
+        plain = new('No tag', tags=['web'])
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ?', (time.time() - 5 * 86400,))
+        lo, _ = self.make([])
+        with self.assertLogs('beacon.loose', 'INFO') as logged:
+            lo.refresh()
+        self.assertEqual({t: self.tasks.get(t)['status'] for t in (job, later, timed, past, plain)},
+                         {job: 'doing', later: 'doing', timed: 'doing', past: 'todo', plain: 'todo'})
+        self.assertEqual(self.tasks.get(plain)['comments'][-1]['text'], loose.RELEASE_NOTE)  # no tag off: none named
+        old = json.loads(next(x for x in logged.output if 'back to todo' in x).split('they had: ')[1])
+        self.assertEqual({int(k): sorted(v) for k, v in old.items()}, {past: ['claude', 'marketing'], plain: ['web']})
+
+    def test_a_due_day_counts_as_ahead_until_it_comes(self):
+        now = datetime(2026, 5, 4, 12, 0, tzinfo=ZoneInfo(loose.TIMEZONE)).timestamp()
+        ahead = [loose.still_ahead(d, now) for d in ('2026-05-05', '2026-05-04T13:00', '2026-05-04', '2026-05-04T11:00', '')]
+        self.assertEqual(ahead, [True, True, False, False, False])
+
+    def test_a_held_task_or_a_blind_github_read_releases_nothing(self):
+        tid, _, lo, _ = self.held_task()
+        self.tasks.update(tid, {'status': 'done'})  # held: stays doing with the merge tag
+        other = self.tasks.create({'title': 'Old', 'project': 'beacon', 'status': 'doing'})['id']
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ?', (time.time() - 9 * 86400,))
+        self.assertEqual(lo.release(time.time()), [other])
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        blind, _ = self.make([], fail=True)
+        again = self.tasks.create({'title': 'Old too', 'project': 'beacon', 'status': 'doing'})['id']
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 9 * 86400, again))
+        blind.refresh()
+        self.assertEqual(self.tasks.get(again)['status'], 'doing')
+
+    def test_waits_by_design_his_open_question_and_prs_he_cannot_see_keep_a_task_doing(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing', **kw})['id']
+        parked = new('Waits for the publish', tags=['publish-wait'])
+        planned = new('Goes on later', tags=['claude'], body='**Not before 2999-01-02T06:00** (hand-off: waits)')
+        due = new('Its day came', body='Not before 2020-01-02')
+        asked = new('Asked him')
+        marked = new('Its PR names it')
+        foreign = new('PR in a client repo')
+        gone = new('PR in a client repo, closed')
+        self.questions.create({'question': 'Pick one?', 'project': 'beacon', 'options': ['a', 'b'], 'kind': 'choice',
+                               'context': 'x', 'task_id': asked})
+        self.tasks.comment(foreign, 'PR https://github.com/client/app/pull/3', author='agent')
+        self.tasks.comment(gone, 'PR https://github.com/client/app/pull/4', author='agent')
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ?', (time.time() - 5 * 86400,))
+        lo, _ = self.make([node('beacon', 8, body=f'http://beacon/#/task/{marked}')],
+                          states={'https://github.com/client/app/pull/4': 'CLOSED'})
+        lo.refresh()
+        status = {t: self.tasks.get(t)['status'] for t in (parked, planned, due, asked, marked, foreign, gone)}
+        self.assertEqual(status, {parked: 'doing', planned: 'doing', due: 'todo', asked: 'doing',
+                                  marked: 'doing', foreign: 'doing', gone: 'todo'})
 
     def test_your_asks_one_true_state_each_and_jobs_left_out(self):
         def new(title, **kw):

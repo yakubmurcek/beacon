@@ -116,6 +116,12 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.by_id(p)['sync']['state'], 'bad')
         self.assertIn('stopped reporting', self.by_id(p)['sync']['why'])
 
+    def test_a_job_that_has_not_run_yet_is_there_not_missing(self):
+        p = self.build(sync='never')
+        self.assertEqual((self.by_id(p)['sync']['state'], self.by_id(p)['sync']['why']), ('ok', 'it has not run yet'))
+        self.assertEqual(p['state'], 'ok')
+        self.assertEqual(self.by_id(self.build(sync='unknown'))['sync']['state'], 'unwatched')
+
     def test_a_workflow_name_with_a_typo_is_missing(self):
         doc = tomllib.loads(REGISTRY.replace('workflow = "agent"', 'workflow = "agnet"'))
         s = self.by_id(flows.build(doc, machines(), {'laptop': 'mac'})[0])
