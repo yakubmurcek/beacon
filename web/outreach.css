@@ -218,7 +218,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 /* ------------------------------------------------------------ one lead: a structured panel in place of the overview */
 .lpanel { min-height: 0; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5) 0; border-radius: var(--r-xl);
   background: linear-gradient(170deg, color-mix(in srgb, var(--pc) 8%, var(--panel)), color-mix(in srgb, var(--deep) 94%, transparent) 40%);
-  border: 1px solid color-mix(in srgb, var(--pc) 28%, var(--line)); box-shadow: 0 30px 60px -40px var(--pc); animation: o-in .4s var(--ease); }
+  border: 1px solid color-mix(in srgb, var(--pc) 28%, var(--line)); box-shadow: var(--shadow-2); animation: o-in .4s var(--ease); }
 .dscroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: 0 var(--sp-6) var(--sp-5);
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .dscroll > * { flex: none; }
@@ -531,7 +531,7 @@ a.rlc:hover { border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }
   border: 1px solid color-mix(in srgb, var(--pc) 22%, var(--raise));
   transition: transform var(--t-slow) var(--ease), border-color var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease);
   animation: o-rise .5s var(--ease) backwards; animation-delay: calc(var(--i) * 40ms + 100ms); }
-.cv:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); box-shadow: 0 18px 40px -26px var(--pc); }
+.cv:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); box-shadow: var(--shadow-2); }
 .cv.big { min-height: 190px; padding: var(--sp-5); }
 .ki { flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center;
   background: color-mix(in srgb, var(--pc) 18%, var(--panel)); color: color-mix(in srgb, var(--pc) 80%, var(--text)); }
