@@ -77,10 +77,25 @@ const WIDE = ['room', 'hacked'];
 function pickWide(key) {
   const on = !st[key];
   sort = on && key === 'room' ? 'room' : 'best';
-  set({ room: '', hacked: '', [key]: on ? '1' : '', segment: on ? 'all' : EMPTY.segment });
+  const now = { room: '', hacked: '', [key]: on ? '1' : '' };
+  set({ ...now, segment: restKind(now) });
 }
 /** Opens a niche with the firms worth most in it; a niche without one shows all it has. */
-const pickNiche = (id) => set({ niche: id, segment: ['first', 'look'].find((k) => firms.some((f) => f.niche === id && f.segment === k)) || 'all' });
+const nicheKind = (id) => ['first', 'look'].find((k) => firms.some((f) => f.niche === id && f.segment === k)) || 'all';
+const pickNiche = (id) => set({ niche: id, segment: nicheKind(id) });
+/** The kind of firm to list after a filter changed: every kind while one that spans them all is on, else the niche's best, else the city's. */
+function restKind(change) {
+  const next = { ...st, ...change };
+  return ['q', 'state', 'ai', 'builder', ...WIDE].some((k) => next[k]) ? 'all' : next.niche ? nicheKind(next.niche) : EMPTY.segment;
+}
+/** Typing looks through every kind; erasing it gives back the kind that was picked, unless something else changed meanwhile. */
+let before = { kind: '', rest: '' };
+function find(q) {
+  const rest = JSON.stringify(KEYS.filter((k) => k !== 'q' && k !== 'segment').map((k) => st[k]));
+  if (q && !st.q) before = { kind: st.segment, rest };
+  const back = st.segment !== 'all' ? st.segment : before.kind && before.rest === rest ? before.kind : restKind({ q });
+  set({ q, segment: q ? 'all' : back });
+}
 
 function query(id = firm) {
   const q = new URLSearchParams(KEYS.filter((k) => st[k] !== EMPTY[k]).map((k) => [k, st[k]]));
@@ -102,7 +117,7 @@ function recall() {
 // ------------------------------------------------------------------ the bar
 
 const search = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'mk-search', placeholder: 'Find a firm', 'aria-label': 'Find a firm', enterkeyhint: 'search',
-  oninput: () => { clearTimeout(typing); typing = setTimeout(() => set({ q: search.value, segment: search.value ? 'all' : EMPTY.segment }), 120); } }));
+  oninput: () => { clearTimeout(typing); typing = setTimeout(() => find(search.value), 120); } }));
 /** @type {any} */ let typing;
 const pills = h('div', { class: 'mk-pills' }), kinds = h('div', { class: 'mk-kinds', role: 'group', 'aria-label': 'Kinds of firm' });
 const bar = h('div', { class: 'mk-bar', id: 'filters' }, h('label', { class: 'mk-find' }, ic('search'), search), kinds, pills);
@@ -124,10 +139,12 @@ function clear() {
 
 // ------------------------------------------------------------------ the parts under it
 
+/** Another city opens on the tab that shows now. */
+const cityHref = (slug) => `?${new URLSearchParams({ city: slug, ...(tab === 'firm' ? {} : { tab }) })}`;
 function hero() {
   const n = firms.filter((f) => f.segment === 'first').length;
   return h('header', { class: 'mk-hero', id: 'hero' }, h('h1', null, n ? `${num(n)} firms to write to in ${data.city}` : `The website market of ${data.city}`),
-    data.cities.length > 1 ? h('nav', { class: 'mk-cities', 'aria-label': 'City' }, data.cities.map((c) => h('a', { href: `?${new URLSearchParams({ city: c.slug, ...(tab === 'firm' ? {} : { tab }) })}`, 'aria-current': c.slug === at.city ? 'page' : null, title: `${num(c.firms)} firms` }, c.city)))
+    data.cities.length > 1 ? h('nav', { class: 'mk-cities', 'aria-label': 'City' }, data.cities.map((c) => h('a', { href: cityHref(c.slug), 'data-city': c.slug, 'aria-current': c.slug === at.city ? 'page' : null, title: `${num(c.firms)} firms` }, c.city)))
       : h('p', { class: 'mk-over' }, `Data from ${dayMonth(String(data.made))}`));
 }
 
@@ -155,6 +172,7 @@ function turn(to) {
     } }, ic(icon), word)));
   for (const [k, el] of Object.entries(views)) el.hidden = k !== tab;
   stage.dataset.tab = tab;
+  for (const a of /** @type {HTMLElement[]} */ ([...(document.querySelector('.mk-cities')?.children || [])])) a.setAttribute('href', cityHref(String(a.dataset.city)));
   if (fresh && to === 'data') countUp(funnelBox);
   if (to === 'niches') paintNiches();
   if (to === 'data') paintBuilt();
@@ -178,7 +196,7 @@ function paintPlaces() {
 let drawn = '';
 function paintNiches() {
   const n = niches.get(st.niche), money = data.currency || 'Kč', onFirm = (id) => show(id);
-  nicheBox.replaceChildren(n ? nicheView(n, fitting('segment'), money, { onClose: () => set({ niche: '', segment: EMPTY.segment }), onFirm }) : board([...niches.values()], fitting('segment'), money, { onPick: pickNiche, onFirm }));
+  nicheBox.replaceChildren(n ? nicheView(n, fitting('segment'), money, { onClose: () => set({ niche: '', segment: restKind({ niche: '' }) }), onFirm }) : board([...niches.values()], fitting('segment'), money, { onPick: pickNiche, onFirm }));
   if (drawn !== st.niche) nicheBox.scrollTop = 0;
   drawn = st.niche;
 }
@@ -189,7 +207,7 @@ function paintBuilt() {
   n.delete(undefined);
   n.delete(null);
   built.replaceChildren(builtBlock({ builders: [...n].sort((a, b) => b[1] - a[1]), unknown, ai: data.ai, st, states: Object.keys(STATES).map((k) => /** @type {[string, number]} */ ([k, (by.get(k) || 0) + (k === 'unknown' ? by.get(null) || 0 : 0)])).filter(([, x]) => x),
-    count: (k, v) => ais.filter((f) => TESTS[k](f, v)).length, onPick: (k, v) => set({ [k]: v, segment: v ? 'all' : EMPTY.segment }), whole: !filtered() }));
+    count: (k, v) => ais.filter((f) => TESTS[k](f, v)).length, onPick: (k, v) => set({ [k]: v, segment: restKind({ [k]: v }) }), whole: !filtered() }));
 }
 
 /** Which firms the list holds: the two kinds worth his time and all of them; what else there is shows under "All". */

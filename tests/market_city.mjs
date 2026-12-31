@@ -10,6 +10,7 @@ const reply = (city) => ({ city, slug: city.toLowerCase(), made: '2026-12-30', c
 const at = (k) => document.getElementById('view').all.find((e) => e.dataset.k === k);
 const tap = (k) => at(k).on.click({ preventDefault() {} });
 const rows = () => document.getElementById('list').querySelectorAll('.mk-row').map((r) => r.dataset.id).join('');
+const type = async (q) => { const box = document.getElementById('view').all.find((e) => e.attrs.type === 'search'); box.value = q; box.on.input(); await new Promise((ok) => setTimeout(ok, 140)); };
 const views = () => ['firm', 'niches', 'map', 'data'].filter((k) => !document.getElementById(`view-${k}`).hidden).join();
 const drawn = () => document.getElementById('view').all.find((e) => e.tag === 'canvas' && e.attrs['aria-label']).attrs['aria-label'].split('.')[0];
 const open = async (search, city = 'Big', more = {}) => { location.search = search; await web('market.js'); calls[0].say(200, { ...reply(city), ...more }); await later(); };

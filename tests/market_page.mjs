@@ -14,6 +14,7 @@ class El extends Node {
   addEventListener(k, f) { this.on[k] = f; }
   append(...k) { this.kids.push(...k); }
   replaceChildren(...k) { this.kids = k; }
+  get children() { return this.kids.filter((k) => k instanceof El); }
   get all() { return this.kids.flatMap((k) => (k instanceof El ? [k, ...k.all] : [])); }
   get text() { return this.kids.map((k) => (k instanceof El ? k.text : String(k))).join(' '); }
   querySelectorAll(q) { return this.all.filter((e) => e.classList.contains(q.replace('.', ''))); }

@@ -107,6 +107,25 @@ tap('clear');
 say([chip, none, rows(), location.search]);
 """), ['AI-built', '', 'd', '?firm=d'])
 
+    def test_erasing_the_search_gives_back_what_was_picked(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?tab=niches');
+const out = [];
+tap('niche:cafe'); await type('e'); out.push(rows()); await type(''); out.push(rows());      // a niche on its next best
+tap('niche:close'); out.push(rows());
+tap('kind:look'); await type('a'); await type(''); out.push(rows());                         // the kind that was picked
+tap('kind:first'); await type('a'); tap('kind:look'); await type(''); out.push(rows());      // and one picked meanwhile
+say(out);
+"""), ['de', 'd', 'abc', 'd', 'd'])
+
+    def test_another_city_opens_on_the_tab_that_shows(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?tab=map');
+const link = () => document.getElementById('view').querySelector('.mk-cities').kids[1].attrs.href, out = [link()];
+tap('tab:niches'); out.push(link()); tap('tab:firm'); out.push(link());
+say(out);
+"""), ['?city=small&tab=map', '?city=small&tab=niches', '?city=small'])
+
     def test_a_shortcut_of_the_browser_never_changes_the_firm(self):
         self.assertEqual(self.run_js("""
 let key; document.addEventListener = (_k, f) => { key = f; };
