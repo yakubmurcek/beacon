@@ -244,6 +244,12 @@ class LetterTest(Brain, unittest.TestCase):
         fixture.write(self.brain, self.doc)
         self.assertNotIn('\n## His note', self.tasks.get(self.m.letter(self.first['id'])['id'])['body'])
 
+    def test_a_letter_knows_a_new_site_is_already_coming(self):
+        self.first['rebuilding'] = {'says': 'A new website is on its way'}
+        fixture.write(self.brain, self.doc)
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn('new site is coming: A new website is on its way', body)
+
     def test_a_firm_that_takes_nobody_gets_no_letter(self):
         self.first['wants'] = 'no'
         fixture.write(self.brain, self.doc)

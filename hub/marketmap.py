@@ -302,6 +302,7 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('Seen by eye', firm.get('eye')), ('Show first', firm.get('pitch')),
              ('The site lacks, to sell', '; '.join(words(obj(firm.get('sells')).get('missing')))),
              ('Outdated on the site', obj(firm.get('stale')).get('says')),
+             ('They say a new site is coming', obj(firm.get('rebuilding')).get('says')),
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
              ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
