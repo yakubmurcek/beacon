@@ -444,6 +444,16 @@ export const meetingMarks = pgTable("meeting_marks", {
   at: doublePrecision("at").notNull(),
 });
 
+export const callAnswers = pgTable("call_answers", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  lead: text("lead").notNull(),
+  name: text("name").notNull(),
+  numbers: text("numbers").notNull(),
+  say: text("say").notNull(),
+  note: text("note").notNull(),
+  at: doublePrecision("at").notNull(),
+});
+
 export const dayMarks = pgTable(
   "day_marks",
   {
@@ -572,6 +582,7 @@ export const tables = [
   deskFeatures,
   meetingMarks,
   dayMarks,
+  callAnswers,
   rankDays,
   rankReleases,
   rankMeta,
