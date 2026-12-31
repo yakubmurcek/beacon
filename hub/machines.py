@@ -420,6 +420,7 @@ class Machines:
         self._last = (0, None)  # (when, what) view() last built
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
+        self.code = freshness.Running()  # what this process started from: a pull without a restart is told
         self.routes = Routes(store)
         self.flows = Flows()
         self.owners = lambda machines: {}  # (machine, job) -> its registry workflow (set by hub/featuremap.py)
@@ -611,6 +612,9 @@ class Machines:
             lag.setdefault(HUB_MACHINE, []).append({
                 'key': f'drift:{HUB_MACHINE}:sources', 'since': None, 'name': 'GitHub login',
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
+        old = self.code.problem(HUB_MACHINE, now) if HUB_MACHINE else None
+        if old:
+            lag.setdefault(HUB_MACHINE, []).append(old)
         phone = PHONE(now) if PHONE and HUB_MACHINE else None
         if phone:  # with no second channel, a dead one would be silent: the hub's card says it, and so does the TV
             lag.setdefault(HUB_MACHINE, []).append({'key': f'drift:{HUB_MACHINE}:phone', 'since': None,

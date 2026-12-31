@@ -1520,7 +1520,7 @@ def hook_box(ev):
     goes to the task agent, while this session is still working it (the task is named in the context)."""
     inp = ev.get('tool_input') or {}
     ask, sid = str(inp.get('ask') or '').strip(), ev.get('session_id')
-    if not ask or not sid or hooks_off():
+    if not ask or not sid or hooks_off(ev.get('transcript_path')):
         return
     if not _box_shown(ev.get('tool_response')):
         return  # the app dropped the question (an app action no longer available): he never saw it
@@ -1782,7 +1782,9 @@ def hook_ask_shown(ev):
     so he can answer in either place (he said so 2026-11-24: buttons in the app, and the page, both). A card a
     `tasks ask` already filed for the same question is reused, never doubled."""
     sid = ev.get('session_id')
-    if not sid or hooks_off() or os.environ.get('BEACON_AGENT') == '1':  # a Beacon agent's own hook filed it
+    if not sid or hooks_off(ev.get('transcript_path')):
+        return
+    if os.environ.get('BEACON_AGENT') == '1':  # a Beacon agent's own hook filed it
         return
     for i, (q, labels) in enumerate(chat_questions(ev)):
         if open_question_for_box(sid, q['question'], labels):
@@ -2016,11 +2018,12 @@ def last_reply(path):
     return ''
 
 
-def hooks_off():
+def hooks_off(log=None):
     """The task hooks are for sessions he talks to (the app, the web, a terminal), never for a one-shot
     `claude -p` an automation runs (answer-dispatcher, Hermes jobs): there a block rewrites the output
     that goes to his phone. Those sessions look like `claude -p "…"`; his app and Remote Control
-    sessions also run --print, but with --input-format stream-json. TASKS_HOOKS=0/1 forces it."""
+    sessions also run --print, but with --input-format stream-json. TASKS_HOOKS=0/1 forces it. Windows has no `ps`:
+    there the session's own log (`log`) says how it was started."""
     force = os.environ.get('TASKS_HOOKS')
     if force in ('0', '1'):
         return force == '0'
@@ -2029,6 +2032,8 @@ def hooks_off():
         try:
             out = subprocess.run(['ps', '-o', 'ppid=', '-o', 'args=', '-p', str(pid)],
                                  capture_output=True, text=True, timeout=2).stdout.strip()
+        except FileNotFoundError:
+            return headless_log(log)
         except (OSError, subprocess.SubprocessError):
             return False
         if not out:
@@ -2044,6 +2049,19 @@ def hooks_off():
         if pid <= 1:
             return False
     return False
+
+
+def headless_log(path):
+    """Does the session log's newest row say `claude -p` started it? Not asked of CLAUDE_CODE_ENTRYPOINT: a session he
+    talks to in the app can carry sdk-cli there while its log says remote-control (seen 2026-12-26)."""
+    try:
+        with open(path or '', 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1024 * 1024))
+            said = re.findall(rb'(?<!\\)"entrypoint":"([^"\\]+)"', f.read())
+    except OSError:
+        return False
+    return bool(said) and said[-1] == b'sdk-cli'
 
 
 # A reply that ends by offering more work ("Mám to předělat?", "Shall I fix it?"). 2026-11-21: an offer
@@ -2433,7 +2451,7 @@ def _ending_wanted(ev, reply):
     if ev.get('stop_hook_active') and not (reply or '').lstrip().lstrip('*_ ').startswith(('✅', '⚠', '❓')):
         return False  # the answer to a block ("Filed."): the card keeps the reply he read
     # an automation's `claude -p` reports its own way; answer-dispatcher's runs set BEACON_ENDINGS=1
-    return not hooks_off() or os.environ.get('BEACON_ENDINGS') == '1'
+    return not hooks_off(ev.get('transcript_path')) or os.environ.get('BEACON_ENDINGS') == '1'
 
 
 def _next_step(lines, first):
@@ -2589,7 +2607,7 @@ def hook_stop(stdin):
             post_ending(ev, reply)
         except Exception as e:  # noqa: BLE001 - the card is a nicety, the session goes on
             print(f'tasks hook-stop: ending not posted: {e}', file=sys.stderr)
-        if ev.get('stop_hook_active') or not sid or hooks_off():
+        if ev.get('stop_hook_active') or not sid or hooks_off(ev.get('transcript_path')):
             return
         _StopCheck(ev, sid, reply).run()
     except Exception as e:  # a broken hub or hook must never hold a session
@@ -3027,7 +3045,7 @@ def hook_name(stdin):
         if known:  # named, but long ago: say it again near the end
             write_name(path, sid, known[-1])
             return
-        _start_naming(sid, path, headless=hooks_off())
+        _start_naming(sid, path, headless=hooks_off(path))
     except Exception as e:  # a broken log or hub must never hold a session
         print(f'tasks hook-name: {e}', file=sys.stderr)
 
@@ -3051,7 +3069,7 @@ def hook_prompt(stdin):
     try:
         ev = json.load(stdin)
         sid, prompt = ev.get('session_id'), ev.get('prompt') or ''
-        if not sid or prompt.lstrip().startswith('/') or hooks_off():
+        if not sid or prompt.lstrip().startswith('/') or hooks_off(ev.get('transcript_path')):
             return
         _name_from_first_prompt(ev, prompt)
         if manual_here():  # outside Beacon: told once, on its first prompt

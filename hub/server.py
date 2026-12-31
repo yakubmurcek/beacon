@@ -25,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -282,6 +283,12 @@ class Handler(BaseHTTPRequestHandler):
             # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
             # rendered as HTML
             self.wfile.write(body)  # NOSONAR
+
+    @classmethod
+    def meta(cls):
+        """What Usage reads first, plus the code this hub runs (hub/freshness.py Running)."""
+        code = {'code': cls.machines.code.view(time.time())} if cls.machines else {}
+        return {**cls.store.meta(), **code}
 
     def send_cached(self, key, build, fresh=15, stale=0, view=lambda val: val):
         """A read that takes the hub long to build. A page (it sends X-Stale-Ok: web/shared.js api()) gets the last build at
@@ -1487,7 +1494,7 @@ def _get_meta(h, path, q):
         if h.task_writer():
             return meta
         return {**meta, 'live': [h.without_words(x) for x in meta.get('live') or []]}
-    return h.send_cached('meta', h.store.meta, fresh=10, stale=60, view=view)
+    return h.send_cached('meta', h.meta, fresh=10, stale=60, view=view)
 
 
 def _get_ai(h, path, q):
@@ -1871,7 +1878,7 @@ def start_background():
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
-        CACHE.get('meta', Handler.store.meta, fresh=10)
+        CACHE.get('meta', Handler.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
     Handler.store.warming = True  # already for a page that comes before the thread below gets to it

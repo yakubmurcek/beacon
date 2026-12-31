@@ -131,6 +131,12 @@ class TasksStoreTest(unittest.TestCase):
         self.tasks.update(old['id'], {})  # "keep" touches it
         self.assertEqual(self.tasks.list(stale=True), [])
 
+    def test_a_task_planned_ahead_is_never_stale(self):
+        days = {'no day': None, 'late': self.today(-3), 'due now': self.today() + 'T23:30', 'planned': self.today(20)}
+        for title, due in days.items():
+            self.tasks.create({'title': title, 'due': due, 'updated_at': time.time() - 30 * DAY})
+        self.assertEqual(sorted(t['title'] for t in self.tasks.list(stale=True)), ['late', 'no day'])
+
     def test_search_reads_title_and_body(self):
         self.tasks.create({'title': 'Invoice', 'body': 'send to Dominik'})
         self.tasks.create({'title': 'Other'})

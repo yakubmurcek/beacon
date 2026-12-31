@@ -75,6 +75,13 @@ class DesignSystem(unittest.TestCase):
                 self.assertEqual(links[:2], ['tokens.css', 'app.css'], f'{name}: tokens.css then app.css come first')
                 self.assertEqual(links[-1], 'hub.css', f'{name}: hub.css (the header) comes last')
 
+    def test_a_sub_view_of_tasks_is_as_tall_as_its_rows(self):
+        """Clean up's filter chips were 8 px high on a desktop: the board's `flex: 1 1 0` gave the grid no height, and a
+        row that scrolls sideways is the one a grid may squeeze."""
+        css = dict(sheets())['tasks.css']
+        sub = re.search(r'body\.tk-sub #view\.tk-scroll \{([^}]*)\}', css)[1]
+        self.assertIn('flex: none', sub)
+
     def test_shell_copy_matches_tokens(self):
         with open(os.path.join(WEB, 'tokens.css'), encoding='utf-8') as f:
             paper = tokens(re.sub(r'/\*.*?\*/', '', f.read(), flags=re.S), ':root {')
