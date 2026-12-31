@@ -2002,6 +2002,16 @@ def open_events(folder):
     return trips, EventScout(folder, Handler.machines, trips.towns)
 
 
+def serve(db: str) -> None:
+    port = int(os.environ.get('USAGE_PORT', '4829'))
+    httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    httpd.daemon_threads = True
+    # NOSONAR(python:S5332) on the next line: a log line naming the loopback address it binds
+    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR
+    # Sonar S5332 (NOSONAR below): plain HTTP on loopback/tailnet only; TLS is the tailnet's (WireGuard, tailscale serve)
+    httpd.serve_forever()  # NOSONAR
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
@@ -2077,13 +2087,7 @@ def main():
     Handler.questions.harvesting = True  # screenshots a question links to (a PR body) land on its card
     if loops:
         start_background()
-    port = int(os.environ.get('USAGE_PORT', '4829'))
-    httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    httpd.daemon_threads = True
-    # NOSONAR(python:S5332) on the next line: a log line naming the loopback address it binds
-    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR
-    # Sonar S5332 (NOSONAR below): plain HTTP on loopback/tailnet only; TLS is the tailnet's (WireGuard, tailscale serve)
-    httpd.serve_forever()  # NOSONAR
+    serve(db)
 
 
 if __name__ == '__main__':
