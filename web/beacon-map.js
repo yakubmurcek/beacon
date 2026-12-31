@@ -11,8 +11,9 @@ let data = null;
 let open = null;
 const phone = () => innerWidth <= 700;
 const STATE = {
-  ok: ['ok', 'Running'], bad: ['bad', 'Needs a look'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
+  ok: ['ok', 'Running'], bad: ['bad', 'A job fails or work is stuck'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
 };
+const TROUBLE = ['bad', 'warn', 'missing'];
 const pageOf = (part) => {
   const id = String(part).split('.')[0];
   return PAGES.find((p) => p.id === id) || (id === 'shell' ? { id, label: 'Every page', href: '' } : { id, label: id, href: '' });
@@ -59,7 +60,7 @@ function render(id, animate) {
 
 function hero() {
   const fs = data.features;
-  const bad = fs.filter((f) => ['bad', 'warn', 'missing'].includes(f.state)).length;
+  const bad = fs.filter((f) => TROUBLE.includes(f.state)).length;
   const blind = fs.filter((f) => f.state === 'unwatched').length;
   const tile = (n, label, tone) => h('div', { class: `map-stat ${tone}` }, h('b', {}, num(n)), h('span', {}, label));
   return h('header', { class: 'map-hero' },
@@ -69,9 +70,20 @@ function hero() {
       h('a', { href: '/map' }, 'Workflows'), '.'),
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
-      tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
-      tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
-      tile(data.mapped, 'drawn as a flow', 'accent')));
+      tile(bad, bad === 1 ? 'needs a look' : 'need a look', fs.some((f) => f.state === 'bad') ? 'bad' : bad ? 'warn' : 'ok'),
+      tile(blind, 'with no live check', 'plain'),
+      tile(data.mapped, 'drawn as a flow', 'accent')),
+    look(fs.filter((f) => TROUBLE.includes(f.state))),
+    h('div', { class: 'map-key' }, [['ok', 'Running'], ['warn', 'Work piles up or a job is gone'], ['bad', 'A job fails or work is stuck'], ['dim', 'No live check']]
+      .map(([c, w]) => h('span', { class: c }, h('i', { 'aria-hidden': 'true' }), w))));
+}
+
+// The stars in trouble by name, one line per kind of trouble, so the red number is one tap from what it means.
+function look(fs) {
+  const kinds = TROUBLE.map((k) => [k, fs.filter((f) => f.state === k)]).filter(([, list]) => list.length);
+  return kinds.length ? h('div', { class: 'map-look' }, kinds.map(([k, list]) => h('div', { class: `map-look-k ${STATE[k][0]}` },
+    h('b', {}, STATE[k][1]),
+    list.map((f) => h('button', { type: 'button', class: 'map-look-b', onclick: () => render(f.id, true) }, f.title))))) : null;
 }
 
 function sky() {
@@ -88,30 +100,22 @@ function drawSky() {
   const areas = data.areas;
   const ph = phone();
   const cols = ph ? 1 : 3;
-  const rowH = ph ? 170 : 320;
-  el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
   /** @type {DOMRect[]} */
   const taken = [];
   let low = 0;
+  let top = 0;
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
-    const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
-    const cy = ph ? Math.max(ai * rowH, low + 6) + rowH / 2 : Math.floor(ai / cols) * rowH + rowH / 2 + 15;  // a phone's group starts below the last name
-    const label = h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label);
+    if (ai % cols === 0) top = low + 22;  // a row starts under the last name of the row above, however many stars that had
+    const cx = (ai % cols + 0.5) / cols * W;
+    const label = h('div', { class: 'map-area', style: `left:${cx}px;top:${top + 8}px` }, a.label);
     el.append(label);
     taken.push(label.getBoundingClientRect());
     let prev = null;
     fs.forEach((f, i) => {
-      let x; let y;
-      if (ph) {
-        const per = Math.ceil(fs.length / 2);
-        x = 48 + (Math.floor(i / 2) + (i % 2) * 0.5) / Math.max(per - 0.5, 1) * (W - 96);
-        y = cy - rowH / 2 + (i % 2 ? 118 : 62);
-      } else {
-        const ang = i / fs.length * Math.PI * 2 + ai * 0.9;
-        x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
-        y = cy + Math.sin(ang) * 92;
-      }
+      const at = ph ? inRow(i, fs.length, W) : onRing(i, fs.length, W / cols, ai);
+      const x = ph ? at[0] : cx + at[0];
+      let y = top + 42 + at[1];
       const [tone] = STATE[f.state] || STATE.unwatched;
       const star = h('button', {
         class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
@@ -120,25 +124,37 @@ function drawSky() {
       }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title));
       el.append(star);
       y += clear(star, taken, y);
-      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      if (prev && !(ph && i % 3 === 0)) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
       prev = [x, y];
       low = Math.max(low, y + star.offsetHeight);
     });
   });
-  el.style.height = `${Math.max(low + 10, Number.parseFloat(el.style.height))}px`;
+  el.style.height = `${low + 22}px`;
 }
+
+// Where star i of n sits under its area's name: on a phone three to a row, else on a ring as tall as it has stars.
+const inRow = (i, n, W) => {
+  const across = Math.min(3, n - Math.floor(i / 3) * 3);
+  return [(i % 3 + 0.5) / across * W, Math.floor(i / 3) * 78 + (i % 3 === 1 ? 12 : 0)];
+};
+const onRing = (i, n, w, turn) => {
+  if (n === 1) return [0, 0];
+  const ry = n < 4 ? 34 : 92, ang = i / n * Math.PI * 2 + (n < 4 ? 0.35 : turn * 0.9);
+  return [Math.cos(ang) * Math.min(w * 0.34, 125), ry + Math.sin(ang) * ry];
+};
 
 /** Move a star down until its name touches no other name; returns by how much.
  * @param {HTMLElement} star @param {DOMRect[]} taken the names already placed @param {number} y */
 function clear(star, taken, y) {
   const name = /** @type {HTMLElement} */ (star.querySelector('b'));
   const at = name.getBoundingClientRect();
+  const dot = star.classList.contains('lit') ? 30 : 20;  // how far the star itself reaches above its name
   let down = 0;
   /** @param {DOMRect} o */
-  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - 20 < o.bottom && at.bottom + down > o.top - 2;
-  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + 21;
+  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - dot < o.bottom && at.bottom + down > o.top - 2;
+  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + dot + 1;
   star.style.top = `${y + down}px`;
-  taken.push(new DOMRect(at.x, at.y + down, at.width, at.height));
+  taken.push(new DOMRect(at.x, at.y + down - dot + 6, at.width, at.height + dot - 6));  // with its star, so no later name lands on that
   return down;
 }
 
