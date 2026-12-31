@@ -1575,8 +1575,8 @@
    "id": "events.how",
    "page": "events",
    "label": "How this list was made",
-   "kind": "control",
-   "selector": ".ev-how summary",
+   "kind": "card",
+   "selector": ".ev-how",
    "when": "with a list in, open for the owner's login only"
   },
   {

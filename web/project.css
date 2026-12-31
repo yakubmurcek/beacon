@@ -67,7 +67,7 @@
 .pj-day li a:hover { color: var(--accent-ink); }
 .pj-day li.live { font-weight: 700; }
 .pj-day li.none a { color: var(--muted); }
-.pj-days-all { display: grid; gap: var(--sp-3); max-height: 720px; overflow-y: auto; overscroll-behavior: auto; scrollbar-width: thin; }
+.pj-days-all { display: grid; gap: var(--sp-3); }
 
 /* money and people */
 .pj-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
@@ -102,6 +102,8 @@
 .pj-meter { grid-column: 1 / -1; height: 4px; overflow: hidden; border-radius: var(--r-pill); background: var(--deep); }
 .pj-meter i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
 
+/* beside the other cards the diary keeps their height; below them it runs with the page */
+@media (min-width: 901px) { .pj-days-all { max-height: 720px; overflow-y: auto; scrollbar-width: thin; } }
 @media (max-width: 900px) {
   .pj-cols { grid-template-columns: minmax(0, 1fr); }
   .pj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

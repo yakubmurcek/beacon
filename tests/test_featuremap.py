@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
@@ -511,6 +512,17 @@ class View(unittest.TestCase):
         self.assertEqual(len(v['feeds']), len(DOC['feeds']))
         self.assertEqual(v['unplugged'], sum(f['state'] == 'unplugged' for f in v['feeds']))
         self.assertIn('narrator-line', by['team']['feeds'], 'a feature lists the feeds it makes')
+
+    def test_the_feeds_come_from_the_hubs_cache_when_it_gives_one(self):
+        kept = []
+
+        def cached(build):
+            kept[:] = kept or [build()]
+            return kept[0]
+        m = featuremap.FeatureMap(Store(), units=lambda: '', cached=cached)
+        first = m.view()['feeds']
+        with mock.patch.object(featuremap, 'page_texts', side_effect=AssertionError('read again')):
+            self.assertEqual(m.view()['feeds'], first)
 
     def test_labs_rows(self):
         rows = featuremap.FeatureMap(Store(), units=lambda: '').labs()

@@ -287,11 +287,11 @@ say([askedWay.map((a) => a.in === events[1].start), part('trips').all(cls('tr-pi
 
 
 class HowItWasMade(Node):
-    def how(self, **run):
+    def how(self, drop=(), **run):
         return self.js("""const { howParts } = await import(`file://${web}/events-how.js`);
 const box = new El('div'); box.append(...howParts({ runs: [input.run] }, input.run, false, () => {}));
-const sites = box.all((e) => e.attrs.id === 'sites')[0]; say([box.text, sites ? sites.text : null]);""", run={**RUN,
-    **run})
+const sites = box.all((e) => e.attrs.id === 'sites')[0]; say([box.text, sites ? sites.text : null]);""", run={
+    k: v for k, v in {**RUN, **run}.items() if k not in drop})
 
     def test_the_known_sites_name_the_broken_one_first_and_why(self):
         _, sites = self.how(sources=[{'name': 'good.org', 'events': 4, 'problem': ''}, {'name': 'shut.org',
@@ -308,6 +308,21 @@ const sites = box.all((e) => e.attrs.id === 'sites')[0]; say([box.text, sites ? 
         self.assertIn('not scored', sites)
         self.assertNotIn('read, every week', sites)
         self.assertIsNone(self.how()[1])
+
+    def test_a_long_list_of_left_out_events_stands_open_and_short(self):
+        got = self.js("""const { howParts } = await import(`file://${web}/events-how.js`);
+const box = new El('div'); box.append(...howParts({ runs: [input.run] }, input.run, false, () => {}));
+const left = () => box.all((e) => e.attrs.class === 'ev-left')[0].all((e) => e.tag === 'li').length, few = left();
+const more = box.all((e) => e.attrs.class === 'ev-more')[0]; more.remove = () => {}; more.on.click();
+say([box.all((e) => e.tag === 'details').length, few, left(), more.text]);""", run={**RUN, 'dropped': [
+            {'title': f'Webinar {i}', 'url': '', 'why': 'online only'} for i in range(9)]})
+        self.assertEqual(got, [0, 6, 9, 'Show all 9'])
+
+    def test_a_run_from_an_older_hub_has_no_sites_and_still_draws(self):
+        old = {k: None for k in ('sources', 'unjudged', 'dropped', 'tries')}
+        text, sites = self.how(**{k: v for k, v in RUN.items() if k not in old}, drop=list(old))
+        self.assertIsNone(sites)
+        self.assertIn('Past runs', text)
 
     def test_a_missing_scout_is_told_in_words_that_fit(self):
         self.assertIn('Scout A brought no list. This one is without it.', ' '.join(self.how(missing=['a'])[0].split()))

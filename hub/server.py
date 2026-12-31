@@ -1895,7 +1895,9 @@ def main():
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
-    Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
+    Handler.featuremap = FeatureMap(  # the Beacon map (task 2497)
+        Handler.store, Handler.machines, Handler.loose, Handler.ux,
+        cached=lambda build: CACHE.get('feeds', build, fresh=30, stale=300))
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,

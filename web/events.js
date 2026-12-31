@@ -1,9 +1,9 @@
 // Events (/events): where to go in the next weeks and what it takes. What he goes to and its next step, the best three
-// others, six weeks at a glance, the rest as one-line rows, and folded at the foot how the list was made
+// others, six weeks at a glance, the rest as one-line rows, and at the foot how the list was made
 // (events-how.js). events-one.js words one event. Reads GET /api/eventscout and saves Going, Signed up and Not for me
 // with POST /api/eventscout/mark (hub/eventscout.py); signing up and his calendar stay his own clicks.
 import { $, ago, api, date, dayLong, dayShort, emptyState, h, num, pragueToday, showError, snap, toast } from './shared.js';
-import { GOOD, fit, howParts, ic, isPlaying, pausePlay, plural } from './events-how.js';
+import { GOOD, fit, howParts, ic, isPlaying, plural } from './events-how.js';
 import { openTrip, townOf, trips } from './events-map.js';
 import { calendarLink, countdown, dateBox, day, formOf, hour, isAfterWork, isFree, isLate, isNear, marksOf, metaOf, rowWords, scoreBar } from './events-one.js';
 
@@ -11,7 +11,7 @@ import { calendarLink, countdown, dateBox, day, formOf, hour, isAfterWork, isFre
 let data = snap.get('events');
 if (!data?.list) data = null;                      // kept by an older page
 const painted = { list: '', how: '' };
-let old = /** @type {any} */ (null);               // a past run opened in the folded section, or null
+let old = /** @type {any} */ (null);               // a past run opened at the foot, or null
 let saved = 0;                                     // marks saved so far: an answer asked for before one is stale
 let saving = Promise.resolve(false);  // the tap being saved; the next one waits for it
 let waiting = 0;
@@ -364,9 +364,9 @@ function eventsSection(all) {
     list.length > shown.length ? h('button', { type: 'button', class: 'ev-more', onclick: () => { st.all = true; paintList(); } }, `Show all ${num(list.length)}`) : null);
 }
 
-// ------------------------------------------------------------------ painting: the list and the folded section apart
+// ------------------------------------------------------------------ painting: the list and how it was made apart
 
-/** A tap repaints the list only: the folded replay keeps its place, and the tapped button keeps the focus. */
+/** A tap repaints the list only: the replay keeps its place, and the tapped button keeps the focus. */
 function paintList() {
   const key = document.activeElement?.getAttribute('data-k'), all = clubs(), top = topThree(all), box = $('ev-plan');
   const parts = all.length ? [head(data), after(), plan(all), worth(top), trips(all, data.map, rank, paintList), calendar(all), eventsSection(all)]
@@ -378,11 +378,9 @@ function paintList() {
 }
 
 const howBody = h('div', { class: 'ev-how-in' });
-const how = /** @type {HTMLDetailsElement} */ (h('details', { id: 'how', class: 'ev-how', ontoggle: () => paintHow() },
-  h('summary', null, ic('chevron'), 'How this list was made'), howBody));
+const how = h('section', { id: 'how', class: 'ev-how' }, h('h2', { class: 'ev-h2' }, 'How this list was made'), howBody);
 
 function paintHow() {
-  if (!how.open) { pausePlay(); return; }
   const run = old || data.run;
   if (run) howBody.replaceChildren(...howParts(data, run, Boolean(old), (id) => void openRun(id)));
 }

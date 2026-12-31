@@ -2,6 +2,7 @@
 // each step kept, which scout saw what, and the past runs. Every number is counted by the hub (hub/eventscout.py).
 import { clock, dayLong, dayShort, emptyState, h, num, s, usd } from './shared.js';
 
+const LEFT = 6;                                    // left-out events drawn before "Show all"
 const PLAY_MS = 22000;                             // a whole run in this long
 
 const ICONS = {
@@ -32,7 +33,6 @@ const ICONS = {
   out: '<path d="M8 16 17 7"/><path d="M9.5 7H17v7.5"/>',
   ticket: '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10"/>',
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.8M17.5 14.4c2.2.8 3.5 2.8 3.5 5.6"/>',
-  chevron: '<path d="m9 6 6 6-6 6"/>',
 };
 export const ic = (name) => h('span', { class: 'ic', 'aria-hidden': 'true',
   html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
@@ -262,6 +262,9 @@ const outLink = (e) => (e.url ? h('a', { href: e.url, target: '_blank', rel: 'no
 /** The sites code reads every week: what each gave, the ones it could not read first. */
 function knownSites(run) {
   const left = [...run.unjudged.map((e) => ({ ...e, why: 'not scored' })), ...run.dropped];
+  const row = (e) => h('li', null, h('span', null, outLink(e)), h('small', null, e.why));
+  const list = h('ul', null, left.slice(0, LEFT).map(row));
+  const more = h('button', { type: 'button', class: 'ev-more', onclick: () => { list.append(...left.slice(LEFT).map(row)); more.remove(); } }, `Show all ${num(left.length)}`);
   if (!run.sources.length && !left.length) return null;
   const bad = run.sources.filter((x) => x.problem), good = run.sources.filter((x) => !x.problem).sort((p, q) => q.events - p.events);
   const chip = (x) => h('li', { class: x.problem ? 'bad' : x.events ? '' : 'none' }, ic(x.problem ? 'alert' : 'check'), h('span', null, x.name),
@@ -270,8 +273,7 @@ function knownSites(run) {
   return h('section', { id: 'sites', class: 'panel ev-sites' }, h('h2', { class: 'ev-h2' }, 'Known sites'),
     h('p', { class: 'ev-p' }, run.sources.length ? read : 'This run brought no list of the sites.'),
     run.sources.length ? h('ul', { class: 'ev-sitelist' }, [...bad, ...good].map(chip)) : null,
-    left.length ? h('details', { class: 'ev-left' }, h('summary', null, ic('chevron'), `${plural(left.length, 'event')} left out, and why`),
-      h('ul', null, left.map((e) => h('li', null, h('span', null, outLink(e)), h('small', null, e.why))))) : null);
+    left.length ? h('div', { class: 'ev-left' }, h('h3', null, `${plural(left.length, 'event')} left out, and why`), list, left.length > LEFT ? more : null) : null);
 }
 
 // ------------------------------------------------------------------ which scout saw what, and the past runs
@@ -310,7 +312,8 @@ function pastRuns(x, run, pick) {
 }
 
 /** The whole section's inside. `pick(id)` opens a past run here, '' goes back to the newest; the list above stays. */
-export function howParts(x, run, isOld, pick) {
+export function howParts(x, given, isOld, pick) {
+  const run = { sources: [], unjudged: [], dropped: [], tries: [], ...given };  // a run kept by an older hub has none of these
   stopPlay();
   player.draw = () => {};
   const past = pastRuns(x, run, pick), notes = troubles(run, isOld ? () => pick('') : null);
@@ -319,6 +322,3 @@ export function howParts(x, run, isOld, pick) {
 }
 
 export const isPlaying = () => player.frame !== 0;
-export function pausePlay() {
-  if (isPlaying()) togglePlay();
-}

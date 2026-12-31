@@ -1,4 +1,4 @@
-/* Events (/events, web/events.js): the best three, six weeks at a glance, the list; folded at the foot how the list was made
+/* Events (/events, web/events.js): the best three, six weeks at a glance, the list; at the foot how the list was made
    (web/events-how.js), where scout A is violet, scout B cyan, the merge pink, the checks green. Colours, radii and
    timings only from tokens.css. */
 .events-page { --who-a: var(--violet); --who-b: var(--cyan); --who-lead: var(--pink); --who-code: var(--good); }
@@ -284,14 +284,8 @@ a.ev-status:hover { color: var(--text); }
 .events-page .toast[hidden] { display: none; }
 .events-page .toast button { flex: none; min-height: 32px; }
 
-/* the folded section */
-.ev-how { border-top: 1px solid var(--line); padding-top: var(--sp-4); scroll-margin-top: 88px; }
-.ev-how summary { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; color: var(--muted); font: 600 var(--fs-md)/1.2 var(--sans);
-  cursor: pointer; list-style: none; }
-.ev-how summary::-webkit-details-marker { display: none; }
-.ev-how summary:hover { color: var(--text); }
-.ev-how summary .ic { transition: transform var(--t) var(--ease); }
-.ev-how[open] summary .ic { transform: rotate(90deg); }
+/* how the list was made */
+.ev-how { border-top: 1px solid var(--line); padding-top: var(--sp-6); scroll-margin-top: 88px; }
 .ev-how-in { margin-top: var(--sp-4); }
 
 /* the known sites */
@@ -306,11 +300,8 @@ a.ev-status:hover { color: var(--text); }
 .ev-sitelist .bad { grid-column: 1 / -1; }  /* the reason needs the room */
 .ev-sitelist .bad .ic, .ev-sitelist .bad b { color: var(--warn); }
 .ev-left { margin-top: var(--sp-4); }
-.ev-left summary { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; color: var(--muted); font: 600 var(--fs-sm)/1.2 var(--sans);
-  cursor: pointer; list-style: none; }
-.ev-left summary::-webkit-details-marker { display: none; }
-.ev-left summary .ic { transition: transform var(--t) var(--ease); }
-.ev-left[open] summary .ic { transform: rotate(90deg); }
+.ev-left h3 { margin: 0; color: var(--muted); font: 600 var(--fs-sm)/1.2 var(--sans); }
+.ev-left .ev-more { margin-top: var(--sp-3); }
 .ev-left ul { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
 .ev-left li { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-3); font-size: var(--fs-sm); line-height: 1.35; }
 .ev-left li span { overflow-wrap: anywhere; }
