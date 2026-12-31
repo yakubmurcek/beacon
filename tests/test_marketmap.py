@@ -1,7 +1,6 @@
 """The market map: what the hub reads from the brain and hands out, who may read it,
 the letter it files, and the page's wiring."""
 
-import glob
 import json
 import os
 import re
@@ -58,7 +57,7 @@ class ReadingTest(Brain, unittest.TestCase):
         self.assertEqual((v['city'], len(v['firms']), v['base']), ('Exampleton', 120, True))
         row = next(dict(zip(COLS, r, strict=False)) for r in v['firms'] if r[0] == self.first['id'])
         self.assertEqual(
-            (row['name'], row['segment'], row['money_why']), (self.first['name'], 'first', self.first['why_money'][0])
+            (row['name'], row['segment'], row['district']), (self.first['name'], 'first', self.first['district'])
         )
         self.assertNotIn('phone', v['cols'])
         self.assertTrue(all(r[-1] not in (None, '') for r in v['firms']), 'empty ends travel for nothing')
@@ -75,9 +74,18 @@ class ReadingTest(Brain, unittest.TestCase):
         fixture.write(self.brain, self.doc)
         self.assertEqual(len(self.m.view()['firms']), 3)
 
-    def test_the_newest_city_is_shown(self):
+    def test_the_biggest_city_comes_first_and_any_can_be_asked_for(self):
         fixture.write(self.brain, {**fixture.market(5, 'Newtown'), 'made': '2031-05-05'}, None, 'newtown')
-        self.assertEqual((self.m.view()['city'], self.m.view()['base'], self.m.base()), ('Newtown', False, None))
+        first, other = self.m.view(), self.m.view('newtown')
+        self.assertEqual((first['slug'], other['slug'], other['city']), ('exampleton', 'newtown', 'Newtown'))
+        listed = [(c['slug'], c['firms']) for c in first['cities']]
+        self.assertEqual(listed, [('exampleton', len(self.doc['firms'])), ('newtown', 5)])
+        self.assertEqual((other['base'], self.m.base('newtown'), len(other['firms'])), (False, None, 5))
+        self.assertEqual(self.m.firm(other['firms'][0][0], 'newtown')['id'], other['firms'][0][0])
+        mine = other['firms'][0][0]
+        for ask in (self.m.view, self.m.base, lambda c: self.m.firm(mine, c), lambda c: self.m.shot(mine, '', c)):
+            with self.assertRaises(LookupError):
+                ask('../exampleton')
 
     def test_no_file_and_a_broken_file_are_an_empty_page_not_an_error(self):
         self.assertEqual(MarketMap(os.path.join(self.brain, 'nowhere')).view(), {'city': None})
@@ -112,10 +120,33 @@ class ReadingTest(Brain, unittest.TestCase):
         rich['stale'] = {'kind': 'xmas', 'says': 'hours of 2019', 'url': 'javascript:x'}
         fixture.write(self.brain, self.doc)
         firms = {r[0]: dict(zip(COLS, r, strict=False)) for r in self.m.view()['firms']}
-        got = [firms[rich['id']][k] for k in ('sells', 'lacks', 'wants', 'wants_why', 'stale')]
-        self.assertEqual(got, [20, ['no booking'], 'no', 'full until spring', 'xmas'])
-        self.assertFalse(any(firms[plain['id']].get(k) for k in ('sells', 'lacks', 'wants', 'stale')))
+        got = [firms[rich['id']][k] for k in ('lacks', 'wants', 'stale')]
+        self.assertEqual(got, [['no booking'], 'no', 'xmas'])
+        self.assertEqual(firms[plain['id']].get('lacks') or [], plain.get('why_need', [])[:3])
+        self.assertFalse(any(firms[plain['id']].get(k) for k in ('wants', 'stale')))
         self.assertEqual(self.m.firm(rich['id'])['stale']['url'], '')
+
+    def test_what_troubles_the_owners_comes_per_niche(self):
+        niche = self.doc['niches'][0]['id']
+        got = self.m.view()['problems'][niche]
+        self.assertEqual([p['problem'] for p in got], [p['problem'] for p in fixture.PROBLEMS])
+        self.assertEqual(got[0]['sources'], ['https://example.com/no-shows'])  # a web link or nothing
+        self.assertEqual([c['slug'] for c in self.m.view()['cities']], ['exampleton'])  # the file is no city
+        os.remove(os.path.join(self.m.folder, '_problems.json'))
+        self.assertEqual(self.m.view()['problems'], {})
+
+    def test_only_an_old_footer_tells_a_sites_age(self):
+        for year, want in ((2013, 17), (2028, 2), (2029, None), (2030, None), (2035, None), (1903, None), (None, None)):
+            with self.subTest(year=year):
+                self.doc['made'], self.doc['firms'][0]['year'] = '2030-01-01', year
+                fixture.write(self.brain, self.doc)
+                self.assertEqual(self.m.firm(self.doc['firms'][0]['id'])['age'], want)
+
+    def test_looks_and_speed_travel_in_the_light_row(self):
+        self.first.update(looks={'score': 20, 'why': 'tiny page'}, speed={'shown': 4.2, 'main': 6.0, 'kb': 900}, year=2013)
+        fixture.write(self.brain, self.doc)
+        row = next(dict(zip(COLS, r, strict=False)) for r in self.m.view()['firms'] if r[0] == self.first['id'])
+        self.assertEqual((row['looks'], row['speed'], row['age']), (20, 4.2, 17))
 
     def test_a_firm_that_wants_no_customers_is_not_among_the_first(self):
         self.first['wants'] = 'no'
@@ -143,11 +174,24 @@ class ShotTest(Brain, unittest.TestCase):
         self.first.update(host='a.example.com', stale={'kind': 'xmas'})
         fixture.write(self.brain, self.doc)
         self.put('shots/stale-a.example.com.jpg', 'notice')
-        self.assertEqual(self.m.shot(self.first['id'], stale=True), ('image/jpeg', b'notice'))
+        self.assertEqual(self.m.shot(self.first['id'], 'stale'), ('image/jpeg', b'notice'))
         self.first['host'] = '../../secret'
         fixture.write(self.brain, self.doc)
         with self.assertRaises(LookupError):
-            self.m.shot(self.first['id'], stale=True)
+            self.m.shot(self.first['id'], 'stale')
+
+    def test_each_screen_has_its_own_picture(self):
+        self.put('shots/a.jpg', 'both')
+        self.first['shot'] = 'a.jpg'
+        self.put('shots/a.desk.jpg', 'desk')
+        fixture.write(self.brain, self.doc)
+        self.assertFalse(self.m.firm(self.first['id'])['screens'])  # one screen alone is not a pair
+        self.put('shots/a.phone.jpg', 'phone')
+        self.assertTrue(self.m.firm(self.first['id'])['screens'])
+        self.assertEqual(self.m.shot(self.first['id'], 'phone'), ('image/jpeg', b'phone'))
+        for view in ('../a', 'both', 'desk/../../secret'):
+            with self.subTest(view=view), self.assertRaises(LookupError):
+                self.m.shot(self.first['id'], view)
 
     def test_nothing_outside_the_pictures_is_served(self):
         self.put('secret.png', 'no')
@@ -176,12 +220,18 @@ class LetterTest(Brain, unittest.TestCase):
     def test_one_tap_files_one_draft_task_and_the_firm_shows_it(self):
         t = self.m.letter(self.first['id'], 'short please')
         body = self.tasks.get(t['id'])['body']
-        for text in (self.first['name'], self.first['pitch'], 'Send nothing', 'short please', MOVE):
+        for text in (self.first['name'], self.first['pitch'], 'Send nothing', 'short please', MOVE, 'trade: Booked guests'):
             self.assertIn(text, body)
         self.assertEqual(self.m.firm(self.first['id'])['agent']['task'], t['id'])
         self.assertEqual(list(self.m.view()['agents']), [self.first['id']])
         with self.assertRaisesRegex(ValueError, 'already'):
             self.m.letter(self.first['id'])
+
+    def test_a_letter_goes_to_the_firm_of_the_city_that_was_open(self):
+        other = fixture.market(5, 'Newtown')
+        other['firms'][0]['name'] = 'Only in Newtown'
+        fixture.write(self.brain, other, None, 'newtown')
+        self.assertIn('Only in Newtown', self.m.letter(other['firms'][0]['id'], city='newtown')['title'])
 
     def test_a_namesake_elsewhere_can_get_its_own_letter(self):
         twin = {**self.first, 'id': 'twin', 'street': 'Vzorova 9'}
@@ -194,6 +244,48 @@ class LetterTest(Brain, unittest.TestCase):
         fixture.write(self.brain, self.doc)
         self.assertNotIn('\n## His note', self.tasks.get(self.m.letter(self.first['id'])['id'])['body'])
 
+    def test_only_a_counted_calendar_says_a_firm_has_room(self):
+        def row(demand):
+            self.first['demand'] = demand
+            fixture.write(self.brain, self.doc)
+            v = self.m.view()
+            got = next(r for r in v['firms'] if r[0] == self.first['id'])
+            return {c: got[i] if i < len(got) else None for i, c in enumerate(v['cols']) if c in ('room', 'dead_link')}
+        self.assertEqual(row({'busy': 'some room', 'share': 0.5}), {'room': 50, 'dead_link': None})
+        self.assertEqual(row({'busy': 'some room', 'share': 0.8}), {'room': None, 'dead_link': None})
+        own_words = {'busy': 'some room', 'share': None, 'says': 'We take new people'}
+        self.assertEqual(row(own_words), {'room': None, 'dead_link': None})
+        self.assertEqual(row({'busy': None, 'share': None, 'dead_link': True}), {'room': None, 'dead_link': 1})
+
+    def test_an_address_somebody_else_has_now_is_never_a_link(self):
+        self.first.update(state='lost', lost={'kind': 'betting', 'to': 'other.example.com', 'seen': '2026-12-29'})
+        fixture.write(self.brain, self.doc)
+        self.assertEqual(self.m.firm(self.first['id'])['url'], '')
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn(f"do not open it: {self.first['host']}", body)
+        self.assertNotIn('- Site:', body)
+        self.assertIn('- Seen at the old address: betting ads\n- Seen on: 2026-12-29', body)
+
+    def test_a_hacked_site_is_never_a_link(self):
+        self.first.update(state='hacked', hacked={'says': 'Program code is printed on the page', 'seen': '2026-12-30'},
+                          stale={'says': 'Old news', 'url': 'https://broken.example/news'})
+        fixture.write(self.brain, self.doc)
+        self.assertEqual(self.m.firm(self.first['id'])['url'], '')
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn('Site somebody broke into: do not open it', body)
+        self.assertIn('hacked site: Program code is printed on the page', body)
+        self.assertIn('- Seen on: 2026-12-30', body)
+        self.assertEqual(self.m.firm(self.first['id'])['stale']['url'], '')
+        self.assertIn('Never open its site', body)
+        self.assertNotIn('Open its site and check', body)
+        self.assertNotIn('seen on the site today', body)
+
+    def test_a_letter_knows_a_new_site_is_already_coming(self):
+        self.first['rebuilding'] = {'says': 'A new website is on its way'}
+        fixture.write(self.brain, self.doc)
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn('new site is coming: A new website is on its way', body)
+
     def test_a_firm_that_takes_nobody_gets_no_letter(self):
         self.first['wants'] = 'no'
         fixture.write(self.brain, self.doc)
@@ -202,7 +294,7 @@ class LetterTest(Brain, unittest.TestCase):
 
     def test_a_half_written_file_keeps_the_last_good_map(self):
         good = self.m.view()['firms']
-        path = next(p for p in glob.glob(os.path.join(self.brain, FOLDER, '*.json')) if not p.endswith('.base.json'))
+        path = os.path.join(self.brain, FOLDER, 'exampleton.json')
         with open(path, 'r+', encoding='utf-8') as f:
             f.truncate(200)
         self.assertEqual(self.m.view()['firms'], good)
@@ -243,7 +335,7 @@ class PageTest(unittest.TestCase):
 
     def test_nothing_is_loaded_from_elsewhere(self):
         self.assertNotRegex(read('web/market.html'), r'(src|href)="(https?:)?//')
-        for name in ('market', 'market-charts', 'market-firm', 'market-map', 'market-parts'):
+        for name in ('market', 'market-charts', 'market-firm', 'market-list', 'market-map', 'market-niches', 'market-parts'):
             with self.subTest(name=name):
                 self.assertNotRegex(read(f'web/{name}.js'), r"(from|import\(|fetch\(|src:)\s*['\"`]https?:")
 
@@ -254,6 +346,9 @@ class PageTest(unittest.TestCase):
             'web/market-map.js',
             'web/market-charts.js',
             'web/market-firm.js',
+            'web/market-list.js',
+            'web/market-niches.js',
+            'web/market-parts.js',
             'web/market.html',
         ):
             with self.subTest(path=path):

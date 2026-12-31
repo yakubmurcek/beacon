@@ -109,11 +109,13 @@ def firm(i, dice, districts):
         'district': name,
         'host': f'f{i}.example.com',
         'url': f'https://f{i}.example.com',
-        'state': dice.choices(['works', 'dead', 'none', 'platform', 'free', 'unknown'], [70, 4, 12, 6, 3, 5])[0],
+        'state': dice.choices(['works', 'dead', 'none', 'platform', 'free', 'unknown', 'lost'], [70, 4, 12, 6, 3, 3, 2])[0],
         'segment': 'unknown',
     }
     if f['state'] == 'none':
         f.update(host='', url='')
+    if f['state'] == 'lost':
+        f['lost'] = {'kind': ('betting', 'parked', 'other')[i % 3], 'to': 'other.example.com', 'seen': '2026-01-05'}
     if f['state'] == 'works' and dice.random() < 0.07:
         f.update(ai=dice.choices(['proven', 'likely', 'maybe'], [2, 3, 5])[0], ai_why=dice.choice(TOOLS))
     if dice.random() < 0.3:
@@ -150,6 +152,8 @@ def firm(i, dice, districts):
             studio='',
             year=2010 + i % 15,
             checked='2030-01-01',
+            looks={'score': dice.randrange(5, 95, 5), 'why': 'Crowded page with small type'},
+            speed={'shown': round(dice.uniform(0.8, 7), 1), 'main': round(dice.uniform(2, 12), 1), 'kb': 900},
             eye='The first screen is one large photo with no way to book.' if i % 3 == 0 else '',
         )
         f['sells'] = {'score': dice.choice([None, 20, 35, 55, 80]), 'missing': dice.sample(LACKS, i % 4)}
@@ -157,6 +161,10 @@ def firm(i, dice, districts):
             f.update(wants='no', wants_why='takes no new customers until spring')
         elif i % 7 == 0:
             f.update(wants='yes', wants_why='"We have free places from May"')
+        if i % 9 == 0:
+            share = (0.5, 0.95, None)[i // 9 % 3]
+            f['demand'] = {'busy': 'full' if share == 0.95 else 'some room', 'share': share, 'dead_link': share is None,
+                           'says': f'{share:.0%} of 80 places taken in 6 classes' if share else '', 'seen': '2030-01-01'}
         if i % 13 == 0:
             f['stale'] = {
                 'kind': ('xmas', 'closure', 'covid')[i % 3],
@@ -270,12 +278,28 @@ def market(count=60, city='Exampleton', center=(50.08, 14.43), seed=7):
     }
 
 
+PROBLEMS = [
+    {
+        'problem': 'Booked guests who never come',
+        'cost': 'Example: two empty hours a day',
+        'fix': '1) a text the day before; 2) a small deposit.',
+        'measure': 'No-shows a week, before and after.',
+        'ask': ['How many did not come last week?'],
+        'proof': 'strong',
+        'sources': ['https://example.com/no-shows', 'javascript:x'],
+    },
+    {'problem': 'Not enough skilled people', 'fix': '1) a jobs page.', 'measure': 'Applications a month.', 'ask': []},
+]
+
+
 def write(brain, doc, base=None, slug='exampleton'):
     """Puts the market where the hub looks for it in a brain checkout; returns that folder."""
     folder = os.path.join(brain, 'knowledge', 'reference', 'outreach', 'market')
     os.makedirs(os.path.join(folder, 'shots'), exist_ok=True)
     with open(os.path.join(folder, f'{slug}.json'), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
+    with open(os.path.join(folder, '_problems.json'), 'w', encoding='utf-8') as f:
+        json.dump({n['id']: PROBLEMS for n in doc['niches']}, f)
     if isinstance(base, dict):
         with open(os.path.join(folder, f'{slug}.base.json'), 'w', encoding='utf-8') as f:
             json.dump(base, f)

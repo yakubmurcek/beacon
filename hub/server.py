@@ -1301,7 +1301,8 @@ class Handler(BaseHTTPRequestHandler):
         if who != 'owner':
             return self.send_json(403, {'error': 'forbidden: only he hands a firm to the agent'})
         try:
-            t = self.market.letter(str(body.get('id') or ''), str(body.get('note') or ''), OWNER_ID)
+            t = self.market.letter(str(body.get('id') or ''), str(body.get('note') or ''), OWNER_ID,
+                                   str(body.get('city') or ''))
         except LookupError as e:
             return self.send_json(404, {'error': str(e)})
         except ValueError as e:
@@ -1630,15 +1631,15 @@ def _slow(service, method, fresh=15):
 
 
 def send_shot(h, q):
-    ctype, body = h.market.shot(q.get('id') or '', bool(q.get('stale')))
+    ctype, body = h.market.shot(q.get('id') or '', q.get('view') or '', q.get('city') or '')
     return h.send_bytes(body, ctype, 'private, max-age=86400')
 
 
 # The market map by the last part of the path; a LookupError is a 404.
 MARKET_VIEWS = {
-    'market': lambda h, q: h.send_json(200, h.market.view()),
-    'firm': lambda h, q: h.send_json(200, h.market.firm(q.get('id') or '')),
-    'base': lambda h, q: h.send_json(200, h.market.base() or {'features': []}),
+    'market': lambda h, q: h.send_json(200, h.market.view(q.get('city') or '')),
+    'firm': lambda h, q: h.send_json(200, h.market.firm(q.get('id') or '', q.get('city') or '')),
+    'base': lambda h, q: h.send_json(200, h.market.base(q.get('city') or '') or {'features': []}),
     'shot': send_shot,
 }
 

@@ -1308,24 +1308,40 @@ the example fails the tests.
 
 ## Market: http://beacon/market
 
-Who in one city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
+Who in a city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
 (`hub/marketmap.py`; page `web/market*.js`). The hub only reads: an engine outside this repo writes the files into the
 brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/reference/outreach/market/`:
 
 | File | What |
 |---|---|
-| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. The newest `made` day is shown |
+| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. Every city with a file is a button on the page; the one with the most firms comes first |
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
-| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `stale-<host>.jpg` shows its outdated notice |
+| `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
+| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
 
 - `GET /api/market` (every firm as a short row under `cols`), `/api/market/firm?id=`, `/api/market/base`,
-  `/api/market/shot?id=`: his login or the token. A missing or broken file is an empty page and a line in the log.
-- `POST /api/market/letter {"id", "note"}`: only he. Files the approach letter as a `claude` task through Outreach's own
+  `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
+- `POST /api/market/letter {"id", "note", "city"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.
+- Optional per niche: `rank` (1 = the best to sell to, the maker's judgment; the first nine get a card, in a city where one of their sites has a picture), `with_ads` (per cent of its
+  read sites with an ad tag, only from ten sites up), `why_now` and `why_now_url` (a dated reason to buy now).
+- `state` `lost` with `lost.kind` (`betting`, `parked`, `other`): the firm's old address belongs to somebody else now. `hacked`:
+  somebody broke into the site, `hacked.says` in one sentence what was seen. The page says so and never links to either, and a letter's task is told not to open it.
+- Optional `demand` (`busy`, `share` of places taken, `says`, `seen`, `from`, `dead_link`): how full the firm is, counted in its
+  public booking calendar. `room` (per cent free) is set only from a count at 60 % taken or less, never from the firm's own
+  words; it and a dead booking link are the "Room for clients" filter. "Hacked site" is a filter too; both look through every kind of firm.
+- Also optional, each empty when it was not measured, never guessed: `looks` (0-100, an AI's eye on two screenshots, scored
+  twice blind; no score when the two disagree), `speed` (seconds until something shows on a slow phone connection, middle of
+  three), `builder` (WordPress, Wix, Lovable …), and `age`: years since the footer's year, shown from two years up, because
+  a fresh year proves nothing (most footers renew themselves).
+- The page: the firms on the left all the time with their filters (first those to write to; "All" is a tap), and on the
+  right one tab at a time: the open firm, full size (the first of the list by itself; on a phone a sheet over the page), the
+  niches, the map, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
+  is said in words, never as a bare number. The arrow keys go through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.
 
