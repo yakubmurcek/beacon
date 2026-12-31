@@ -22,7 +22,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
   text-decoration: none; white-space: nowrap; cursor: pointer;
   transition: transform var(--t-fast) var(--ease), background-color var(--t) var(--ease), border-color var(--t) var(--ease); }
 .outreach-page .btn:hover { transform: translateY(-1px); border-color: var(--line-strong); background: var(--panel-2); }
-.outreach-page .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 8px 24px -10px var(--accent); }
+.outreach-page .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .outreach-page .btn.pri:hover { background: var(--accent-ink); }
 .outreach-page .btn.ghost { background: var(--hover); color: var(--muted); }
 .outreach-page .btn.ghost:hover { color: var(--text); }
@@ -51,9 +51,8 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .fs:hover { background: var(--panel-2); color: var(--text); }
 .fs.on { background: linear-gradient(120deg, color-mix(in srgb, var(--sc) 26%, var(--panel)), color-mix(in srgb, var(--sc) 8%, var(--panel))); color: var(--text); }
 .fs b { font: 700 var(--fs-md)/1 var(--display); color: var(--sc); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
-.fs.on b { text-shadow: 0 0 24px var(--sc); }
 .fs span { max-width: 100%; font: 600 var(--fs-sm)/1.2 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fs i { position: absolute; left: 30px; bottom: 9px; height: 4px; border-radius: var(--r-xs); background: var(--sc); box-shadow: 0 0 8px var(--sc); opacity: .9;
+.fs i { position: absolute; left: 30px; bottom: 9px; height: 4px; border-radius: var(--r-xs); background: var(--sc); opacity: .9;
   width: calc((100% - 60px) * var(--w) / 100); transform-origin: left; animation: o-grow .9s var(--ease) backwards; }
 .fs:first-child i { left: 20px; }
 .fout { flex: none; min-height: 32px; align-self: center; margin-left: var(--sp-3); padding: var(--sp-2); border: 0; background: none; color: var(--quiet);
@@ -107,7 +106,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 
 /* a firm's face: its own logo, else its initials in its group's colour */
 .la { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; overflow: hidden; border-radius: var(--r-md);
-  background: var(--pc); color: var(--on-series); box-shadow: 0 6px 18px -8px var(--pc); }
+  background: var(--pc); color: var(--on-series); }
 .la b { font: 800 var(--fs-sm)/1 var(--sans); letter-spacing: -.01em; }
 .la img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 5px; box-sizing: border-box; background: var(--knob); opacity: 0; }
 .la.has-logo img { opacity: 1; }
@@ -121,7 +120,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .tile { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-5); border-radius: var(--r-xl);
   background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--raise);
   transition: border-color var(--t-slow) var(--ease), transform var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease); animation: o-rise .5s var(--ease) backwards; }
-.tile:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: 0 14px 34px -24px color-mix(in srgb, var(--accent) 45%, transparent); }
+.tile:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .tile.wide, .upn { grid-column: 1 / -1; }
 .side2 > :nth-child(2) { animation-delay: 60ms; }
 .side2 > :nth-child(3) { animation-delay: 120ms; }
@@ -141,10 +140,9 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 
 /* up next: the one lead to act on now */
 .upn { position: relative; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-lg); overflow: hidden;
-  background: radial-gradient(80% 140% at 100% 0%, color-mix(in srgb, var(--pc) 20%, transparent), transparent 60%),
-    linear-gradient(150deg, color-mix(in srgb, var(--pc) 10%, var(--panel-2)), var(--panel));
-  border: 1px solid color-mix(in srgb, var(--pc) 35%, var(--raise)); box-shadow: 0 0 24px -12px var(--pc); animation: o-rise .5s var(--ease) backwards; }
-.upn::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: var(--pc); box-shadow: 0 0 8px var(--pc); }
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--pc) 35%, var(--raise)); animation: o-rise .5s var(--ease) backwards; }
+.upn::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: var(--pc); }
 .upt { display: flex; align-items: center; gap: var(--sp-2); }
 .pchip { display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1); border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--pc) 12%, var(--panel)); color: color-mix(in srgb, var(--pc) 70%, var(--text)); font: 600 var(--fs-sm)/1 var(--sans); }
@@ -156,7 +154,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .upn h2 { margin: 0; font: 700 var(--fs-xl)/1.2 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .upw { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-md); color: var(--muted); min-width: 0; }
 .upw span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.upi { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.upi { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .upa { flex: none; display: flex; gap: var(--sp-2); }
 
 /* never contacted: the stages as one bar, each chip a filter */
@@ -196,7 +194,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .pb span { overflow-wrap: anywhere; }
 .pb b { text-align: right; color: var(--quiet); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pbar { height: 8px; border-radius: var(--r-pill); background: var(--panel-2); overflow: hidden; }
-.pbar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--pc); box-shadow: 0 0 10px -2px var(--pc);
+.pbar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--pc);
   transform-origin: left; animation: o-grow .9s var(--ease) backwards; }
 
 /* kept fresh by: each job with its day, the hour it ran lit */
@@ -208,27 +206,24 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .fh b { min-width: 0; font: 600 var(--fs-md)/1.2 var(--sans); color: var(--text); text-transform: capitalize; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fic { flex: none; width: 30px; height: 30px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 .fst { margin-left: auto; flex: none; font: 600 var(--fs-sm)/1 var(--sans); color: var(--fc); }
-.fok { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc); box-shadow: 0 0 8px var(--fc); animation: o-breathe 2.4s ease-in-out infinite; }
+.fok { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc); animation: o-breathe 2.4s ease-in-out infinite; }
 .fwhat { font-size: var(--fs-sm); line-height: 1.35; color: var(--faint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .day { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 16px; }
 .day span { border-radius: var(--r-xs); background: var(--panel-2); }
-.day .run { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.day .run { background: var(--accent); }
 .day .now { background: var(--text); }
 .fwhen { display: flex; justify-content: space-between; gap: var(--sp-2); font: 500 var(--fs-sm)/1.2 var(--sans); color: var(--quiet); }
 
 /* ------------------------------------------------------------ one lead: a structured panel in place of the overview */
 .lpanel { min-height: 0; display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5) 0; border-radius: var(--r-xl);
   background: linear-gradient(170deg, color-mix(in srgb, var(--pc) 8%, var(--panel)), color-mix(in srgb, var(--deep) 94%, transparent) 40%);
-  border: 1px solid color-mix(in srgb, var(--pc) 28%, var(--line)); box-shadow: 0 30px 60px -40px var(--pc); animation: o-in .4s var(--ease); }
+  border: 1px solid color-mix(in srgb, var(--pc) 28%, var(--line)); box-shadow: var(--shadow-2); animation: o-in .4s var(--ease); }
 .dscroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-5); padding: 0 var(--sp-6) var(--sp-5);
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .dscroll > * { flex: none; }
 .lhero { position: relative; display: flex; gap: var(--sp-3); align-items: center; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg); overflow: hidden;
-  background: radial-gradient(90% 140% at 100% 0%, color-mix(in srgb, var(--pc) 26%, transparent), transparent 60%),
-    linear-gradient(150deg, color-mix(in srgb, var(--pc) 10%, var(--panel)), var(--deep));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--pc) 10%, var(--panel)), var(--deep));
   border: 1px solid color-mix(in srgb, var(--pc) 28%, var(--line)); }
-.lhero::after { content: ''; position: absolute; right: -60px; bottom: -80px; width: 220px; height: 220px; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, var(--pc) 22%, transparent), transparent 70%); }
 .lhid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); position: relative; z-index: 1; }
 .lhero h2 { margin: 0; font: 700 var(--fs-xl)/1.2 var(--display); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fi2 { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
@@ -253,12 +248,12 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .sgv { display: inline-flex; align-items: center; gap: 6px; }
 .stg { display: flex; align-items: center; gap: var(--sp-1); margin-top: 2px; }
 .stg i { flex: 1; height: 6px; border-radius: var(--r-pill); background: var(--raise); }
-.stg i.on { background: var(--sc); box-shadow: 0 0 8px var(--sc); }
-.stg i.now { background: var(--sc); box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--sc), 0 0 8px var(--sc); }
+.stg i.on { background: var(--sc); }
+.stg i.now { background: var(--sc); box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--sc); }
 
 .nbox { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg);
   background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent) 4%, transparent));
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); box-shadow: 0 16px 40px -28px var(--accent); }
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .nbox > div { flex: 1; min-width: 0; }
 .nbox .ni { flex: none; width: 36px; height: 36px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
 .nbox .ni .ic { width: 18px; height: 18px; }
@@ -269,7 +264,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .his { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-3); }
 .hi { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); border-radius: var(--r-lg);
   background: linear-gradient(160deg, color-mix(in srgb, var(--tc) 16%, var(--panel)), var(--deep)); border: 1px solid color-mix(in srgb, var(--tc) 35%, var(--line)); }
-.hi .ic { width: 18px; height: 18px; color: var(--tc); filter: drop-shadow(0 0 8px var(--tc)); }
+.hi .ic { width: 18px; height: 18px; color: var(--tc); }
 .hi b { font: 650 var(--fs-md)/1.35 var(--sans); color: var(--text); }
 .hi span { font: 600 var(--fs-xs)/1.2 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: color-mix(in srgb, var(--tc) 60%, var(--faint)); }
 .sec { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -306,7 +301,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .tl::before { content: ''; position: absolute; left: 22px; top: 14px; bottom: 14px; width: 2px; background: linear-gradient(var(--pc), var(--line)); }
 .tr2 { position: relative; display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-2) 0; }
 .tn { flex: none; min-width: 30px; height: 30px; padding: 0 var(--sp-2); box-sizing: border-box; border-radius: var(--r-pill); display: grid; place-items: center;
-  font: 700 var(--fs-sm)/1 var(--sans); color: var(--on-series); background: var(--pc); box-shadow: 0 0 0 4px var(--panel), 0 0 14px -2px var(--pc); white-space: nowrap; z-index: 1; }
+  font: 700 var(--fs-sm)/1 var(--sans); color: var(--on-series); background: var(--pc); box-shadow: 0 0 0 4px var(--panel); white-space: nowrap; z-index: 1; }
 .tr2 div { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-1); min-width: 0; }
 .tr2 b { font: 600 var(--fs-md)/1.4 var(--sans); color: var(--text); }
 .tr2 span { font-size: var(--fs-md); line-height: 1.5; color: var(--body); overflow-wrap: anywhere; }
@@ -347,7 +342,7 @@ a.lkc:hover { border-color: var(--line-strong); color: var(--text); }
 .ls2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-3); }
 .lsc { display: flex; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-lg); background: linear-gradient(160deg, color-mix(in srgb, var(--bad) 12%, transparent), var(--deep));
   border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); }
-.lsc > .ic { width: 20px; height: 20px; color: var(--bad); filter: drop-shadow(0 0 8px var(--bad)); }
+.lsc > .ic { width: 20px; height: 20px; color: var(--bad); }
 .lsc div { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .lsc b { font: 650 var(--fs-md)/1.4 var(--sans); color: color-mix(in srgb, var(--bad) 15%, var(--text)); }
 .lsc span { font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
@@ -527,12 +522,11 @@ a.rlc:hover { border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }
 .row6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-3); }
 .cv { position: relative; display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; min-height: 118px; box-sizing: border-box; padding: var(--sp-3);
   border-radius: var(--r-xl); text-decoration: none; color: var(--text); overflow: hidden;
-  background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--pc) 30%, transparent), transparent 60%),
-    linear-gradient(160deg, color-mix(in srgb, var(--pc) 10%, var(--panel)), var(--deep));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--pc) 10%, var(--panel)), var(--deep));
   border: 1px solid color-mix(in srgb, var(--pc) 22%, var(--raise));
   transition: transform var(--t-slow) var(--ease), border-color var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease);
   animation: o-rise .5s var(--ease) backwards; animation-delay: calc(var(--i) * 40ms + 100ms); }
-.cv:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); box-shadow: 0 18px 40px -26px var(--pc); }
+.cv:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); box-shadow: var(--shadow-2); }
 .cv.big { min-height: 190px; padding: var(--sp-5); }
 .ki { flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center;
   background: color-mix(in srgb, var(--pc) 18%, var(--panel)); color: color-mix(in srgb, var(--pc) 80%, var(--text)); }

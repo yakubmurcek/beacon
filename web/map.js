@@ -307,13 +307,10 @@ function point(id) {
   for (const x of el.sky.querySelectorAll('[data-g]')) x.classList.toggle('hot', !!id && x.getAttribute('data-g') === id);
 }
 
-/** Draw the whole sky once: nebulae, the hand-off lines, the dots and each group's name. */
+/** Draw the whole sky once: the hand-off lines, the dots and each group's name. */
 function drawSky() {
   const svg = s('svg', { class: 'au-lines', width: SKY_W, height: SKY_H, viewBox: `0 0 ${SKY_W} ${SKY_H}`, 'aria-hidden': 'true' });
   const wrap = h('div', { class: 'au-sky', style: `width:${SKY_W}px;height:${SKY_H}px` });
-  for (const g of sky.groups) {
-    wrap.append(h('span', { class: `au-neb t-${g.tone}`, 'data-g': g.id, style: `left:${g.cx}px;top:${g.cy}px;--r:${(g.R * 2.6).toFixed(0)}px` }));
-  }
   data.handoffs.forEach(([a, b], i) => {
     const A = sky.byName.get(a), B = sky.byName.get(b);
     if (!A || !B) return;
@@ -387,7 +384,6 @@ function paintSky() {
     p.classList.toggle('on', !!at.job && (p.getAttribute('data-a') === at.job || p.getAttribute('data-b') === at.job));
   }
   for (const g of sky.groups) g.label.classList.toggle('in', g.id === at.area);
-  for (const nb of el.sky.querySelectorAll('.au-neb')) nb.classList.toggle('in', nb.getAttribute('data-g') === at.area);
 }
 
 function crumbs() {

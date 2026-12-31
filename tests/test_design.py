@@ -87,14 +87,25 @@ class DesignSystem(unittest.TestCase):
             with self.subTest(token=name):
                 self.assertEqual(value.lower(), paper[name].lower(), f'hub-shell.css {name} drifted from tokens.css')
 
-    def test_night_backdrop_stays_animated(self):
-        # the owner asked for it back after a clean-up stilled it: drifting glows, a rolling floor, the network
+    def test_backdrop_stays_plain(self):
+        # his call 2026-12-23: "more professional": no drifting glows, grid floor or node network behind the pages
         with open(os.path.join(WEB, 'app.css'), encoding='utf-8') as f:
             css = f.read()
-        for name in ('cy-drift', 'cy-floor'):
-            self.assertIn(f'animation: {name}', css, f'Night backdrop lost its {name} animation')
+        for name in ('cy-drift', 'cy-floor', 'body::before', 'body::after'):
+            self.assertNotIn(name, css, f'the moving backdrop came back ({name})')
         with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
-            self.assertIn("canvas.id = 'cyber-bg'", f.read(), 'Night backdrop lost its node network')
+            self.assertNotIn('cyber-bg', f.read(), 'the backdrop node network came back')
+
+    def test_nothing_glows(self):
+        # his call 2026-12-23: no glow. A blurred shadow in a colour, or a colour that fades out in a circle, is one;
+        # a ring (no blur), the dark shadows of tokens.css and a dark edge that keeps text readable are not
+        dark = re.compile(r'var\(--(bg|deep|panel|scrim|img-scrim)\)')
+        for name, css in sheets():
+            shadows = ', '.join(re.findall(r'(?:box-shadow|text-shadow|drop-shadow)[^;}]*', css))
+            colour = r'(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*'
+            blurs = re.findall(r'(?<!\d )(?<!px )(?<![\w-])-?\d+(?:px)? -?\d+(?:px)? [1-9]\d*px ' + colour, shadows)
+            washes = re.findall(r'radial-gradient\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*,\s*transparent(?: \d+%)?\)', css)
+            self.assertEqual([x for x in blurs + washes if not dark.search(x)], [], f'{name} glows')
 
     def test_one_theme(self):
         # the redesign is Night only: a second theme block or a theme switch would bring back two looks to keep apart

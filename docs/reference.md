@@ -294,7 +294,7 @@ and in each bundle's task; the hub only holds the switches, the queue and the an
 Labs holds every experiment, not only the ask-in-words chat: a row of tiles on top of `/labs` opens each one.
 The Beacon map is everything Beacon does, drawn live, so a feature built in one session is never forgotten: each star
 is one outcome for the owner, grouped by area, coloured by its live state (its jobs run / one fails or work is stuck / a
-job is gone / no live check yet). Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
+job is gone / no live check yet, drawn hollow); the ones in trouble are also named above the sky. Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
 router, the queue, the workers, open PRs and the tasks stuck in doing, with moving dots where work flows), its knobs as
 they really run, what watches it, the files and jobs underneath and the pages it shows on.
 
@@ -310,6 +310,15 @@ they really run, what watches it, the files and jobs underneath and the pages it
   workflow registry live (hub/flows.py) and adds, in the "Runs by itself" area, one star per pipeline and one per
   registry area for every workflow no pipeline or feature already shows, each job with its live state. A job listed
   under a feature's `jobs` shows there instead.
+- Data feeds (task 2543): every piece of data Beacon makes is a `feeds` entry in `web/features.json`: the feature
+  that makes it, its tables (none = kept in memory) and the GET routes that serve it (`/api/live#now` when it rides
+  as a field on another answer). Who reads it is never written down: `hub/featuremap.py` finds it in the code on
+  every `/api/map` call, in each page's modules (imports followed, comments skipped), the agents in `client/` and
+  the collectors, plus the Labs sources and readers outside this repo (`elsewhere`: the TV wall, the desk box) the
+  feed names. Below the sky the map draws maker → data → pages; a feed nothing reads says "Plugged into nothing"
+  (red), one only agents read says "no page shows it" (orange), and the hero counts both. The Labs source
+  `beacon_map` lists them too. `tests/test_featuremap.py` fails when a hub table or a GET `/api/` route belongs to
+  no feed and no `plumbing` line, so new data lands on the map in the same commit.
 - Read-only: changing a knob spends his weekly limit, so it comes as a decision card.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)
@@ -757,8 +766,8 @@ that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet nam
   a time come out of the title and show as chips while typing. Enter adds.
 - A task page (markdown body, notes, linked sessions with their live state) and search (`/`).
 - The question card is shared with `/decisions` ([web/qcards.js](../web/qcards.js)).
-- **One look, Night**: neon accents on violet black over an animated backdrop (drifting glows, a rolling grid floor,
-  a node network with data packets; still under reduced motion). Its tokens are the only set in
+- **One look, Night**: neon accents on a plain violet black, and nothing glows (his call 2026-12-23;
+  `tests/test_design.py` fails on a glow). Its tokens are the only set in
   [web/tokens.css](../web/tokens.css); there is no theme switch.
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
@@ -1210,8 +1219,7 @@ his last taps and the page's recent errors. It also files a `feedback` card born
 answer dispatcher starts a run on it like any answer: no phone ping, never an approval, never a card rule. No
 screenshot (a browser that can't draw the page): he attaches one with the clip.
 The picture is a redrawn copy of the page, moved up by the scroll, so the pen puts sticky and fixed parts back where
-the window shows them. Known gap: the night theme's backdrop (glows, grid, node network) is fixed to the window and
-is drawn at the top of the page in the copy, so a scrolled night picture has a plainer background than the page.
+the window shows them.
 
 ## Usage map: how he uses Beacon itself (http://beacon/usage-map, task 2496)
 
@@ -1341,10 +1349,10 @@ a note: read it whole at the commit, add its path, open the page and read it the
 ### Meetings: http://beacon/meetings (task 2475)
 
 Knowledge's second tab: every recorded meeting and dictated note (Wispr Flow first, older Voice Memo calls folded),
-who it was with, a one-line topic, and whether it was dealt with: 🔴 not talked through, 💬 talked through with
+who it was with, a one-line topic, and whether it was dealt with (the bar on top and each card say so in words): 💬 talked through with
 Claude (a session he drove names it in ai-corpus), 🗂️ tasks made (a task body names its transcript), or his own
 ✅ Done / Skip. Each card lists the digest's suggested tasks; **+ Make task** files one, linked back by the transcript
-path. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
+path. One search finds a name or a topic in every recording, whatever the filter. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
 `MEETINGS_DIR`); kept fresh by the Wispr sync job. Code and API: `hub/meetings.py` (its docstring), `web/meetings.*`;
 his marks live in `meeting_marks` (Postgres mirror too). Reads need his login or the token; marks and tasks only his
 login.

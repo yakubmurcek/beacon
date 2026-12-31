@@ -364,7 +364,7 @@
 .mt-name { max-width: 100%; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt-n { margin: 0; display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
 .mt-n i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
-.mtile.busy .mt-n i { background: var(--good); box-shadow: 0 0 8px var(--good); }
+.mtile.busy .mt-n i { background: var(--good); }
 .mtile.wait .mt-n i { background: var(--warn); }
 .mt-bubs { min-height: 0; }
 .mt-bubs:empty { display: none; }
