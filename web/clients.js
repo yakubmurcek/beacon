@@ -322,7 +322,6 @@ function diagram(c) {
 
 // ------------------------------------------------------------ past checks
 
-/** @type {[string, string, (r: any) => boolean][]} */
 /** Nothing found and nothing left for a person to look at. */
 const clean = (r) => r.state === 'ok' && !r.findings && !r.suspected && !r.unverifiable;
 /** @type {[string, string, (r: any) => boolean][]} */

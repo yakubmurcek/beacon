@@ -13,11 +13,7 @@
 .usemap-page .row .muted, .usemap-page .small { font-size: var(--fs-sm); }
 
 .usemap-page .health { padding-block: 10px; }
-.usemap-page .health .hl { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); cursor: pointer; list-style: none; }
-.usemap-page .health .hl::-webkit-details-marker { display: none; }
-.usemap-page .health .how { margin-left: auto; font-size: var(--fs-sm); white-space: nowrap; }
-.usemap-page .health .how::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 2px 2px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-.usemap-page .health[open] .how::after { margin-bottom: -1px; transform: rotate(-135deg); }
+.usemap-page .health .hl { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); }
 .usemap-page .health p { margin: 6px 0 0; font-size: 13px; }
 
 .usemap-page .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
@@ -50,8 +46,6 @@
 .usemap-page .split { display: flex; gap: 2px; width: 180px; height: 8px; margin-left: auto; border-radius: var(--r-pill); overflow: hidden; }
 .usemap-page .split-n { min-width: 204px; text-align: right; font-variant-numeric: tabular-nums; }
 .usemap-page i.used { background: var(--good); } .usemap-page i.idle { background: var(--warn); } .usemap-page i.unseen { background: var(--line); }
-.usemap-page .key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 10px; font-size: var(--fs-sm); }
-.usemap-page .key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; }
 .usemap-page .pg-parts { border-top: 1px solid var(--line); padding: var(--sp-2) 0; }
 .usemap-page .pg-parts[open] { display: grid; gap: 6px; padding-bottom: var(--sp-3); }
 .usemap-page .pg-parts summary { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; cursor: pointer;

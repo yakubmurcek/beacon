@@ -5,9 +5,12 @@
 /* hero */
 .mt-hero { display: grid; gap: var(--sp-4); }
 .mt-h1 { margin: 0; font: 800 clamp(26px, 4.2vw, 42px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
-.mt-way { display: flex; gap: 3px; height: 12px; border-radius: var(--r-pill); overflow: hidden; }
-.mt-way i { min-width: 6px; }
-.mt-way .todo { background: var(--bad); } .mt-way .worked { background: var(--accent); } .mt-way .done { background: var(--good); }
+.mt-way { display: flex; gap: var(--sp-1); }
+.mt-way > div { --c: var(--bad); flex: 1 1 auto; display: grid; gap: var(--sp-2); min-width: max-content; }
+.mt-way > .worked { --c: var(--accent); } .mt-way > .done { --c: var(--good); }
+.mt-way i { height: 12px; border-radius: var(--r-xs); background: var(--c); }
+.mt-way span { padding-right: var(--sp-3); color: var(--muted); font-size: var(--fs-md); white-space: nowrap; }
+.mt-way b { color: var(--c); font: 800 var(--fs-xl)/1 var(--display); font-variant-numeric: tabular-nums; }
 .mt-sub { margin: 0; color: var(--muted); font-size: var(--fs-md); }
 
 /* filters */
@@ -36,6 +39,7 @@
 .mt-body { display: grid; gap: var(--sp-2); min-width: 0; }
 .mt-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
 .mt-src { color: var(--muted); font: 600 var(--fs-sm)/1.4 var(--sans); white-space: nowrap; }
+.mt-wait { color: var(--bad); font: 600 var(--fs-sm)/1.4 var(--sans); white-space: nowrap; }
 .mt-people { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-width: 0; max-width: 100%; }
 .mt-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px var(--sp-2) 2px 2px; border-radius: var(--r-pill);
   background: hsl(var(--ph) 60% 50% / .12); font: 600 var(--fs-sm)/1.4 var(--sans); min-width: 0; }
@@ -62,12 +66,10 @@
 .mt-sug ul, .mt-tasks ul { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .mt-sug li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-md); line-height: 1.4; }
 .mt-sug li.made .mt-sug-t { color: var(--muted); }
-.mt-sug details { margin-top: var(--sp-2); }
-.mt-sug summary { margin-bottom: var(--sp-2); color: var(--muted); font: 600 var(--fs-sm)/1.6 var(--sans); cursor: pointer; }
 .mt-add { flex: none; min-height: 32px; padding: 2px var(--sp-3); border-radius: var(--r-pill); font-weight: 700; white-space: nowrap; }
 .mt-made { flex: none; color: var(--good); font: 700 var(--fs-sm)/1.6 var(--sans); white-space: nowrap; }
 .mt-nosug { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
-.mt-tasks summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-sm)/1.6 var(--sans); }
+.mt-tasks h3 { margin: 0 0 var(--sp-1); color: var(--muted); font: 600 var(--fs-sm)/1.6 var(--sans); }
 .mt-tasks li { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
 .mt-tasks li.st-done a { text-decoration: line-through; color: var(--muted); }
 .mt-tstat { color: var(--faint); white-space: nowrap; }

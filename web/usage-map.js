@@ -58,9 +58,8 @@ function health(d) {
   const said = x.state === 'ok' ? `Collecting: ${num(x.events_24h)} events in the last 24 h`
     : x.state === 'quiet' ? 'Nothing came in for over a day' : 'No events yet: open any Beacon page on your phone';
   const devs = Object.entries(x.devices_24h || {}).map(([k, n]) => `${k === 'phone' ? '📱' : '🖥️'} ${num(n)}`).join(' · ');
-  // one line says whether to trust the page; how it is counted is one tap away
-  return h('details', { class: 'health panel', ...kept('health', false) },
-    h('summary', { class: 'hl' }, h('span', { class: `dot ${tone}` }), h('b', null, said), h('span', { class: 'how muted' }, 'How it counts')),
+  return h('section', { class: 'health panel' },
+    h('div', { class: 'hl' }, h('span', { class: `dot ${tone}` }), h('b', null, said)),
     h('p', { class: 'muted' }, 'Kept fresh by: your own taps and scrolling on Beacon pages (no job, nothing scheduled). ',
       x.last_at ? `Last event ${ago(x.last_at)}` : '', devs ? ` · ${devs}` : '',
       x.since ? ` · collecting since ${dayMonth(x.since)}` : ''),
@@ -142,7 +141,6 @@ function parts(d) {
   const order = [...byPage.keys()].sort((a, b) => (a === 'shell' ? -1 : b === 'shell' ? 1 : PAGES.findIndex((p) => p.id === a) - PAGES.findIndex((p) => p.id === b)));
   return h('section', { class: 'panel' },
     h('div', { class: 'row' }, h('h2', null, 'Every part of every page'), h('span', { class: 'muted' }, `${d.parts.length} parts mapped`)),
-    h('div', { class: 'key muted' }, [['used', 'Tapped'], ['idle', 'On screen only'], ['unseen', 'Never on screen']].map(([c, w]) => h('span', null, h('i', { class: c }), w))),
     chips(SHOW.map(([k, label]) => [k, label, h('b', null, String(counts[k]))]), st.show, (k) => { st.show = k; render(); }),
     shown.length ? order.map((pg) => {
       // one folded block per page, its counts on the fold: 198 parts open at once would be a 16 000 px phone page

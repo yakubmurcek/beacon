@@ -13,8 +13,6 @@ let kind = 'all';        // all | people | solo
 let showShort = false;
 let showMemos = false;  // the Voice Memo calls from before Wispr: folded at the bottom (his pick, 2026-12-14)
 let query = '';          // what he typed to find a recording
-const openMore = new Set();  // cards whose "N more" suggestions he opened
-const SUGGESTED = 3;     // suggested tasks a card shows; the rest fold
 const busy = new Set();  // suggestions being filed, so a double tap files one task
 
 const SOURCE = { wispr: ['🎙️', 'Wispr'], memo: ['📱', 'Voice memo'], note: ['📝', 'Note'] };
@@ -60,7 +58,7 @@ function status(m) {
     const open = m.tasks.filter((t) => !['done', 'dropped'].includes(t.status)).length;
     marks.push(h('span', { class: 'mt-badge tasks' }, `🗂️ ${plural(m.tasks.length, 'task', 'tasks')}${open ? `, ${num(open)} open` : ', all closed'}`));
   }
-  return marks.length ? h('div', { class: 'mt-status' }, marks) : null;  // only what happened: the card's edge says what did not
+  return marks.length ? h('div', { class: 'mt-status' }, marks) : null;  // only what happened; the top line says how long it waits
 }
 
 async function makeTask(m, text, btn) {
@@ -94,21 +92,17 @@ function suggested(m) {
     return m.digested || m.short ? null
       : h('p', { class: 'mt-nosug' }, '⏳ Suggested tasks show once the summary is ready.');
   }
-  const row = (s) => h('li', { class: s.made ? 'made' : null },
-      h('span', { class: 'mt-sug-t' }, s.text),
-      s.made ? h('span', { class: 'mt-made' }, '✓ Task made')
-        : h('button', { type: 'button', class: 'mt-add', onclick: (ev) => void makeTask(m, s.text, ev.currentTarget) }, '+ Make task'));
-  const rest = m.suggested.slice(SUGGESTED);
   return h('div', { class: 'mt-sug' },
     h('h3', null, '✨ Suggested tasks'),
-    h('ul', null, m.suggested.slice(0, SUGGESTED).map(row)),
-    rest.length ? h('details', { open: openMore.has(m.base), ontoggle: (e) => { if (e.currentTarget.open) openMore.add(m.base); else openMore.delete(m.base); } },
-      h('summary', null, `${num(rest.length)} more`), h('ul', null, rest.map(row))) : null);
+    h('ul', null, m.suggested.map((s) => h('li', { class: s.made ? 'made' : null },
+      h('span', { class: 'mt-sug-t' }, s.text),
+      s.made ? h('span', { class: 'mt-made' }, '✓ Task made')
+        : h('button', { type: 'button', class: 'mt-add', onclick: (ev) => void makeTask(m, s.text, ev.currentTarget) }, '+ Make task')))));
 }
 
 function taskList(m) {
   if (!m.tasks.length) return null;
-  return h('details', { class: 'mt-tasks' }, h('summary', null, 'Tasks from this recording'),
+  return h('div', { class: 'mt-tasks' }, h('h3', null, 'Tasks from this recording'),
     h('ul', null, m.tasks.map((t) => h('li', { class: `st-${t.status}` },
       h('a', { href: `/tasks#/task/${t.id}` }, t.title), h('span', { class: 'mt-tstat' }, t.status)))));
 }
@@ -145,7 +139,8 @@ function card(m) {
     dateBlock(m),
     h('div', { class: 'mt-body' },
       h('div', { class: 'mt-top' },
-        h('span', { class: 'mt-src', title: label }, icon, ' ', label, m.minutes ? ` · ${num(m.minutes)} min` : '', m.at && bucket(m) === 'todo' ? ` · ${ago(m.at)}` : ''),
+        h('span', { class: 'mt-src', title: label }, icon, ' ', label, m.minutes ? ` · ${num(m.minutes)} min` : '', ''),
+        m.at && bucket(m) === 'todo' ? h('span', { class: 'mt-wait' }, `not dealt with · ${ago(m.at)}`) : null,
         people(m)),
       h('h2', { class: 'mt-title' }, m.title || 'Untitled recording'),
       m.gist ? h('p', { class: 'mt-gist' }, m.gist) : null,
@@ -169,11 +164,12 @@ function hero(list, corpus) {
   const talked = real.filter((m) => m.sessions.length).length;
   const withTasks = real.filter((m) => m.tasks.length).length;
   const done = real.filter(isDone).length, worked = real.length - todo - done;
-  const part = (cls, n) => n ? h('i', { class: cls, style: `flex:${n}` }) : null;
+  const parts = [['todo', todo, 'not dealt with'], ['worked', worked, 'worked on'], ['done', done, 'done']].filter(([, n]) => n);
   return h('section', { class: 'mt-hero' },
     h('h1', { class: 'mt-h1' }, todo ? `${plural(todo, 'recording', 'recordings')} not dealt with yet.` : 'Every recording is dealt with.'),
-    real.length ? h('div', { class: 'mt-way', role: 'img', 'aria-label': `${num(todo)} not dealt with, ${num(worked)} worked on, ${num(done)} done` },
-      part('todo', todo), part('worked', worked), part('done', done)) : null,
+    // how far they are: every piece of the bar carries its own words, so it needs no legend
+    parts.length ? h('div', { class: 'mt-way' }, parts.map(([cls, n, words]) => h('div', { class: cls, style: `flex-grow:${n}` },
+      h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, num(n)), ` ${words}`)))) : null,
     h('p', { class: 'mt-sub' }, `${corpus ? `${num(talked)} of ${num(real.length)} talked through with Claude · ` : ''}${num(withTasks)} turned into tasks`));
 }
 
