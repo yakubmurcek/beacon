@@ -117,9 +117,13 @@ FEEDBACK_KIND = 'feedback'  # his marked-up screenshot from a page's feedback bu
 DECISION_TAG = 'decision'  # the small task filed for a question asked outside any task (task 1776)
 HANDED_BACK = ('↩️ His answer went back to the chat that asked, so the work goes on there; this task only held '
                'the question. That session reports its own result.')
+NOT_AN_ANSWER = ('↔️ His note above is not taken as an answer: {} questions are open on this task ({}), and it does '
+                 'not say which one it answers. Each still waits for his answer on its own card.')
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
+REASK_SEC = 120  # a `⏳` note this soon after its author's `tasks ask` may ask the same (all seen: under 30 s)
+NOTE_SOURCE = 'task-note:'  # the card a `⏳` note on a task became
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
 APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
@@ -248,6 +252,47 @@ def same(a, b):
     norm = lambda s: ' '.join(re.sub(r'\(recommended\)', '', str(s or ''), flags=re.I).lower().split()).strip(' .!')
     return bool(a) and bool(b) and norm(a) == norm(b)
 
+
+
+def signed(session_id):
+    """How a session signs its notes and cards (client/tasks author()). A `⏳` note's card names the task's newest
+    session, which need not be the one that wrote it."""
+    kind, _, sid = (session_id or '').partition(':')
+    return f'agent in hc {sid}' if kind == 'hc' else f'{kind} {sid[:8]}'
+
+
+FILLER = {'the', 'a', 'an', 'these', 'those', 'this', 'that', 'your', 'his', 'my', 'its', 'from', 'of'}
+TURNS = {'not', 'no', 'never', 'off', 'out', 'without', 'except', 'only', 'don', 'dont',  # they turn a question round
+         'ne', 'není', 'nikdy', 'bez', 'kromě', 'jen'}
+
+
+def words(s):
+    """A question's words, short verbs and numbers too, without filler and English endings."""
+    found = (w.casefold() for w in re.findall(r'\w+', s or ''))
+    return {re.sub(r'(ed|es|s)$', '', w) if len(w) > 4 else w for w in found if w not in FILLER}
+
+
+def reworded(a, b):
+    """b asks a again in more or fewer words: neither says something the other does not, nor another number or a
+    "not". Strict on purpose: a second copy of a card costs a tap, a question taken off by mistake is lost."""
+    few, more = sorted((words(a), words(b)), key=len)
+    extra = more - few
+    return len(few) >= 3 and few <= more and not extra & TURNS and not any(c.isdigit() for w in extra for c in w)
+
+
+def cut(line):
+    return line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…'
+
+
+def asked_again(q, question, note):
+    """A `⏳` note asks open card q again, so it takes q's place: the same words, whoever asked; the same author's
+    earlier note card; or a card that author filed with `tasks ask` just before and the note only rewords. All else stays."""
+    if same(q['question'].rstrip('? '), question.rstrip('? ')):
+        return True
+    if q['asked_by'] != str(note['author'])[:80]:
+        return False
+    return (q['source'] or '').startswith(NOTE_SOURCE) or (
+        note['at'] - q['created_at'] <= REASK_SEC and reworded(q['question'], question))
 
 
 def long_hub_link(s):
@@ -820,14 +865,19 @@ class Questions:
         if q['status'] != 'open':
             raise ValueError(f'status: this question is already {q["status"]}')
         now = time.time()
-        # Taken at once only when he answered in the asking session's own chat (it carries on); every other
-        # answer, his note on the task too, waits for the asker or the dispatcher to claim it (task 1776).
-        applied = now if via == 'chat' else None
+        # Taken at once only when he answered in the asking session's own chat (it carries on), or the chat that
+        # records it says it carries it out itself (`here`); every other answer, his note on the task too, waits for
+        # the asker or the dispatcher to claim it (task 1776). One write decides who has it, so it never runs twice.
+        # A client too old to say who it is sends no session_id: as the asker, or both chats might act on it.
+        caller = text(fields.get('session_id'), 'session_id', 200)
+        asker = 'session_id' not in fields or caller == q['session_id'] or signed(caller) == q['asked_by']
+        here = bool(fields.get('here')) and bool(caller) and not asker
+        applied = now if via == 'chat' and (asker or here) else None
         with self.store.connect() as con:
             cur = con.execute('UPDATE questions SET status = ?, answer = ?, answer_note = ?, standing = ?, answered_via = ?, '
-                        'answered_at = ?, applied_at = ?, updated_at = ? WHERE id = ? AND status = ?',
+                        'answered_at = ?, applied_at = ?, taken_by = ?, updated_at = ? WHERE id = ? AND status = ?',
                         ('answered', answer, text(fields.get('note'), 'note', TEXT_MAX), int(bool(fields.get('standing'))),
-                         via, now, applied, now, qid, 'open'))
+                         via, now, applied, caller if applied and here else None, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
         q = self.get(qid) or q
@@ -991,33 +1041,40 @@ class Questions:
         return self.get(qid)
 
     def task_note(self, task_id, note):
-        """A note on a task: an agent's `⏳` question becomes a question here (replacing an older
-        open one on that task); his own note answers the open one."""
+        """A note on a task: an agent's `⏳` question becomes a question here (in place of the open one it
+        asks again, asked_again); his own note answers the task's open question when there is just one (a
+        session's reply card, kind `ending`, is not one). With several nobody can tell which he meant, so none is
+        answered and a note under his says so."""
         author, body = note['author'], note['text']
         with self.store.connect() as con:
-            open_ids = [r['id'] for r in con.execute(
-                'SELECT id FROM questions WHERE task_id = ? AND status = ? ORDER BY id', (task_id, 'open'))]
+            cards = [dict(r) for r in con.execute(
+                'SELECT id, question, source, asked_by, created_at FROM questions WHERE task_id = ? AND status = ? '
+                "AND kind != 'ending' ORDER BY id", (task_id, 'open'))]
         if author == OWNER_ID:
-            for qid in open_ids:
-                self.answer(qid, {'answer': body[:TEXT_MAX]}, via='task')
+            if len(cards) == 1:
+                self.answer(cards[0]['id'], {'answer': body[:TEXT_MAX]}, via='task')
+            elif cards and self.tasks is not None:
+                names = ', '.join(f"?{q['id']} „{q['question'][:80]}“" for q in cards)
+                self.tasks.comment(task_id, NOT_AN_ANSWER.format(len(cards), names), ANSWER_AUTHOR)
             return
         if not body.startswith('⏳'):
-            return
-        for qid in open_ids:
-            self.withdraw(qid, 'asked again on the task')
-        t = self.tasks.get(task_id)
-        if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
             return
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
+        for q in cards:
+            if asked_again(q, cut(line), note):  # never drop the emptied task: the new card goes on it
+                self.withdraw(q['id'], 'asked again on the task', drop=False)
+        t = self.tasks.get(task_id)
+        if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
+            return
         more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
-            'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
+            'question': cut(line),
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
             'kind': 'task', 'task_id': task_id, 'asked_by': author, 'blocking': True,
             'session_id': (t['sessions'][-1]['session_id'] if t['sessions'] else None),
-            'source': f'task-note:{note["id"]}',
+            'source': f'{NOTE_SOURCE}{note["id"]}',
         }, author)
 
     def withdraw_closed(self, task_id=None):

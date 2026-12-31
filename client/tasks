@@ -17,9 +17,10 @@ Decisions for him (http://beacon/decisions), so an agent never stops a turn to a
   tasks ask (or tasks decide) "Question?" -o "your pick" -o "other" [-k KIND] [-c CONTEXT|-c -] [--blocking] [--task ID]
   tasks wait ID [ID...] [--timeout SECONDS]   only while he is chatting live (10 min at most); else end your turn
   tasks questions [--answered|--all] [-k KIND] [--since DAYS] [--kinds] [--json]
-  tasks answer ID "text" [-m NOTE] [--always] [--chat]   tasks withdraw ID [-m WHY]
+  tasks answer ID "text" [-m NOTE] [--always] [--chat|--here]   tasks withdraw ID [-m WHY]
   (--chat: he answered in your own chat. Log it that way, never withdraw a question he answered.)
-  (a card another session asked: every one of these refuses without --about "<its whole question>")
+  (a card another session asked: every one of these refuses without --about "<its whole question>"; his answer then goes
+   back to that session, or --here instead when you carry it out yourself)
   tasks block ID   you hold the work until he answers after all: the same card turns blocking (never ask twice)
 
 A task filed from inside a Claude Code session is linked to that session, so the hub can tell
@@ -1495,6 +1496,8 @@ def said(q):
         out.append(f"note: {q['answer_note']}")
     if q.get('default_answer'):
         out.append('(your default)' if q.get('matched_default') else f"(not your default: you went on with {q['default_answer']!r}; change course)")
+    if q.get('answered_via') == 'chat' and not answered_here(q):
+        out.append('(an agent recorded it from another chat, not his own tap on Beacon)')
     if q.get('standing'):
         out.append('He marked it a standing rule: answer this kind the same way from now on, without asking.')
     # the desktop app keeps the last next-step box until a new one replaces it (2026-11-22: he saw his answered
@@ -1707,6 +1710,29 @@ def open_question_for_box(sid, ask, labels, asked_now=False, source=None):
     return None
 
 
+def answered_here(q):
+    """He answered in the asking chat itself, which carried on. A chat answer another session recorded for it is still
+    to be taken, or somebody's (`taken_by`), like an answer from the page."""
+    return q.get('answered_via') == 'chat' and bool(q.get('applied_at')) and not q.get('taken_by')
+
+
+def in_chat(sid, answer):
+    """His answer in session sid's own chat, as the hub logs it: it names whose chat, so the asker's counts as taken."""
+    return {'answer': answer, 'via': 'chat', 'session_id': f'Claude Code:{sid}'}
+
+
+def elsewhere(q):
+    """The chat that recorded his answer to another session's question and carries it out itself (`--here`), or ''."""
+    by = q.get('taken_by') or ''
+    asker = (q.get('session_id') or '').split(':', 1)[-1]
+    return by if q.get('answered_via') == 'chat' and by != DISPATCHER_NAME and asker not in by else ''
+
+
+def _done_elsewhere(q):
+    return (f"?{q['id']} ({q['question'][:80]}): he answered {q['answer']!r} in another chat ({elsewhere(q)}), and that "
+            f"chat carries it out: do not repeat it.")
+
+
 def box_answer(sid, prompt):
     """His next prompt after a box question. A button's label answers it on the page (via chat). An answer
     he gave on the page meanwhile, or a typed reply, is handed to the session to settle. One prompt
@@ -1719,23 +1745,26 @@ def box_answer(sid, prompt):
     except OSError:
         pass
     q = quick(f"/api/questions/{box['id']}", timeout=2)
-    if q['status'] == 'answered' and q.get('answered_via') != 'chat':
+    if q['status'] == 'answered' and not answered_here(q):
         won = ((not q.get('applied_at') and quick(f"/api/questions/{box['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won'))
                or q.get('taken_by') == chat_claimer(sid))
         # own_answers runs next in the same prompt and must not hand this one in again. Only once the claim answered:
         # one that landed but timed out is raised above, and own_answers is then what still hands it in.
         _mark_told(sid, q['id'])
+        if not won and elsewhere(q):
+            return _done_elsewhere(q)
         if not won:  # answer-dispatcher took it meanwhile (task 1776): a fork of this session or a fresh run did it
             return (f"He answered the next-step box question ?{q['id']} on the decisions page ({q['answer']}) and "
                     f"answer-dispatcher already carried it out in another run" + (f" (see task #{q['task_id']})" if q.get('task_id') else '')
                     + ": check its result there, do not repeat it.")
         note = f" (note: {q['answer_note']})" if q.get('answer_note') else ''
-        return f"He answered the next-step box question ?{q['id']} on the decisions page: {q['answer']}{note}. Act on that."
+        where = 'in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else 'on the decisions page'
+        return f"He answered the next-step box question ?{q['id']} {where}: {q['answer']}{note}. Act on that."
     if q['status'] != 'open':
         return None
     pick = next((x for x in box.get('labels') or [] if x.casefold() == prompt.strip().casefold()), None)
     if pick:
-        quick(f"/api/questions/{box['id']}/answer", {'answer': pick, 'via': 'chat'}, timeout=2)
+        quick(f"/api/questions/{box['id']}/answer", in_chat(sid, pick), timeout=2)
         return None
     return (f"Your next-step box question ?{q['id']} ({q['question']}) is still open on the decisions page. If this "
             f"prompt answers it, log it: `tasks answer {q['id']} \"<his words>\" --chat`; if it makes it moot: "
@@ -1754,7 +1783,8 @@ def own_answers(sid, turn_ends=False):
     `turn_ends`: asked by the Stop hook, only for answers nobody took that there is work in (UNDO: his undo is over)."""
     rows = quick('/api/questions?' + urllib.parse.urlencode({'status': 'answered', 'limit': 300}), timeout=2)['questions']
     mine = [q for q in rows if q.get('session_id') == f'Claude Code:{sid}' and q.get('kind') != 'ending'
-            and q.get('answered_via') != 'chat' and not q.get('handoff_at') and time.time() - (q.get('answered_at') or 0) < 3 * 86400]
+            and not answered_here(q) and not q.get('handoff_at')
+            and time.time() - (q.get('answered_at') or 0) < 3 * 86400]
     if turn_ends:
         mine = [q for q in mine if not went_on(q) and time.time() - q['answered_at'] > UNDO
                 and (not q.get('applied_at') or q.get('taken_by') == chat_claimer(sid))]  # won, but never handed in
@@ -1825,6 +1855,8 @@ def _answer_for_chat(q, sid):
         return _claim_for_chat(q, sid)
     if q.get('taken_by') == chat_claimer(sid):  # won here, but the hook died before it was handed in
         return said(q)
+    if elsewhere(q):
+        return _done_elsewhere(q)
     if q.get('taken_by') == DISPATCHER_NAME:
         return (f"?{q['id']} ({q['question'][:80]}): he answered {q['answer']!r} and answer-dispatcher already "
                 f"carried it out in another run" + (f" (its result is a note on task #{q['task_id']})" if q.get('task_id') else '')
@@ -1988,7 +2020,7 @@ def web_answered(sid, ev, i, text):
             {'status': 'answered', 'session': f'Claude Code:{sid}', 'limit': 200}), timeout=2)['questions']
     except Exception:
         return None
-    rows = [q for q in rows if q.get('answered_via') != 'chat' and q.get('kind') != 'ending']
+    rows = [q for q in rows if not answered_here(q) and q.get('kind') != 'ending']
     shown = _dialog_shown_at(ev)  # by its words only a card he answered while this dialog was up, never an old one
     return (next((q for q in rows if q.get('source') == chat_card_source(ev, i)), None)
             or next((q for q in rows if norm(q['question']) == norm(text)  # newest first
@@ -2028,7 +2060,7 @@ def tap_after_web(q, sid, tapped, answer_if_undone=True):
                     return (f"?{q['id']} ({q['question'][:80]}): he took back his answer on "
                             f"http://beacon/decisions; the question is open again there.")
                 if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
-                    quick(f"/api/questions/{q['id']}/answer", {'answer': tapped, 'via': 'chat'}, timeout=5)
+                    quick(f"/api/questions/{q['id']}/answer", in_chat(sid, tapped), timeout=5)
                     return None
         except Exception:  # the hub slow or away: the dispatcher may still start a copy, so say what is known
             return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions "
@@ -2301,8 +2333,7 @@ def settle_answers(ev, only=None, post=None, chat=True, so_far=None):
             if _typed_sentinel(answers[text]):  # no words of his to store: the card leaves his deck, never "He decided"
                 quick(f"/api/questions/{card['id']}/withdraw", {'note': answers[text]}, timeout=5)
             else:
-                quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'},
-                      timeout=5)
+                quick(f"/api/questions/{card['id']}/answer", dict(in_chat(sid, answers[text]), note=note), timeout=5)
             done.append(text)
             return
         web = web_answered(sid, ev, i, text) if sid else None
@@ -2730,7 +2761,7 @@ def stale_box(path, sid):
         return None
     rows = quick('/api/questions?' + urllib.parse.urlencode({'status': 'answered', 'limit': 300}), timeout=2)['questions']
     hits = [q for q in rows if q.get('session_id') == f'Claude Code:{sid}' and (q.get('answered_at') or 0) > box[0]
-            and q.get('answered_via') != 'chat' and q.get('kind') != 'ending']
+            and not answered_here(q) and q.get('kind') != 'ending']
     return hits[0] if hits else None
 
 
@@ -4079,6 +4110,8 @@ def question_parsers(sub):
                          'rules otherwise come from his repeated answers, proposed to him)')
     an.add_argument('--chat', action='store_true',
                     help='he answered in the asking session\'s chat: log it, nobody else carries it out')
+    an.add_argument('--here', action='store_true',
+                    help='with --about: another session\'s question whose answer YOU carry out here; nobody else then does')
     an.add_argument('--about', metavar='QUESTION', help='its whole question: needed for a card another session asked')
     an.set_defaults(run=cmd_answer)
     wd = sub.add_parser('withdraw', help='the question is moot')
@@ -4698,7 +4731,8 @@ class AnswerWait:
         # carried out already: in this chat (a button), or by the answer dispatcher while this machine slept.
         # Say so, so the session never does it a second time.
         print(f"?{qid} answered: {q['answer']}\nAlready carried out "
-              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Beacon inbox line and a note on the task)')
+              + ('in this chat' if answered_here(q) else f'in another chat ({elsewhere(q)})' if elsewhere(q) else
+                 'elsewhere (answer-dispatcher; he got a Beacon inbox line and a note on the task)')
               + ': check its result, do not repeat it.', flush=True)
         still_open(self.rest(qid))
         return self.DONE
@@ -4818,15 +4852,23 @@ def own_card(a, qid=None):
 
 
 def cmd_answer(a):
-    if not own_card(a) and a.chat:  # logged as taken, his answer would never reach the session that asked
+    own = own_card(a)
+    if not own and a.chat:  # logged as taken, his answer would never reach the session that asked
         sys.exit(f"tasks: nothing changed. --chat is only for a card this session asked; without it his answer goes to "
                  f"the session that asked ?{a.id}")
     body = {'answer': a.text, 'standing': a.always}
-    if a.chat:
-        body['via'] = 'chat'
+    if a.chat or a.here or (not own and session_id()):
+        body.update(via='chat', session_id=session_id())  # whose chat: the hub hands it to the asker unless it is this one
+    if a.here:
+        body['here'] = True
     if a.note:
         body['note'] = a.note
-    print(qline(call(f'/api/questions/{a.id}/answer', body)))
+    q = call(f'/api/questions/{a.id}/answer', body)
+    print(qline(q))
+    if not own and not q.get('applied_at'):
+        print('Another session asked this, so his answer goes to it (or to a fresh run when it is gone) within minutes. '
+              "Don't carry it out here: it would be done twice. If you already did part of it, say what in a "
+              '`tasks note` on its task now.')
 
 
 def cmd_withdraw(a):

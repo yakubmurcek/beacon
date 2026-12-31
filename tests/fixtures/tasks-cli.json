@@ -1064,6 +1064,7 @@
      "answer": "Beacon",
      "standing": true,
      "via": "chat",
+     "session_id": "Claude Code:abc12345-0000",
      "note": "why"
     },
     true
@@ -1145,13 +1146,48 @@
     "/api/questions/41/answer",
     {
      "answer": "Yes",
-     "standing": false
+     "standing": false,
+     "via": "chat",
+     "session_id": "Claude Code:abc12345-0000"
     },
     true
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  answered: Yes\n",
+  "stdout": "?41  Which name?  [beacon]  naming  answered: Yes\nAnother session asked this, so his answer goes to it (or to a fresh run when it is gone) within minutes. Don't carry it out here: it would be done twice. If you already did part of it, say what in a `tasks note` on its task now.\n",
   "exit": null
+ },
+ "answer theirs and carry it out here": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
+    "/api/questions/41/answer",
+    {
+     "answer": "Yes",
+     "standing": false,
+     "via": "chat",
+     "session_id": "Claude Code:abc12345-0000",
+     "here": true
+    },
+    true
+   ]
+  ],
+  "stdout": "?41  Is the Samsung T7 plugged into your Mac?  [beacon]  naming  answered: Yes\n",
+  "exit": null
+ },
+ "answer theirs here by number alone": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
  },
  "answer theirs as my chat": {
   "requests": [

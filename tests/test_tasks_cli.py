@@ -174,6 +174,9 @@ CASES = [
      {'/api/questions/41': THEIRS}),
     ('answer theirs on purpose', ['answer', '41', 'Yes', '--about', 'is the samsung t7 plugged into your mac'],
      {'/api/questions/41': THEIRS}),
+    ('answer theirs and carry it out here', ['answer', '41', 'Yes', '--here', '--about', THEIRS['question']],
+     {'/api/questions/41': THEIRS, '/api/questions/41/answer': {**THEIRS, 'status': 'answered', 'answer': 'Yes', 'applied_at': 1}}),
+    ('answer theirs here by number alone', ['answer', '41', 'Yes', '--here'], {'/api/questions/41': THEIRS}),
     ('answer theirs as my chat', ['answer', '41', 'Yes', '--chat', '--about', THEIRS['question']],
      {'/api/questions/41': THEIRS}),
     ('wait not my card', ['wait', '41'],
@@ -258,7 +261,7 @@ class TasksCliTest(unittest.TestCase):
     def test_an_agent_never_settles_a_card_it_did_not_ask(self):
         """Not left to the fixture alone: a re-record must not wave a silent write through."""
         for name in ('answer not my card', 'answer card with no session', 'answer wrong words', 'answer part of the question',
-                     'withdraw not my card', 'answer theirs as my chat', 'wait not my card', 'see not my card',
+                     'withdraw not my card', 'answer theirs as my chat', 'answer theirs here by number alone', 'wait not my card', 'see not my card',
                      'block not my card', 'steps not my card'):
             with self.subTest(name):
                 self.assertEqual([body for _, body, _ in self.got[name]['requests'] if body is not None], [])
