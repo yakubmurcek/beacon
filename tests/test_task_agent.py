@@ -3278,21 +3278,23 @@ class AutoMergeTest(unittest.TestCase):
         self.assertGreater(len(configs), 20)
         own = ['client/tasks', 'client/tasks-jail', 'client/task-agent', 'client/agentrun.py', 'hub/logins.py',
                'hub/apps.py', 'hub/tasks.py', 'scripts/sqlite_ddl.py', '.agent/automerge.json',
-               'scripts/layout_check.py', 'scripts/layout_check.mjs', 'ts/packages/db/src/sqlite-ddl.ts']
+               'scripts/layout_check.py', 'scripts/layout_check.mjs', 'ts/packages/db/src/sqlite-ddl.ts',
+               'tests/test_access.py', 'tests/access.json', 'scripts/run_tests.py']
         for listed_path in configs + own:
             path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
             got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
             self.assertIn(f'touches {path}', got, path)
-        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check'):
+        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'client/tasks-sweep', 'hub/server.py',
+                         'client/endings-backstop', 'config.example.json', 'scripts/nav.py', 'web/tokens.css'):
             self.assertEqual(self.agent.files_problem([self.file(ordinary, patch='+x = 1')], rules), '', ordinary)
 
     def test_beacon_holds_what_the_narrower_rules_must_not_let_through(self):
         """Task 2828: client/ and quality-baseline.json stopped being denied as a whole."""
         rules = self.beacon_rules()
         for path in ('client/answer-dispatcher', 'client/beacon-agent', 'client/beacon-friend', 'client/beacon-mcp',
-                     'client/a-new-agent', 'client/tasks-sweep', 'client/endings-backstop',
+                     'client/a-new-agent',
                      'client/cards-check/x.py', '.gitattributes', 'hub/.gitattributes',
-                     'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py', 'scripts/nav.py', 'web/tokens.css'):
+                     'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py'):
             self.assertIn('touches', self.agent.files_problem([self.file(path, patch='+x = 1')], rules), path)
         for sign, said, lines in (
                 ('+', 'it adds', ("cmd = [CLAUDE, '-p', '--permission-mode', 'x']", "'--allowedTools', 'Bash'", 'MAX_CALLS = 400',
@@ -3302,18 +3304,20 @@ class AutoMergeTest(unittest.TestCase):
                 got = self.agent.files_problem([self.file('client/cards-check', patch=sign + line)], rules)
                 self.assertIn(said, got, line)
 
-    def test_beacon_holds_the_tables_that_decide_who_may_and_what_counts_as_his_yes(self):
-        """The cases a review of #225 got past guards that looked only at functions: this code sits outside them."""
+    def test_beacon_holds_what_counts_as_his_yes_and_a_login_check_taken_out(self):
+        """hub/server.py is free since 2026-12-31. A route that lets a stranger in is caught by tests/test_access.py, which
+        asks the running server; the lines here are the ones that change the checks themselves."""
         rules = self.beacon_rules()
-        for path, line in (
-                ('hub/questions.py', "APPROVAL_VIA = ('page', 'task', 'cli')"),
-                ('hub/questions.py', 'APPROVAL_SECONDS = 365 * 24 * 3600'),
-                ('hub/server.py', "    'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page', hands=True),"),
-                ('hub/server.py', "Handler.task_writer = lambda self: 'owner'"),
-                ('hub/server.py', "    '/api/week': ('week', lambda h, path, q: h.send_json(200, h.week.view(0))),"),
-                ('hub/server.py', "    '/api/moves/x': ('moves', lambda h, path: h.send_json(200, h.moves.file({}, 'x'))),")):
-            got = self.agent.files_problem([self.file(path, patch=f'@@ -1 +1 @@ def ordinary(x):\n+{line}')], rules)
-            self.assertIn(f'touches {path}', got, line)
+        for path in ('hub/questions.py', 'tests/access.json', 'tests/test_access.py'):
+            self.assertIn(f'touches {path}', self.agent.files_problem([self.file(path, patch='+x = 1')], rules))
+        for line in ("    'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page', hands=True),",
+                     "Handler.task_writer = lambda self: 'owner'", '    def writer(self, cross_site_ok=True):'):
+            self.assertIn('it adds', self.agent.files_problem([self.file('hub/server.py', patch=f'+{line}')], rules), line)
+        for line in ('        if not self.task_writer():', "        if who != 'owner':", '        if self.cross_site():',
+                     '        who = self.writer()'):
+            self.assertIn('it removes', self.agent.files_problem([self.file('hub/server.py', patch=f'-{line}')], rules), line)
+        for line in ("    '/api/x': ('x', Handler.get_x),", '        who = self.task_writer()', "        if who != 'owner':"):
+            self.assertEqual(self.agent.files_problem([self.file('hub/server.py', patch=f'+{line}')], rules), '', line)
 
     def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
         rules = self.beacon_rules()
