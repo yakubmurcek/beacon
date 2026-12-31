@@ -2,7 +2,7 @@
 // phone, what is wrong with it and why they can pay, and one tap that files the approach letter for the agent. All of it
 // open, nothing folded. Nothing here writes to a firm.
 import { $, api, dayMonth, h, num, picture, toast } from './shared.js';
-import { AGENT, AI, at, cap, ic, lack, LOST, madeWith, marketUrl, OLD, outLink, pays, SLOW, STALE, STATES, SURE, UGLY } from './market-parts.js';
+import { AGENT, AI, at, cap, ic, lack, LOST, madeWith, marketUrl, OLD, outLink, pays, plural, SLOW, STALE, STATES, SURE, UGLY } from './market-parts.js';
 
 export const PHONE = '(max-width: 1000px)';        // there the panel is a sheet over the page
 const shot = (f, view) => marketUrl('shot', { id: f.id, view });
@@ -35,7 +35,7 @@ const mapsLink = (f, city) => `https://www.google.com/maps/search/?${new URLSear
 function facts(f) {
   const one = (icon, name, value) => (value ? h('div', null, typeof icon === 'string' ? ic(icon) : icon, h('span', null, name), h('b', null, value)) : null);
   const group = (title, rows) => (rows.some(Boolean) ? h('section', { class: 'mk-facts' }, h('h4', null, title), h('div', { class: 'mk-grid' }, rows)) : null);
-  const made = f.builder ? [f.builder, f.builder_with].filter(Boolean).join(' + ') : '', left = f.age != null ? `${f.year}, ${num(f.age)} years ago` : '';
+  const made = f.builder ? [f.builder, f.builder_with].filter(Boolean).join(' + ') : '', left = f.age != null ? f.age ? `${f.year}, ${plural(f.age, 'year')} ago` : String(f.year) : '';
   return [group('The website', [one(f.builder ? madeWith(f.builder) : 'code', 'Built with', made), one('spark', 'Built by AI', AI[f.ai] ? `${AI[f.ai]}${f.ai_why ? `, ${f.ai_why}` : ''}` : ''),
     one('pen', 'Made by', f.studio), one('clock', 'Year in the footer', left), one('bolt', 'All of it loaded', f.speed?.main ? `${num(f.speed.main, 1)} s on a slow phone` : ''),
     f.state !== 'works' ? one('globe', 'State', STATES[f.state]) : null, one('megaphone', 'Ads', f.ads ? 'Set up for ads' : ''), one('check', 'Checked', f.checked ? dayMonth(String(f.checked)) : '')]),
@@ -136,7 +136,7 @@ export function firmPanel({ onClose, onStep, where }) {
   document.addEventListener('keydown', (e) => {
     if (el.hidden || !el.offsetWidth || /** @type {Element} */ (e.target).matches?.('input, textarea, select, canvas, [contenteditable]')) return;
     if (e.key === 'Escape' && matchMedia(PHONE).matches) { e.stopPropagation(); onClose(); }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); onStep(e.key === 'ArrowDown' ? 1 : -1); }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)) { e.preventDefault(); onStep(e.key === 'ArrowDown' ? 1 : -1); }
     if (e.key === 'Tab' && matchMedia(PHONE).matches) stay(e);
   }, true);
   /** The sheet covers the page on a phone, so Tab goes round inside it. */

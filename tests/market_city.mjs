@@ -12,4 +12,4 @@ const tap = (k) => at(k).on.click({ preventDefault() {} });
 const rows = () => document.getElementById('list').querySelectorAll('.mk-row').map((r) => r.dataset.id).join('');
 const views = () => ['firm', 'niches', 'map', 'data'].filter((k) => !document.getElementById(`view-${k}`).hidden).join();
 const drawn = () => document.getElementById('view').all.find((e) => e.tag === 'canvas' && e.attrs['aria-label']).attrs['aria-label'].split('.')[0];
-const open = async (search, city = 'Big') => { location.search = search; await web('market.js'); calls[0].say(200, reply(city)); await later(); };
+const open = async (search, city = 'Big', more = {}) => { location.search = search; await web('market.js'); calls[0].say(200, { ...reply(city), ...more }); await later(); };

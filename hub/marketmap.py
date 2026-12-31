@@ -40,6 +40,7 @@ NO_ADS = re.compile(r"\b(no|not|without|never|don't|doesn't)\b", re.IGNORECASE)
 AD_TOOLS = {'google_ads_tag', 'sklik', 'meta_pixel'}  # the engine also lists mailing tools and chats: not ads
 WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'niches', 'sources', 'limits')
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
+LOST = {'betting': 'betting ads', 'parked': 'an empty page, or the address for sale'}   # else: another site
 UNSAFE = {'lost': 'Old address, not theirs any more', 'hacked': 'Site somebody broke into'}
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
         'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link')
@@ -308,7 +309,7 @@ class MarketMap:
 
 def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
     """What the task agent gets: the goal, what we know, and that it only ever writes a draft."""
-    unsafe = UNSAFE.get(str(firm.get('state')))
+    unsafe, lost = UNSAFE.get(str(firm.get('state'))), obj(firm.get('lost'))
     facts = [(f'{unsafe}: do not open it' if unsafe else 'Site', firm.get('url') or firm.get('host')),
              ('Niche', niche.get('label')),
              ('Where', firm.get('street') or firm.get('district')),
@@ -321,6 +322,8 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('Booking', 'the booking link on their site is dead' if obj(firm.get('demand')).get('dead_link') else ''),
              ('They say a new site is coming', obj(firm.get('rebuilding')).get('says')),
              ('Seen on the hacked site', obj(firm.get('hacked')).get('says')),
+             ('Seen at the old address', LOST.get(str(lost.get('kind')), 'another site') if lost and unsafe else ''),
+             ('Seen on', (lost or obj(firm.get('hacked'))).get('seen') if unsafe else ''),
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
              ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]

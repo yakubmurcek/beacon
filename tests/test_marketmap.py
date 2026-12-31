@@ -258,21 +258,23 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertEqual(row({'busy': None, 'share': None, 'dead_link': True}), {'room': None, 'dead_link': 1})
 
     def test_an_address_somebody_else_has_now_is_never_a_link(self):
-        self.first.update(state='lost', lost={'kind': 'betting', 'to': 'other.example.com'})
+        self.first.update(state='lost', lost={'kind': 'betting', 'to': 'other.example.com', 'seen': '2026-12-29'})
         fixture.write(self.brain, self.doc)
         self.assertEqual(self.m.firm(self.first['id'])['url'], '')
         body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
         self.assertIn(f"do not open it: {self.first['host']}", body)
         self.assertNotIn('- Site:', body)
+        self.assertIn('- Seen at the old address: betting ads\n- Seen on: 2026-12-29', body)
 
     def test_a_hacked_site_is_never_a_link(self):
-        self.first.update(state='hacked', hacked={'says': 'Program code is printed on the page'},
+        self.first.update(state='hacked', hacked={'says': 'Program code is printed on the page', 'seen': '2026-12-30'},
                           stale={'says': 'Old news', 'url': 'https://broken.example/news'})
         fixture.write(self.brain, self.doc)
         self.assertEqual(self.m.firm(self.first['id'])['url'], '')
         body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
         self.assertIn('Site somebody broke into: do not open it', body)
         self.assertIn('hacked site: Program code is printed on the page', body)
+        self.assertIn('- Seen on: 2026-12-30', body)
         self.assertEqual(self.m.firm(self.first['id'])['stale']['url'], '')
         self.assertIn('Never open its site', body)
         self.assertNotIn('Open its site and check', body)

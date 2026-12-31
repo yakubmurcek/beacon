@@ -59,7 +59,7 @@ const filtered = () => KEYS.some((k) => k !== 'segment' && st[k]);
 
 /** A filter picked in a picture (a niche, a district, a tool), as a chip that takes it away again. @type {Record<string, [string, (v: string) => string]>} */
 const PICKED = { niche: ['store', (v) => niches.get(v)?.label || v], district: ['pin', (v) => v], state: ['globe', (v) => STATES[v] || v], builder: ['wrench', (v) => v],
-  ai: ['spark', (v) => (AI[v] ? `AI: ${AI[v]}` : v.replace('tool:', ''))] };
+  ai: ['spark', (v) => (AI[v] ? `AI: ${AI[v]}` : v === 'any' ? 'AI-built' : v.replace('tool:', ''))] };
 
 /** A filter that is only on or off: its icon, its word. What is measured (looks, speed, age) is a sort of the list. @type {[string, string, string][]} */
 const FLAGS = [['room', 'calendar', 'Room for clients'], ['hacked', 'alert', 'Hacked site'], ['ads', 'megaphone', 'Set up for ads'], ['stale', 'calendar', 'Outdated hours']];
@@ -291,6 +291,7 @@ async function load() {
       const f = Object.fromEntries(x.cols.map((c, i) => [c, row[i]]));
       return { ...f, segment: KINDS[f.segment] ? f.segment : 'unknown', find: fold(`${f.name} ${f.host || ''} ${f.district || ''} ${niches.get(f.niche)?.label || ''}`) };
     }));
+    EMPTY.segment = ['first', 'look'].find((k) => firms.some((f) => f.segment === k)) || 'all';   // a city with nobody to write to first opens on the next best
     recall();
     if (firm && !fitting().some((f) => f.id === firm)) Object.assign(st, EMPTY, { segment: 'all' });   // a link to a firm shows it whatever kind it is
     build();

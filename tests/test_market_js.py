@@ -99,6 +99,36 @@ say([calls[0].url, links.map((a) => [a.text, a.attrs.href, a.attrs['aria-current
 """), ['http://hub/api/market?city=small', [['Big', '?city=big&tab=niches', ''], ['Small', '?city=small&tab=niches', 'page']],
        '?niche=roof&city=small&tab=niches'])
 
+    def test_a_city_with_nobody_to_write_to_first_opens_on_the_next_best(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?ai=any', 'Big', { firms: FIRMS.slice(3) });
+const chip = at('dim:ai').text.trim(), none = rows();
+tap('clear');
+say([chip, none, rows(), location.search]);
+"""), ['AI-built', '', 'd', '?firm=d'])
+
+    def test_a_shortcut_of_the_browser_never_changes_the_firm(self):
+        self.assertEqual(self.run_js("""
+let key; document.addEventListener = (_k, f) => { key = f; };
+const { firmPanel } = await web('market-firm.js');
+const steps = [], panel = firmPanel({ onClose() {}, onStep: (by) => steps.push(by), where: () => ({ at: 1, of: 3 }) });
+panel.el.hidden = false; panel.el.offsetWidth = 100;
+const press = (more) => key({ key: 'ArrowDown', target: {}, preventDefault() {}, ...more });
+press({}); press({ metaKey: true }); press({ ctrlKey: true }); press({ altKey: true }); press({ shiftKey: true });
+say(steps);
+"""), [1])
+
+    def test_money_and_advice_are_not_cut_short(self):
+        self.assertEqual(self.run_js("""
+const { board, nicheView } = await web('market-niches.js');
+const n = { id: 'x', label: 'x', group: 'Services', value_low: 1500, value_high: 2500, good: 0, ok: 0, weak: 0, dead: 0,
+  problems: [{ problem: 'P', fix: '1) Add booking, e.g. a calendar; 2) Call', ask: [], sources: [] }] };
+const list = Array.from({ length: 5 }, (_, i) => ({ id: 'x' + i, name: 'x', niche: 'x', segment: 'first' }));
+const el = board([n], list, 'CZK', { onPick() {}, onFirm() {} });
+say([el.querySelectorAll('.mk-card')[0].text.includes('1.5K to 2.5K CZK'),
+  nicheView(n, list, 'CZK', { onClose() {}, onFirm() {} }).text.includes('Try: Add booking, e.g. a calendar')]);
+"""), [True, True])
+
     def test_a_niche_with_firms_to_write_to_comes_first(self):
         self.assertEqual(self.run_js("""
 const { board } = await web('market-niches.js');

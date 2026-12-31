@@ -9,7 +9,7 @@ const ADS = 20;                                    // per cent of a niche's site
 /** @type {Record<string, string>} */ const AREA = { home: 'home', services: 'wrench', health: 'medical', 'food & stay': 'fork', shops: 'bag', 'beauty & sport': 'scissors', learning: 'cap', cars: 'car', leisure: 'camera' };
 /** 600K to 1.8M: what one customer brings, short. */
 function brief(n) {
-  const one = (v) => (v >= 1e6 ? `${num(v / 1e6, 1, 0)}M` : v >= 1e3 ? `${num(v / 1e3)}K` : num(v)), lo = one(n.value_low ?? n.value_high), hi = one(n.value_high);
+  const one = (v) => (v >= 1e6 ? `${num(v / 1e6, 1, 0)}M` : v >= 1e3 ? `${num(v / 1e3, 1, 0)}K` : num(v)), lo = one(n.value_low ?? n.value_high), hi = one(n.value_high);
   return lo === hi ? hi : `${lo} to ${hi}`;
 }
 const sites = (n) => [{ name: 'Good', n: n.good, cls: 'good' }, { name: 'OK', n: n.ok, cls: 'ok' }, { name: 'Weak', n: n.weak, cls: 'weak' },
@@ -27,7 +27,7 @@ const MARGIN = { high: 'High margin', mid: 'Middling margin', low: 'Thin margin'
 const price = (n, currency) => `${[n.value_low, n.value_high].filter((v) => v != null).map((v) => num(v)).join(' to ')} ${currency}`;
 
 /** The first of the fixes the research lists, "1) ...; 2) ...". */
-const firstFix = (text) => cap(String(text).replace(/^1\)\s*/, '').split(/;|(?<=\.)\s/)[0].replace(/\.$/, ''));
+const firstFix = (text) => cap(String(text).replace(/^1\)\s*/, '').split(/;|(?<=\.)\s(?=\p{Lu})/u)[0].replace(/\.$/, ''));
 /** What troubles the owners of this trade, the worst first, each with its first fix and what to ask them. */
 const troubles = (list) => (list?.length ? h('section', null, h('h3', null, 'What troubles the owners'), h('div', { class: 'mk-troubles' }, list.map((p) =>
   h('div', null, h('b', null, p.problem), h('p', null, `Try: ${firstFix(p.fix)}`), p.ask[0] ? h('p', { class: 'ask' }, `Ask: “${p.ask[0]}”`) : null,
