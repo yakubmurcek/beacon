@@ -217,8 +217,7 @@ function liveCard(x) {
       h('i', { 'aria-hidden': 'true' }, LIVE_ICON[r.kind] || '🚀'), h('b', null, r.what), h('span', null, releaseDays(r.days)))))
       : h('p', { class: 'pj-none' }, none),
     got.daily.length ? h('p', { class: 'pj-src' }, `Deployed by a timer nearly every day, so not counted: ${got.daily.join(', ')}.`) : null,
-    got.down.length ? h('p', { class: 'pj-warn' }, `Not read right now: ${got.down.join(', ')}. Something may be missing.`) : null,
-    h('p', { class: 'pj-src' }, `${doneTasks(x)} in the same ${x.days.length} days.`));
+    got.down.length ? h('p', { class: 'pj-warn' }, `Not read right now: ${got.down.join(', ')}. Something may be missing.`) : null);
 }
 
 // ------------------------------------------------------------------ AI use by model
@@ -229,7 +228,7 @@ function modelsCard(x) {
   return h('section', { class: 'pj-card', id: 'pj-models' },
     h('h2', null, '🤖 AI use by model'),
     ai.models.length ? [
-      h('p', { class: 'pj-sum' }, h('b', null, money(ai.cost)), ` ${plural(ai.sessions, 'session')} · ${plural(ai.prompts, 'message')}`),
+      h('p', { class: 'pj-sum' }, `${plural(ai.sessions, 'session')} · ${plural(ai.prompts, 'message')}`),
       h('div', { class: 'pj-stack', 'aria-hidden': 'true' }, ai.models.filter((m) => share(m) >= 1).map((m) =>
         h('i', { style: `flex:${share(m)} 1 0;background:${modelColor(m)}` }))),
       h('ul', { class: 'pj-models' }, ai.models.map((m) => h('li', null,
