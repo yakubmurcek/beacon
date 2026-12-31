@@ -60,6 +60,7 @@ from datetime import datetime
 import freshness
 import jobruns
 import limits
+import parts
 from apps import NET_ERRORS
 from flows import Flows
 from jobruns import plain_why
@@ -567,7 +568,16 @@ class Machines:
                     if owner['jobs'] > 1:  # its failing jobs are one line and one count on the page
                         j['flow_title'] = owner['title']
         gate, seen = self.gate()
-        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+        return dict(out, flows=self.flows.view(out['machines']), setup=self.setup(out['machines']),
+                    limits=limits.view(gate=gate, gate_seen=seen))
+
+    def setup(self, machines):
+        """What the owner's setup can give each machine and which of it is on (hub/parts.py)."""
+        try:
+            return parts.build(self.flows.registry.read(), machines)
+        except Exception as e:  # a hand edit in the registry must not take the page down
+            log.warning('setup parts: %s: %s', type(e).__name__, e)
+            return []
 
     def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
