@@ -33,6 +33,7 @@ import threading
 import time
 
 from settings import CONFIG, local
+from store import not_a_prompt
 
 log = logging.getLogger('beacon.rank')
 
@@ -46,7 +47,8 @@ INDEX = {k: i for i, (k, _, _) in enumerate(TIERS)}
 DIVISIONS = ['IV', 'III', 'II', 'I']
 OUTSIDE = ('roblox_new', 'roblox_dau', 'robux', 'robux_kc', 'appstore_new', 'appstore_kc', 'invoiced_kc', 'ads_kc', 'deploys', 'prs',
            # read only by the Team page's outcome numbers (hub/outcomes.py), never by the score
-           'appstore_paid', 'appstore_seen', 'roblox_payers', 'roblox_visits', 'tiktok_views', 'emails_sent', 'calls', 'bank_in')
+           'appstore_paid', 'appstore_seen', 'roblox_payers', 'roblox_visits', 'tiktok_views', 'emails_sent', 'calls',
+           'bank_in', 'replies')  # replies: the sales scoreboard (hub/sales.py)
 KEEP_DAYS = 120
 HISTORY = 31
 SOURCE_NAMES = {'roblox': 'Roblox', 'appstore': 'App Store', 'vercel': 'Vercel', 'github': 'GitHub',
@@ -275,10 +277,9 @@ class Rank:
             except sqlite3.OperationalError:  # a hub without the tasks tables (tests)
                 pass
             seen = set()
-            for ts, machine, session in con.execute(
-                    "SELECT min(ts), machine, session FROM events WHERE kind='prompt' AND ts >= ? GROUP BY machine, session",
-                    (since_ts,)):
-                if (machine, session) in seen:
+            for ts, machine, session, text in con.execute(
+                    "SELECT ts, machine, session, text FROM events WHERE kind='prompt' AND ts >= ? ORDER BY ts", (since_ts,)):
+                if (machine, session) in seen or not_a_prompt(text):  # what Usage counts as typed
                     continue
                 seen.add((machine, session))
                 d = out.setdefault(self.store.local_date(ts), {})

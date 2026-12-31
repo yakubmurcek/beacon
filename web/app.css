@@ -241,7 +241,7 @@ body { isolation: isolate; }
 
 /* ---------- feedback: draw on a screenshot of the page, say what to change (feedback.js) ---------- */
 /* the bubble: round, bottom right, like a website's chat button. It never lies on the page: beside it on a wide screen,
-   a tab in the page's own margin where there is no room beside it, the last place in the phone's tab bar */
+   a whole pill in the page's own margin where there is no room beside it, the last place in the phone's tab bar */
 .fb-toggle { --fb-lift: 0px; position: fixed; z-index: 45; right: var(--sp-4);
   bottom: calc(var(--sp-4) + var(--fb-lift) + env(safe-area-inset-bottom));
   display: inline-grid; place-items: center; width: 52px; height: 52px; padding: 0; border-radius: 50%;
@@ -254,8 +254,8 @@ body { isolation: isolate; }
 @keyframes fb-pulse { to { opacity: .3; transform: scale(.85); } }
 body:has(.lab-composer) .fb-toggle { --fb-lift: 84px; }
 @media (min-width: 901px) and (max-width: 1450px) {
-  .fb-toggle { right: 0; width: var(--gutter); border-right: 0; border-radius: var(--r-lg) 0 0 var(--r-lg); transition: width var(--t-fast) var(--ease); }
-  .fb-toggle svg { width: 16px; height: 16px; }
+  .fb-toggle { right: 2px; width: calc(var(--gutter) - 4px); border-radius: var(--r-pill); transition: width var(--t-fast) var(--ease); }
+  .fb-toggle svg { width: 14px; height: 14px; }
   .fb-toggle:hover, .fb-toggle:focus-visible { width: 52px; transform: none; } }
 @media (max-width: 900px) {
   .fb-toggle, body:has(.lab-composer) .fb-toggle { --fb-lift: 0px; right: var(--sp-3); width: 44px; height: 44px;
@@ -577,3 +577,12 @@ button.cmdk-chip[aria-selected="true"] { border-color: var(--accent); background
 .folded > summary svg { width: 18px; height: 18px; color: var(--muted); }
 .folded > summary::after { content: ''; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--t) var(--ease); }
 .folded[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+
+/* A project's face (web/project-parts.js): its picture, emoji or initial on a square in its colour (--c). */
+.proj-face { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--r-md); font-size: 22px; line-height: 1;
+  background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
+.proj-face.pic { overflow: hidden; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.proj-face.pic img { width: 100%; height: 100%; object-fit: cover; }
+.proj-face.letter { font: 800 20px/1 var(--display); color: var(--c); }
+.proj-link { min-width: 0; color: inherit; text-decoration: none; }
+.proj-link:hover { color: var(--accent-ink); }

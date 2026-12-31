@@ -19,7 +19,7 @@ Obj = dict[str, Any]
 
 AGENTRUN = os.path.join(limits.ROOT, 'client', 'agentrun.py')
 RULES = '.agent/automerge.json'
-NO_CAP = 10000  # a day's cap this high is no cap: say so
+NO_CAP = limits.NO_CAP
 # what a protected path holds, in plain words (the first that fits)
 AREAS = (('logins and secrets', re.compile(r'auth|secret|login|whois|token|gate\.py|webpush|settings|npmrc|gitleaks', re.I)),
          ('the database', re.compile(r'sql|store|/db|drizzle|migration|tasks\\?\.py', re.I)),

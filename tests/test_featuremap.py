@@ -504,7 +504,7 @@ class Readers(unittest.TestCase):
             m = featuremap.FeatureMap(Store(), units=lambda: d)
             caps = m.task_agent({}, time.time())['caps']
         self.assertIsNone(caps['runs_a_day'], 'a cap of 100000 is no cap')
-        self.assertEqual(caps['runs_code_default'], '15')
+        self.assertEqual(caps['runs_code_default'], '30')
         self.assertEqual(caps['week_pct'], '100')
 
 
@@ -548,6 +548,18 @@ class View(unittest.TestCase):
         self.assertEqual(len(v['feeds']), len(DOC['feeds']))
         self.assertEqual(v['unplugged'], sum(f['state'] == 'unplugged' for f in v['feeds']))
         self.assertIn('narrator-line', by['team']['feeds'], 'a feature lists the feeds it makes')
+
+    def test_the_feeds_come_from_the_hubs_cache_when_it_gives_one(self):
+        kept = []
+
+        def cached(build):
+            kept[:] = kept or [build()]
+            return kept[0]
+        m = featuremap.FeatureMap(Store(), units=lambda: '')
+        m.cached = cached
+        first = m.view()['feeds']
+        with mock.patch.object(featuremap, 'page_texts', side_effect=AssertionError('read again')):
+            self.assertEqual(m.view()['feeds'], first)
 
     def test_labs_rows(self):
         m = featuremap.FeatureMap(Store(), units=lambda: '')

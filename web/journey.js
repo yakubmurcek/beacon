@@ -385,7 +385,7 @@ function draw() {
     h('section', { class: 'jr-recent', id: 'jr-recent', 'aria-label': 'Finished lately' }, h('div', { class: 'jr-rhead' }, h('h2', {}, 'Finished lately'),
       h('div', { class: 'jr-key' }, Object.entries(WHO).map(([w, name]) => h('span', { class: w }, h('i'), name)))),
       board.recent.length ? h('div', { class: 'jr-items' }, board.recent.map(recentRow)) : h('p', { class: 'jr-quiet' }, icon('wait'), 'Nothing finished in the last 30 days')),
-    h('details', { class: 'jr-limits folded', open: limitsOpen ? '' : null, ontoggle: (e) => { limitsOpen = e.currentTarget.open; } }, h('summary', {}, icon('ready'), 'Limits', h('span', { class: `jr-lsum${over ? ' bad' : ''}` }, over ? `${num(over)} of ${num(board.guards.length)} need a look` : unread ? `${num(unread)} of ${num(board.guards.length)} not reported` : `all ${num(board.guards.length)} hold`)),
+    h('details', { class: 'jr-limits folded', open: limitsOpen ? '' : null, ontoggle: (e) => { limitsOpen = e.currentTarget.open; } }, h('summary', {}, icon('ready'), 'Limits', h('span', { class: `jr-lsum${over ? ' bad' : unread ? ' unread' : ''}` }, over ? `${num(over)} of ${num(board.guards.length)} need a look` : unread ? `${num(unread)} of ${num(board.guards.length)} not reported` : `all ${num(board.guards.length)} hold`)),
       h('div', { class: 'jr-ggrid' }, board.guards.map(guard))),
   ]);
   place();
@@ -433,7 +433,6 @@ window.addEventListener('hashchange', () => {
   void refresh(true);
   jump('jr-hero')();
 });
-window.addEventListener('storage', (e) => { if (e.key === HIDE) { names = !hiddenHere(); draw(); } });  // hidden in another tab: here too
 document.addEventListener('keydown', (e) => {
   if (!trip || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest('input, textarea, select, dialog'))) return;
   if (e.key === 'ArrowRight') stepOn();

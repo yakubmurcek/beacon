@@ -93,7 +93,9 @@ def ads():
 def get(url):
     req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'cs,en;q=0.8'})  # noqa: S310
     with urllib.request.urlopen(req, timeout=25) as r:  # noqa: S310  (the ads' own https pages)
-        return r.status, r.geturl(), r.read(2_000_000).decode('utf8', 'replace')
+        status, final, page = r.status, r.geturl(), r.read(2_000_000).decode('utf8', 'replace')
+    data.keep_raw('ad-check', url, page)
+    return status, final, page
 
 
 def same_page(a, b):

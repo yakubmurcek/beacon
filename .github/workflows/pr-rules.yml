@@ -29,6 +29,21 @@ jobs:
             exit 1
           fi
           echo "ok: $TITLE"
+      - name: A new feature names what already exists
+        # A feat PR says what ready-made tool, doc or product does this already and why it is not used. An optional
+        # rule was skipped in most feature sessions. PRs opened before the rule are left alone.
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          CREATED: ${{ github.event.pull_request.created_at }}
+        run: |
+          if [[ ! "$TITLE" =~ ^feat[\(!:] || "$CREATED" < "2026-12-28" ]]; then echo "ok: not a new feature"; exit 0; fi
+          line=$(grep -iE '^[-*#>0-9. ]*already exists(\*\*)?:' <<<"$BODY" | head -1 | tr -d '\r' || true)
+          if [[ ! "$line" =~ https?://[^[:space:]]+ || $(wc -w <<<"$line") -lt 8 ]]; then
+            echo "::error::A feat PR needs one line in its description: \"Already exists: <link to the closest ready-made tool or doc> - <why it is not used, or what this adds to it>\", on one line, 8 words or more. Nothing fits? Link the search you ran and say so. Found a good one? Use it and close this PR."
+            exit 1
+          fi
+          echo "ok: $line"
   size:
     # Small PRs get real review (SmartBear/Cisco study: 200-400 lines), so over WARN it says so; over LIMIT it fails (the
     # owner's call 2026-12-31: a feature he asked for is not held for its size). Lockfiles and generated files do not count.

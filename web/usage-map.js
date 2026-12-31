@@ -64,6 +64,7 @@ function health(d) {
       x.last_at ? `Last event ${ago(x.last_at)}` : '', devs ? ` · ${devs}` : '',
       x.since ? ` · collecting since ${dayMonth(x.since)}` : ''),
     h('p', { class: 'muted small' }, 'Counts only your own device (an agent\'s screenshots and the TV wall are left out). ',
+      'On a computer, time counts only while the window is in front and you moved, typed or scrolled in the last minute. ',
       'Money and Lighthouse pages are not covered yet. “On screen” means at least half of the part was visible, not that you read it.'));
 }
 

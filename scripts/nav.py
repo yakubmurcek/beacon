@@ -4,10 +4,10 @@
 Four main tabs (the 2026-12-21 redesign: Tasks, Decisions, Business, System), the logo opens Team; a main tab with more
 than one page gets one group row; the other pages are a ⌘K search away (HIDDEN).
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       his day and what the agents did: results, Today (his pillars and hours), one task's journey, the week, the
-             build log and the wall TV (Lighthouse's own phone page is a ⌘K search away since Today is Beacon's).
-             Team is the home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows
-             on its pages.
+  Team       his day and what the agents did: results, Today (his pillars and hours), one task's journey, how the
+             work moves, the week, the build log and the wall TV (Lighthouse's own phone page is a ⌘K search away
+             since Today is Beacon's). Team is the home: no tab of its own (his call 2026-12-14), the Beacon logo
+             opens it and its row shows on its pages.
   Tasks      the work
   Decisions  his say
   Business   users and money: leads, money, the apps clients pay for
@@ -57,7 +57,7 @@ HOME = 'team'  # the group the logo opens; it gets no main tab (2026-12-14: "you
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
     ('team', 'Team', [('team', 'Results', '/team'), ('today', 'Today', '/today'), ('journey', 'Journeys', '/journey'),
-                      ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
+                      ('factory', 'Factory', '/factory'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
                       ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
@@ -72,8 +72,8 @@ NAV = [
 # pages reached from another page or ⌘K, not from the nav: page id -> the page whose tab and row they show.
 # The 2026-12-21 redesign keeps four tabs and three System pages; the rest stay one ⌘K away
 # (Knowledge is the second brain behind "Search or ask").
-HIDDEN = {'rank': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
-          'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
+HIDDEN = {'rank': 'team', 'project': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions',
+          'knowledge': 'research', 'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
@@ -81,8 +81,8 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
          'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
-         'today.html': 'today', 'events.html': 'events', 'clients.html': 'clients',
-         'market.html': 'market'}
+         'today.html': 'today', 'project.html': 'project', 'events.html': 'events', 'clients.html': 'clients',
+         'market.html': 'market', 'factory.html': 'factory'}
 
 
 def header_nav(page):
@@ -138,7 +138,7 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'agenda': ('Lighthouse', '/lighthouse/today'),
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'project': ('Projects', '/project'), 'agenda': ('Lighthouse', '/lighthouse/today'),
                  'usage-map': ('Usage map', '/usage-map'), 'inbox': ('Inbox', '/inbox'),
                  'knowledge': ('Knowledge', '/knowledge'), 'ai': ('AI jobs', '/ai'), 'power': ('Power', '/power'),
                  'labs': ('Labs', '/labs'), 'beacon-map': ('Beacon map', '/beacon-map')}

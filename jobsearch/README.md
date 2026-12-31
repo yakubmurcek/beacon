@@ -135,6 +135,18 @@ prints the message, but sends and writes nothing. `JOB_SCOUT_LINKEDIN=0` keeps a
 night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, read live from `scout.py`
 (`hub/limits.py`).
 
+### The market archive
+
+`jobsearch/market.py` keeps the Czech state's open data every night, raw: every open vacancy in the country with its
+pay (one full file a day), what changed that day (files back to 2024-10-31) and the yearly pay survey by occupation
+and region. It catches up on change files it missed; a full file is gone once the next replaces it, so it retries. With `JOB_MARKET_DATA` set, the scout and the ad check also keep each
+board answer they read in `raw/boards/`, one file a run, since an ad's text and pay are gone once it closes. The folder
+must be outside this repo: the state's files name employers' contact people.
+
+```
+JOB_MARKET_DATA=~/job-market-data python3 jobsearch/market.py --dry
+```
+
 ### The page
 
 `JOB_SEARCH_DATA=examples/job-search OUTREACH_BRAIN=/nonexistent TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py`, then open

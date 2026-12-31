@@ -5,6 +5,10 @@
    "label": "Results",
    "href": "/team"
   },
+  "factory": {
+   "label": "Factory",
+   "href": "/factory"
+  },
   "journey": {
    "label": "Journeys",
    "href": "/journey"
@@ -20,6 +24,10 @@
   "today": {
    "label": "Today",
    "href": "/today"
+  },
+  "project": {
+   "label": "Projects",
+   "href": "/project"
   },
   "agenda": {
    "label": "Lighthouse",
@@ -1162,6 +1170,61 @@
    "selector": "#td-diary"
   },
   {
+   "id": "project.list",
+   "page": "project",
+   "label": "Every project, tap one to open it",
+   "kind": "list",
+   "selector": "#pj-list"
+  },
+  {
+   "id": "project.numbers",
+   "page": "project",
+   "label": "Money, went live, AI value, your time",
+   "kind": "card",
+   "selector": "#pj-numbers",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.days",
+   "page": "project",
+   "label": "Your time and agent hours per day",
+   "kind": "card",
+   "selector": "#pj-days",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.diary",
+   "page": "project",
+   "label": "Diary, day by day",
+   "kind": "list",
+   "selector": "#pj-diary",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.money",
+   "page": "project",
+   "label": "Money and people",
+   "kind": "card",
+   "selector": "#pj-money",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.live",
+   "page": "project",
+   "label": "What went live",
+   "kind": "list",
+   "selector": "#pj-live",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.models",
+   "page": "project",
+   "label": "AI use by model",
+   "kind": "card",
+   "selector": "#pj-models",
+   "when": "after picking a project"
+  },
+  {
    "id": "clients.state",
    "page": "clients",
    "label": "Up or down, in one line",
@@ -1216,6 +1279,35 @@
    "kind": "control",
    "selector": ".tk-journey",
    "when": "a task an agent worked on"
+  },
+  {
+   "id": "factory.map",
+   "page": "factory",
+   "label": "The loop and its stages",
+   "kind": "card",
+   "selector": ".fa-map"
+  },
+  {
+   "id": "factory.part",
+   "page": "factory",
+   "label": "One part: what it does, what is wrong",
+   "kind": "card",
+   "selector": ".fa-side"
+  },
+  {
+   "id": "factory.switch",
+   "page": "factory",
+   "label": "Work / Pages switch",
+   "kind": "control",
+   "selector": ".fa-switch"
+  },
+  {
+   "id": "factory.pages",
+   "page": "factory",
+   "label": "How the pages connect",
+   "kind": "card",
+   "selector": ".fa-pages",
+   "when": "on Pages"
   },
   {
    "id": "journey.now",
@@ -1324,7 +1416,7 @@
    "page": "market",
    "label": "From every firm to the first ones",
    "kind": "card",
-   "selector": "#funnel",
+   "selector": ".mk-funnel",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1338,17 +1430,17 @@
   {
    "id": "market.niches",
    "page": "market",
-   "label": "Niches by money and need",
+   "label": "Niches as cards, with their sites",
    "kind": "card",
-   "selector": ".mk-chart",
+   "selector": ".mk-board",
    "when": "with a market file in, open for the owner's login only"
   },
   {
    "id": "market.niche",
    "page": "market",
-   "label": "Best niches, or the picked one",
+   "label": "One niche, opened",
    "kind": "card",
-   "selector": ".mk-sidebox",
+   "selector": ".mk-one",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1372,7 +1464,7 @@
    "page": "market",
    "label": "Who to approach",
    "kind": "list",
-   "selector": ".mk-list",
+   "selector": ".mk-listcol",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1386,9 +1478,9 @@
   {
    "id": "market.how",
    "page": "market",
-   "label": "How this was made",
-   "kind": "control",
-   "selector": ".mk-how summary",
+   "label": "Where it comes from",
+   "kind": "card",
+   "selector": ".mk-how",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1408,12 +1500,44 @@
    "when": "with a firm open, for the owner's login only"
   },
   {
+   "id": "events.after",
+   "page": "events",
+   "label": "How was it?",
+   "kind": "list",
+   "selector": "#after",
+   "when": "after an event marked Going, for the owner's login only"
+  },
+  {
+   "id": "events.plan",
+   "page": "events",
+   "label": "Your plan",
+   "kind": "list",
+   "selector": "#plan",
+   "when": "with an event marked Going, for the owner's login only"
+  },
+  {
+   "id": "events.lane",
+   "page": "events",
+   "label": "Both, Clients, Job",
+   "kind": "control",
+   "selector": "#worth .seg",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
    "id": "events.worth",
    "page": "events",
    "label": "Worth going",
    "kind": "list",
    "selector": "#worth",
    "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.trips",
+   "page": "events",
+   "label": "Trips: map, rides, beds",
+   "kind": "card",
+   "selector": "#trips",
+   "when": "with towns in the settings and an event outside home, for the owner's login only"
   },
   {
    "id": "events.weeks",
@@ -1426,7 +1550,7 @@
   {
    "id": "events.filters",
    "page": "events",
-   "label": "City, Going, Hidden",
+   "label": "Town, Near, After work, Free, New, Hidden",
    "kind": "filters",
    "selector": ".ev-chips",
    "when": "with a list in, open for the owner's login only"
@@ -1436,7 +1560,7 @@
    "page": "events",
    "label": "Every event",
    "kind": "list",
-   "selector": ".ev-list",
+   "selector": ".ev-rows",
    "when": "with a list in, open for the owner's login only"
   },
   {
@@ -1451,8 +1575,8 @@
    "id": "events.how",
    "page": "events",
    "label": "How this list was made",
-   "kind": "control",
-   "selector": ".ev-how summary",
+   "kind": "card",
+   "selector": ".ev-how",
    "when": "with a list in, open for the owner's login only"
   },
   {
@@ -1663,7 +1787,7 @@
   {
    "id": "machines.views-tabs",
    "page": "machines",
-   "label": "Overview / Jobs / Backups / Storage / Names / Desk tabs",
+   "label": "Overview / Setup / Jobs / Backups / Storage / Names / Desk tabs",
    "kind": "nav",
    "selector": "#tabs"
   },
@@ -1681,6 +1805,30 @@
    "kind": "card",
    "selector": "#logins",
    "when": "#/ when a machine has a Claude sign-in"
+  },
+  {
+   "id": "machines.setup",
+   "page": "machines",
+   "label": "Setup, machine by machine",
+   "kind": "nav",
+   "selector": ".su-boxes",
+   "when": "#/setup when the settings name a parts list"
+  },
+  {
+   "id": "machines.setup-add",
+   "page": "machines",
+   "label": "A part he can add now",
+   "kind": "card",
+   "selector": ".su-add",
+   "when": "#/setup when the open machine has a part to add"
+  },
+  {
+   "id": "machines.setup-parts",
+   "page": "machines",
+   "label": "What a machine has",
+   "kind": "list",
+   "selector": ".su-board",
+   "when": "#/setup when the settings name a parts list"
   },
   {
    "id": "machines.map",

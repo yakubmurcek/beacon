@@ -190,9 +190,10 @@ function writeHash() {
 // ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
 
 const leadOf = (id) => id && data.leads.find((r) => r.id === id);
-/** A link from before ids had a town names a group and a firm: it opens the first firm of that name. */
+/** A link from before ids had a town names a group and a firm: it opens that firm while only one has the name. */
 function fromOldLink(id) {
-  return data.leads.find((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id)) || null;
+  const hits = data.leads.filter((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id));
+  return hits.length === 1 ? hits[0] : null;
 }
 const inProject = (r) => !st.project || r.project === st.project;
 const counts = () => {
@@ -486,11 +487,11 @@ function unsentTile() {  // finished pitches that never went out, the longest wa
 }
 
 function neverTile() {  // how much of the list nobody has written to yet, the stages as one bar
-  const n = counts(), all = Object.values(n).reduce((a, b) => a + b, 0) || 1, g = stageNow();
+  const n = counts(), all = Object.values(n).reduce((a, b) => a + b, 0), g = stageNow();
   const segs = ['won', 'talk', 'sent', 'ready', 'new', 'out'].map((k) => ({ k, word: SWORD[k], col: SCOL[k], n: n[k] }));
   return h('div', { class: 'tile wide' },
-    h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * (n.new + n.ready) / all)}%`),
-      h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
+    h('div', { class: 'tline' }, h('span', { class: n.new + n.ready ? 'big bad' : 'big' }, all ? `${Math.round(100 * (n.new + n.ready) / all)}%` : '–'),
+      h('span', { class: 'tsub' }, all ? `of ${all} ${all === 1 ? 'firm' : 'firms'} never contacted` : 'no firms on the list yet')),
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
       segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, 'data-k': `bar:${x.k}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
         title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))));  // the counts stand in the funnel above

@@ -156,6 +156,7 @@ button.jr-node:hover { background: none; }
 /* the limits, folded */
 .jr-lsum { color: var(--good); font: 600 var(--fs-sm)/1 var(--sans); }
 .jr-lsum.bad { color: var(--bad); }
+.jr-lsum.unread { color: var(--muted); }
 .jr-limits { border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); }
 .jr-limits .jr-ggrid { padding: 0 var(--sp-4) var(--sp-4); }
 .jr-ggrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(208px, 1fr)); gap: var(--gap); }

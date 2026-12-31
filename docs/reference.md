@@ -60,6 +60,7 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record; on a PR the line must stand in the description too, the only text the squash commit keeps |
 | Tests and coverage | `scripts/run_tests.py --coverage`: every test `unittest discover -s tests` finds, handed to one process per core a dozen at a time; red when fewer ran than it found; a class held to a tight time limit says `run_alone` and runs after the rest; it names the slowest classes (`.coveragerc`, coverage pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
 | Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
+| User paths | `scripts/paths_check.mjs`, run by `scripts/layout_check.py` beside the pages, on a hub of its own that knows one made-up device as the owner's (`scripts/hub_as_him.py`; it refuses any database but the throwaway one) | what he does, start to finish, by the words on the page: a task written in one line, found by search and done; one taken back with Undo; a card answered from a ping and one in the pile; an alarm that shows and clears; a week of usage that adds up and one project of it. Each ends on proof: what the hub now holds, or for the alarm and usage what the page shows. Why start to finish: "If you have to focus on one test type, pick end-to-end" ([the Claude Code team](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/)). A new thing he does every day gets its path here; prove it red once by breaking the code it walks |
 
 ### What a good test is
 
@@ -236,6 +237,18 @@ call. A question close to a saved one shows that view at once, then the model re
 adding or dropping a card when the facts call for it (what it changed is said on the answer). `POST /api/labs/ask`
 (NDJSON stream), `GET /api/labs/views`, `POST /api/labs/forget`: his login or the token only.
 
+### Sales scoreboard (`hub/sales.py`, task 2394)
+
+Four numbers a week for the client and job lanes, nobody logs anything: mail he sent (the iCloud Sent folder), replies
+to it (INBOX mail whose In-Reply-To or References names one of his sent Message-IDs, one per sender a day), recorded
+calls (transcribe's CALLS.md) and Kč other people paid him (the budget's income rows). `collector/rank.py` sends them
+hourly with the rank's numbers (`emails_sent`, `replies`, `calls`, `bank_in` in `rank_days`); `hub/sales.py` adds them
+up per local Monday-Sunday week. A week its source never read shows "—" with why, never a 0 (bank statements stop
+where the last import did). It is a seeded Labs view (`sales-scoreboard`, the `sales_*_weeks` sources), opened by
+`/labs?q=Weekly+sales+scoreboard`; on Friday from 15:00 the first rank ingest of the live hub (`HUB_ALARMS=1`) posts
+one normal notice with this week's and last week's numbers, keyed by the week so later ingests only count repeats.
+Not counted: visits in person, mail from other mailboxes, applications sent through a web form.
+
 ### Talk mode (`hub/talk.py`, task 1914)
 
 Talk to Beacon out loud, the same way on a phone, a desk or an always-on wall screen. Say "brief me": a filler line
@@ -338,9 +351,24 @@ the assistant's settings is `https://<public host>/mcp/<key>`. Both tools only r
 prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_TOKEN`, like Knowledge; any other
 tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
 `/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
-`null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet:
-`/api/live` (the wall reads it), with each running session's name, step and the first 300 characters of its last prompt, and
-`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text.
+`null` and a name written from it is left out (a linked task's title stays).
+
+**Live sessions, cards and AI jobs without their words (task 2089).** For a caller who is not him and sends no
+token, these reads answer as before, minus what a session said or was told. (Decision cards, on
+`/api/questions` and in `asks` of `/api/team`, are still open as they were.)
+
+| Read | Left out |
+|---|---|
+| `/api/live`, the `live` strip of `/api/meta` | `prompt`, `doing` (but `Using StructuredOutput`), `steps` (empty), `now`, and `title` unless it is a task's |
+| `/api/tasks/<id>` | each linked session's `title`, `doing`, `steps` (its state and machine stay) |
+| `/api/endings`, `/api/endings/missed` | each card's `title`, `line`, `next`, `actions`, `acted` |
+| `/api/ai` | the name and key of a job known only by a prompt (`linked: false`): the name of its kind and a hash |
+| `/api/outreach` | `doing` of the session working a lead |
+| `/api/team` | `doing`, and a session's `title` unless it is a task's (`Untitled session`) |
+
+So a server-side reader that shows or matches those words sends `Authorization: Bearer $TASKS_TOKEN`: the wall
+(Lighthouse) and `client/endings-backstop` do. One that only counts sessions or checks the hub is alive (hub-watch,
+the deck, the public site's counter of running agents) needs nothing.
 
 ## What gets read
 
@@ -432,7 +460,8 @@ Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`
 [hub/swr.py](../hub/swr.py) with `send_cached`: a page (it sends `X-Stale-Ok`) gets the last build at once, marked
 `X-Stale` while a newer one is made; an agent or a script gets a live one. Every JSON read carries an ETag, so a poll
 that finds nothing new costs a 304. Outreach's list (`?part=list`) goes without the leads' details (`?part=detail`,
-loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
+loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile. The project
+pages' own slow reads come right after the newest 30 days (`Store.warm(then=)`), not behind all 800.
 
 ### Loading
 
@@ -544,6 +573,16 @@ else Haiku picks one of the settings' `projects`, at most 240 calls a day), the 
 instead of an empty team (a restart used to show 0 helpers for a moment).
 `/api/live` titles are the session's own name or task title (hub/titles.py), never a made-up "projects-e4".
 
+### Two sessions on one task hear each other (task 2537)
+
+Two live sessions once held one task blind to each other: he answered one's card, the other kept the old plan and
+asked him again. Now `tasks doing` names any other live session linked to the task, and what others did on a
+session's tasks since it last looked (their notes, his answers to their cards, the questions they have open with him)
+reaches it as "task news" in `client/tasks`: on its next prompt (`tasks hook-prompt`), and before a dialog or a
+`tasks ask`, which are held back once while that news is unread (run them again after reading). His answers to the
+session's own cards are no news to it. Each look keeps within the hook's time (a slow hub: the rest waits, unmarked,
+for the next look); what it has shown is remembered in `~/.cache/tasks-hook/<session>.seen.json`.
+
 ### Each running job's own plan and time left (task 1901)
 
 Inside the opened dots, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
@@ -582,6 +621,12 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   Between steps > Not started > **Done**. The row taps into the task; its chip into what he opens next: the decision,
   the PR or the session. Chips with counts filter the list; 10 rows, then "Show all".
 - The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
+- Doing means someone is on it now (task 2436): after each good GitHub read, a doing task untouched for 3 days, with
+  no open PR named in its body or notes, no merge hold and no linked session at work, goes back to todo with a
+  `↩️` note (`release`). A job's own task (`auto`) and one due later stay. The `claude` tag comes off (the note says so) and
+  the router never puts it back, so the task agent starts nothing by itself; the log line lists every moved task with its
+  old tags, the way back for a whole move. Hand to agent or a
+  session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.
@@ -603,6 +648,22 @@ else where most of its sessions ran. Words are the ones that set a project apart
 letters); `registry.extra` adds aliases or words, or pins a machine. `--until DAY` builds it from older data only (a
 registry that has not seen a test set); `--prompt` prints the one line per active project a routing model reads. The
 output holds project names, so it lives outside the repo (`registry.path`). Tests: `tests/test_registry.py`.
+
+## Factory: http://beacon/factory
+
+How work moves through Beacon: a loop of six stages, each opening its own left-to-right flow, with how every hand-off happens
+written on its line. **Pages**, the second view, shows which page leads to which, and the taps that did nothing.
+
+- **Words** (`web/factory.json`): stages, parts and lines. A part's `proof` names a file and words that must be in it, so a
+  mechanic that changes fails `tests/test_factory.py` until its text is right again.
+- **Lamps** (`hub/factory.py`, `GET /api/factory`): read when asked, from the readers the other pages use. Green needs a fresh
+  sign, red says what is wrong, hollow means nothing says either way (also when a source is down); a step he does has none. A
+  stage is red when any part is, else it follows the part it lives on (`HEART`). A new part needs its `p_<part>` method.
+- **Who asked**: a worker signs its notes and questions as its chat (`Claude Code <id>`), so they are told apart by the run ids in
+  the pickup notes. **Not known, and shown so**: whether an answer woke the chat or its copy.
+- **Page links** are read from each page's own HTML and scripts; `every` lists all pages, `data` has links only its data knows. His dead
+  taps (14 days, from the usage events) never stay in the browser's copy. Reads need his login or the agents' token.
+- **Labs**: source `factory`, broken parts first.
 
 ## Journeys: http://beacon/journey
 
@@ -676,6 +737,21 @@ and stores only his taps, hour tags and one line a day (`day_marks` in the usage
 `GET /api/today?date=`, `POST /api/today/{mark,hour,note,sales}`: reading needs his login or the token, writing his login.
 Labs source `my_day`. Lighthouse's own phone page (`/lighthouse/today`) gave up the tab and is a ⌘K search away.
 
+## Project: http://beacon/project?k=KEY (task 2567)
+
+Tapping a project (a Team card, a Week card, the project chip of an open task, a game in the build log) opens its own
+page; `/project` alone lists every project. [hub/project.py](../hub/project.py) stores nothing and joins, over the last 30 days:
+
+- **Money and people**: the Results parts of the platform that names the project: the Roblox game (settings
+  `rank.game_name`), or the App Store when its report holds that one app. Bank income and invoices have no project.
+  "Money in" is what he can get (Team's rule); Robux under the cash-out line are shown apart.
+- **Went live**: App Store versions, Roblox updates and site deploys whose name starts with the project's name.
+- **AI use**: the usage store filtered to the folder, value at API list price. `hq` adds up its `folders`.
+- **Your time**: "His own hours" above. **Diary** (14 days): the Week page's session endings, closed tasks, releases.
+
+What no source covers is `null` and drawn as "—": no store, no transcripts on this box, a day after the collectors' last
+report. `GET /api/project?k=` needs his login or the token. Labs source `my_time_projects`.
+
 ## Navigation: five main tabs, one group row
 
 Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
@@ -695,7 +771,7 @@ stars round a glowing core (a bigger kind shares its stars), linked to its neigh
 Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
 only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
 kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
-`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Lighthouse, Usage map) with Feedback on this page, and three
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Projects, Lighthouse, Usage map) with Feedback on this page, and three
 questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
 These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
 
@@ -806,8 +882,8 @@ default became Fable overnight and 72 unattended runs used it). Everything the a
 as one short line in his Beacon inbox (the `notify` command; a phone push), starting with the task and saying what an
 answer does (the agent's words are capped at 200 characters; the rest stays on the task). He answers its card on
 Decisions; answer-dispatcher runs `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
-closes the task, `drop` drops it and closes the PR, `mine` keeps it his, anything else is noted
-as his answer or change request and hands the task back to the agent (which continues on its
+closes the task (it stays open while another PR its note names is), `drop` drops it and closes the PR,
+`mine` keeps it his (the router leaves it alone), anything else is noted as his answer or change request and hands the task back to the agent (which continues on its
 open PR's branch). Merging or closing the PR on GitHub instead works too (see the PR check
 below). At most 15 agent runs in 24 hours (a log in `~/.local/state/task-agent`).
 
@@ -857,6 +933,20 @@ Loose ends, every run, quietly (a task note, no push):
   with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
+- **Goes on where it stopped**: each run writes its chat, folder and branch to `places/<task>.json` in the first
+  worker's state folder. The next run on that task (after a time limit, a stall, a reboot, or his answer) resumes the
+  same chat in the same worktree, unsaved work included. Past 600k tokens, or when the chat can't be resumed, a new chat
+  starts in that worktree and is told so. A repo with its own run setup still starts each attempt clean.
+  One worker at a time per task (`places/<task>.lock`). A chat he has open is left alone: the run is a new one, told which
+  folders hold unsaved work. A merged branch: the same chat goes on from the default branch.
+- **Too early**: a run that must wait calls `tasks handoff ID "<next step>" --at <time>` on its own task (or leaves a
+  `Not before` in the body). The task keeps its `claude` tag, a `⏰ Set for later` note says when, and the queue starts it
+  then. The 6th time in a row without a word from him it is given back.
+- **What the gate leaves to the owner** follows claude.dev "Rethinking Claude Code best practices" (2026-12-16): the files
+  that decide what passes, sign-in and secrets, the database shape. A rule goes only when a replay of merged PRs shows it
+  held safe ones (2026-12-22: token counts and lists of field names read as keys).
+- **Without `~/.claude`** the repo's own `.claude/settings.json` still refuses merges and what can't be undone; in a
+  cloud session `.claude/hooks/on-stop.sh` also runs the fast check at a turn's end, at most three times per change.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
@@ -887,10 +977,11 @@ Loose ends, every run, quietly (a task note, no push):
   and a full day after it: the script's errors at most max(2, 5 %) of the day before → done with both numbers, else
   `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
-  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a $25
-  day cap at API prices, his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
-  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch, also ends a run
-  going). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
+  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
+  of 30 runs in 24 h and $100 a day at API prices for all workers together (past either no new
+  run starts, the ones going finish; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
+  runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
@@ -902,9 +993,12 @@ Loose ends, every run, quietly (a task note, no push):
   2026-12-13: events over minute timers; he chose the gate 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
   the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
-  the repo's default branch on GitHub, and only when its `base` branch holds the same copy; a checkout under the
-  projects folder only says which repos have them, so a worktree or another session's branch with looser rules
-  changes nothing. A PR qualifies only with the `agent-run`
+  the repo's default branch on GitHub, and only when its `base` branch holds the same copy. Which repos have one is
+  read from GitHub too (one GraphQL query over the owner's unarchived repos, plus the checkouts under the projects
+  folder), so a repo needs no checkout on the gate's box, and a worktree or another session's branch with looser
+  rules changes nothing. A new repo gets a merge path by copying `docs/automerge.starter.json` unchanged to
+  `.agent/automerge.json` in the same commit as its CI: with no `repo` it is the rules of the repo it sits in, with
+  no `authors` only the owner's own PRs count; a product with outside users sets `base` to `dev`. A PR qualifies only with the `agent-run`
   label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
   opened after the claim or labelled by an earlier run, still open) and records the head it left (`agent-labelled.json`
   in the shared control folder): the agents push as his login, so a PR a session left open for his look has none,
@@ -932,12 +1026,14 @@ Loose ends, every run, quietly (a task note, no push):
   without it, tests that assert nothing real, or far more tests than the change needs); the reviewer also follows the repo's `REVIEW.md` as it stands on the PR's base
   branch, never the PR's own copy (`review_rules` in `client/agentrun.py`; Anthropic's Code Review reads it the same way);
   no doing task names it = held. Merged with
-  `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
-  weekends), at most `per_day`; a later
-  `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
-  `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
+  `--match-head-commit` (his `merge` reply and a tapped move's own PR too: only the commit that was reviewed), the repo's
+  `rollback` comment first. A diff over 60,000 characters is held: the reviewer can't read it whole. A merge call that
+  failed or hung is looked up on GitHub, so one that landed still counts for the cap and the breaker.
+  In `hours` only, every day (his call 2026-12-13: he works weekends), at most `per_day`; a later `Revert "<title>` or
+  `revert(area): <title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the
+  state's `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
-  without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
+  without reviewing, updating or merging (the file stands in for its repo's GitHub copy, and must name its `repo`).
   Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
@@ -1015,13 +1111,17 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
     after that a fork carries it on, and the chat's next prompt is told it was done elsewhere;
   - same work: that session is resumed with his answer (`claude -p --resume`, `--fork-session` while open,
     80 turns at most);
-  - other work (a card whose project differs from its task's), a session on another machine, past 200k tokens,
-    or 100k+ and idle past the cache life: one fresh run, told why it replaces the asker;
-  - the scoped task agent's task: `task-agent reply`; the default a non-blocking asker already went on with:
+  - other work (a card whose project differs from its task's), a session on another machine or past 600k tokens: one
+    fresh run, told why it replaces the asker. Size alone sent 10 of 21 answers to a new chat until 2026-12-26 (the
+    line was 200k, 100k when idle);
+  - answered while the asker's turn still runs: its Stop hook (`tasks hook-stop`) takes the answer when the turn ends and
+    the same chat goes on with it, on every machine (an idle chat on another machine can't be woken: a fresh run);
+  - the scoped task agent's task: `task-agent reply`; a merge there runs in a unit of its own (`answer-run-*`, 20 min),
+    since its review takes longer than a tick may; the default a non-blocking asker already went on with:
     only marked taken.
   Runs go in units of their own (`answer-run-*`, 5 at a time, 30 an hour, held only by the paid usage brake); a result
   becomes a task note, only a failure reaches his phone. An answer queued 2 hours behind the cap (not the brake)
-  sends one alarm.
+  sends one alarm, and so does one whose chat has been in the same turn for over 2 hours.
   Once taken, his answer is also a note on the task (`decisions`). An answer untaken for 15 minutes sends
   one alarm to his inbox (the watchdog).
 - **Asking** (`tasks ask "Q?" -o "my pick" -o "other" -k merge`): the agent's pick is the default
@@ -1031,12 +1131,24 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
-  question (kind `task`); his note on that task, wherever he wrote it (the task page, the tasks
-  CLI), answers it. Closing the
+  question (kind `task`), in place of the open card it asks again: the same words, whoever asked; the same author's
+  earlier note card; or a card that author filed with `tasks ask` in the 2 minutes before, which the note only rewords
+  (`reworded`: no other word on both sides, number or "not"); every other open card stays. His
+  note on that task, wherever he wrote it (the task page, the tasks CLI), answers it when it is the only open
+  question there (a session's reply card is not one); with several, none is answered and a ↔️ note
+  under his names the open ones. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
   AskUserQuestion he answered in a chat is logged by a PostToolUse hook (`tasks hook-ask`).
+  When he types a message instead of tapping (task 2076), the dialog returns a placeholder, never stored: the
+  hook reads the message he typed from the transcript, or, when it is not written there yet (the usual case: it
+  lands a few seconds after the dialog's result), keeps the dialog in `~/.cache/tasks-hook/<session>.<call>.typed`
+  and the Stop or next prompt hook stores it; a dialog of a session that ended first is settled by any hook on the
+  box once its transcript has been quiet 15 minutes. Only a message he typed counts; with none (or none found
+  in an hour) its card is withdrawn, never logged as his answer, and an answer he gave on the page meanwhile stands. The hub refuses the
+  placeholder as an answer and lets a chat answer stored as it be corrected once
+  (`scripts/backfill_typed_answers.py`).
   While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
   (task 1990) can't reach the chat: a dialog holds its turn until he taps it there. answer-dispatcher reads the
   chat's transcript, sees the dialog still has no result and forks the chat with his answer at once (one fork for
@@ -1050,6 +1162,11 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   session is told it is still open (`tasks hook-prompt`).
   Land the plane (`tasks hook-stop`, 2026-11-22): a reply starting ⚠️ goes back once unless a task command ran that
   turn, and one starting ❓ unless the question went to http://beacon/decisions (`tasks ask` or the next-step box).
+  A ⚠️ reply that waits on him (his OK, look, answer or hands, in the reply or in the note it wrote: `WAITS_ON_HIM`),
+  or whose task stands on a 👤 step, needs a card too: a note is not enough, and only `tasks ask`, the next-step box
+  or a card already open on its task lets it end (2026-12-15: an OK left in a note never reached Decisions). Waiting
+  only on his Merge click is the exception: `tasks ask` refuses that as a card, so a task note is enough.
+  A command the hub or the CLI refused does not count as run.
   A plan the owner carries out himself (3+ list items that start with an order, `hands_plan`) goes back once when no
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
@@ -1066,7 +1183,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
   `tasks answer`, `withdraw`, `wait`, `see`, `block` and `steps` refuse a card the calling session didn't ask, unless
   `--about` repeats its whole question; `--chat` never works on one. A guessed number once put his answer about his
-  iPhone on another session's disk question (2026-12-27).
+  iPhone on another session's disk question (2026-12-27). Such an answer waits to be taken like a tap on the page, so the
+  asker hears it, and the command tells the recorder not to do the work. A session that carries another's answer out
+  itself adds `--here`: taken by it in the same write, and the asker is told so on its next prompt.
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions
   the agent stopped on first, then the ones it is going on with; each card has the project name, the
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
@@ -1094,13 +1213,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  open card older than an hour (10 to 20 cards a call; past 20 a call the rest wait for the next run: never-read cards
+  go first, then those read longest ago, `~/.local/state/cards-check/checked.json`) next to
   its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
   and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
   answered in 7 days leaves the deck. With `--tasks` (both timer runs; that pass keeps one of the 4 calls) it
   also reads to-do tasks untouched for a week and files one "Park N old tasks?" card; nothing is parked before
-  his yes, and a task proposed once waits a month.
+  his yes, and a task proposed once waits a month (a refused card proposes nothing and fails the run).
 - **Card rules** (`hub/cardrules.py`): the owner's rules about cards (a file outside the repo, settings
   `paths.card_rules`, `- ` lines under `## Rules`) plus one rule per 👎: Haiku reads the flagged card once (with
   his words, or after a few minutes without them) and either names the rule it already broke (a repeat) or
@@ -1188,24 +1308,40 @@ the example fails the tests.
 
 ## Market: http://beacon/market
 
-Who in one city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
+Who in a city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
 (`hub/marketmap.py`; page `web/market*.js`). The hub only reads: an engine outside this repo writes the files into the
 brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/reference/outreach/market/`:
 
 | File | What |
 |---|---|
-| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. The newest `made` day is shown |
+| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. Every city with a file is a button on the page; the one with the most firms comes first |
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
-| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `stale-<host>.jpg` shows its outdated notice |
+| `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
+| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
 
 - `GET /api/market` (every firm as a short row under `cols`), `/api/market/firm?id=`, `/api/market/base`,
-  `/api/market/shot?id=`: his login or the token. A missing or broken file is an empty page and a line in the log.
-- `POST /api/market/letter {"id", "note"}`: only he. Files the approach letter as a `claude` task through Outreach's own
+  `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
+- `POST /api/market/letter {"id", "note", "city"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.
+- Optional per niche: `rank` (1 = the best to sell to, the maker's judgment; the first nine get a card, in a city where one of their sites has a picture), `with_ads` (per cent of its
+  read sites with an ad tag, only from ten sites up), `why_now` and `why_now_url` (a dated reason to buy now).
+- `state` `lost` with `lost.kind` (`betting`, `parked`, `other`): the firm's old address belongs to somebody else now. `hacked`:
+  somebody broke into the site, `hacked.says` in one sentence what was seen. The page says so and never links to either, and a letter's task is told not to open it.
+- Optional `demand` (`busy`, `share` of places taken, `says`, `seen`, `from`, `dead_link`): how full the firm is, counted in its
+  public booking calendar. `room` (per cent free) is set only from a count at 60 % taken or less, never from the firm's own
+  words; it and a dead booking link are the "Room for clients" filter. "Hacked site" is a filter too; both look through every kind of firm.
+- Also optional, each empty when it was not measured, never guessed: `looks` (0-100, an AI's eye on two screenshots, scored
+  twice blind; no score when the two disagree), `speed` (seconds until something shows on a slow phone connection, middle of
+  three), `builder` (WordPress, Wix, Lovable …), and `age`: years since the footer's year, shown from two years up, because
+  a fresh year proves nothing (most footers renew themselves).
+- The page: the firms on the left all the time with their filters (first those to write to; "All" is a tap), and on the
+  right one tab at a time: the open firm, full size (the first of the list by itself; on a phone a sheet over the page), the
+  niches, the map, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
+  is said in words, never as a bare number. The arrow keys go through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.
 
@@ -1235,7 +1371,9 @@ Design: [docs/design/2026-12-usage-sensing.md](design/2026-12-usage-sensing.md).
   that opened nothing (`web/cmdk.js`). Batches go to `POST /api/ux` (`hub/ux.py`) every 15 s and when the page hides;
   offline they wait in `localStorage`. The hub keeps a batch only from his own tailnet login, never from the agents'
   token, a tagged server or another site's page (204 either way), and a browser driven by a program sends nothing,
-  so screenshots and checks never fill his numbers. Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
+  so screenshots and checks never fill his numbers. On a
+  computer, time counts only while the window has focus and he moved, typed or scrolled in the last minute (a tab
+  left on a second screen once counted 27 minutes). Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
   counts them on read. Not covered yet: Money and Lighthouse (no `hub.js` there).
 - **Adapt** (not built): suggestions as decision cards, never applied by themselves, each change undone in one tap.
 
@@ -1293,7 +1431,7 @@ the hub loads the same file through [hub/gate.py](../hub/gate.py)) judges both:
 **Rules learned from his answers** ([hub/rules.py](../hub/rules.py)): no checkbox. When he
 answers the same kind of question (same project and kind, similar words or both "took the
 suggestion") the same way twice, the hub asks him whether it should become a rule, with the
-evidence. Only his yes turns it on. An active rule answers a matching question itself
+evidence. Only his yes turns it on; dismissing the card is a no, a card that expired unanswered may be asked again. An active rule answers a matching question itself
 (Sonnet 5.5, medium, says which rule and why; unsure = he is asked), logged on the Rules view
 of http://beacon/decisions with one-click off, edit and "take back". A question with a risk word is
 never answered by a learned rule, and a rule's answer never approves a gated action.
@@ -1364,17 +1502,46 @@ folded at the foot "How this list was made" (one weekly run). The scout is a job
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
+Since 2026-12-23 plain code reads the known event sites first, the scouts look beyond them, and every collected event is
+either on the list or left out with a reason; the page names each site, what it gave and the ones that would not open.
 The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
 kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
 block. What is over is left out.
 
-His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
-and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+What the page is for, top down: **Your plan** (what he marked Going, soonest first, with the one step left: Sign up,
+then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the whole
+list as one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
+are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
+feeds the Near filter (1.5 h or less). After work (16:00 or later, or a weekend) and Free narrow any other choice and stay
+on the device too. An event in a far town names what else is on there the same day. `new` is a club no list at least three days older had. A form that takes
+no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
+link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
+
+**Trips** (`hub/trips.py`, `web/events-map.js`): a map of the towns with events and, for one trip, the ride there and
+back and a bed. Good events (5 or more) two days in a row in a town over 1.5 h away make one trip with a night there;
+the days he goes to come first. `GET /api/eventscout/way?town=&in=&out=` asks RegioJet and FlixBus (the open services
+their own sites use) for that day and picks three rides each way: the best (price plus `hour_worth` per hour away, and
+400 on top for coming home between two and six), the cheapest and the fastest. A ride arrives 40 minutes before the
+start and leaves 40 minutes after the end (two hours after the start, which the page says; an unknown hour counts as
+nine to five); one that has left is no offer. All events he goes to on one day are one trip. When the last ride home
+is past midnight or missing, the morning's ride after a night there is offered; between two days it says what going
+home would cost instead. Carriers without open prices (České dráhy, Leo Express) are links to the timetable. It asks
+only while the page is open (for the trip shown), keeps an answer an hour, says when the prices were read, and stops
+at 300 questions a day. Beds: a friend's name he saved for the town (`POST /api/eventscout/friend`, his login only,
+kept in `eventscout/friends.json`, never in the repo), the places in settings with the price they had on `stays_seen`,
+and Booking and Airbnb searches with his dates. Nothing is booked here. Towns, places and the map's outline are
+settings (`events` in `config.example.json`).
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
+he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
 when its link, hour or dates change. Hiding keeps every date of the club, and a new date under its own link is known by
 the same site, city and title. A date he goes to that the newest list lost still shows, with a warning. A broken
-marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
-form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar is a file
+(`GET /api/eventscout/event.ics?url=&start=`) his own calendar app opens, with alerts a day before and when it is time to
+leave; the page signs him up nowhere. Once an event he went to is over, **How was it?** asks for 14 days: Good room, Not
+worth it or Didn't go (marks `good`, `poor`, `missed`); the club's next dates carry the answer, and one not worth it leaves
+the best three. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.
 
 What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35
@@ -1388,7 +1555,7 @@ turns red.
 Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
+Code: `hub/eventscout.py`, `hub/trips.py`, `web/events.*`, `web/events-map.js`, `web/events-one.js`, `web/events-how.js`.
 
 ## Clients: http://beacon/clients (task 2713)
 
@@ -1414,7 +1581,7 @@ The engineering-standards skill's "Repo workflow standard" as one command, so a 
   before anything changes), then squash only (PR title and body), branch deleted after merge; on a public repo also secret push protection, approval for every outside contributor's
   workflow run, CodeQL default setup and the ruleset `main: standard` on the default branch (no bypass, PR, required checks
   up to date with main, no deletion or force push). Then one PR adding what main lacks, from `templates/repo-standard/`:
-  `check.yml` (the repo's one check on PRs, pushes to main and nightly; a Swift app runs on macOS, and only on `release`-labelled PRs while the repo is private: macOS minutes count 10x there; an Expo app runs on Linux), `pr-rules.yml` (PR title, PR size 400 without
+  `check.yml` (the repo's one check on PRs, pushes to main and nightly; a Swift app runs on macOS, and only on `release`-labelled PRs while the repo is private: macOS minutes count 10x there; an Expo app runs on Linux), `pr-rules.yml` (PR title, a `feat` PR links what already exists and says why it is not used, PR size 400 without
   lockfiles), `gitleaks.yml`, a Dependabot config (weekly, patch and minor groups, 7-day cooldown), `.agent/automerge.json`
   (the default deny list plus `--deny` extras, `kind`, Dependabot patches on) and a README "How we ship" with the rollback.
   The ruleset requires only checks GitHub Actions reported on each of the last 3 PRs (a required check that never reports
@@ -1455,9 +1622,12 @@ hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own 
 the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
 cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (narration, team view, session names,
 decision rewording, 👎 lessons) from their modules and the hub's env. The nightly brain index's token cap comes from its
-installed script (settings `paths.brain_embed`). `/api/machines`
-carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
-the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
+installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from
+its script in the setup repo (the one with the workflow registry, or settings `paths.iphone_watch`). `/api/machines`
+carries them as `limits`. The task agent's caps are the ones its units set (`apps/task-agent/*.service` in the setup repo,
+`TASK_AGENT_MAX_RUNS`, `TASK_AGENT_DAILY_USD`, `TASK_AGENT_WEEK_PCT`), else the code's; a cap lifted there reads "No daily
+limit on runs or work", and with no units to read the card says the machine's own caps are not known. The tapped-moves instance has its
+own line (its unit's runs, and 25 USD of work a day in code). `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
 `per_day`; one whose function or constant is not in `limits.COVERS` fails it. It can't see a new window inside a
 function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The gate's
@@ -1530,6 +1700,24 @@ name>": "<machine here>"}}`; no setting = an empty list) and joins each step wit
 `ok`, `running`, `bad` (failed, overdue, gone, or its always-on box went silent), `moved`, `asleep`, `missing`
 (no such job or workflow: the registry is wrong) and `unwatched` (nothing reports it). Only `bad` and `missing`
 colour a whole pipeline. A registry that does not parse keeps the last good copy and says why in `flows.error`.
+
+## Setup: what each machine can have (http://beacon/machines#/setup, `/api/machines` `setup`, task 2851)
+
+The owner's setup as parts, machine by machine: what is active, what can be added now with one command to copy, and what
+can't be added alone yet. The parts are the `[[part]]` tables of the workflow registry (the same file and settings as
+Workflows; the setup's own installer reads them too): `id`, `title`, `group`, `icon` (a name from `PICTURE` in
+`web/setup-view.js`), `gives`, `workflows` (whose jobs prove it is on), `machines` (where it exists when no job can prove
+it), `add` (machine: command), `after` (the owner's one step once it ran) and `undo`. `[prepare]` holds, per machine, what a
+fresh one needs first; the page copies both as one command. Beacon only shows the command, it never runs it.
+
+`hub/parts.py` reads each part's state from the jobs its machine reports: `on`, `failing`, `off` (the machine reports, the
+job is not there) or `unknown` (no reports, or no job to look at). A silent machine's last job list is not used, since it may
+have been reset: the page says nothing is known.
+
+A part with no job on a machine with no collector can say so itself: `POST /api/setup/used` `{"machine": "<registry name>",
+"part": "<id>"}` with the agents' token. The hub keeps machine, part and its own clock's time in `setup-used.json` beside its
+database (no table) and refuses a part the registry does not have there. Used in the last 30 days counts as on ("Used 2 h
+ago"); older shows "Last used <day>".
 
 ## Job runs: what each job did lately, and why it broke (`/api/job-runs`)
 
@@ -1645,6 +1833,10 @@ on `/machines` as a problem and one inbox line, instead of being found by luck. 
 - No list needed: a machine whose session cards all came from the nightly backstop (dead hooks; sessions a background
   job ran don't count, those run without hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.
+- The hub itself: it hashes the Python it loaded when it starts (`Running`). When the checkout holds newer code of
+  those files for more than 10 minutes, the hub's machine says so and one inbox line goes out; a restart ends it.
+  Changes in `web/`, or in code the hub does not load, need no restart and say nothing. `GET /api/meta` has it as
+  `code`: `commit` it started from, `started_at`, `changed` files, `changed_since`.
 - The agents' CLI and its settings are served at `/cli/tasks`, `/cli/settings.py`, `/cli/config.example.json` and
   `/cli/config.json` for boxes without a checkout.
 
@@ -1687,7 +1879,10 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
 How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
-it "Fixed" (nothing else does); a closed task, an answered card, or a pull request gone from a GitHub read newer than the ask
+it "Fixed", and so does what the hub reads itself (`cause_gone`): the box is signed in to Claude again (the login's end
+date ends only the hub's own notice; a box that says its login is refused waits for a sign-in), no answer of his waits for
+a run. "N green pull requests" shows how many still wait today and is "Closed" once all are merged or closed. A closed
+task, an answered card, or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
 keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.
@@ -1720,6 +1915,10 @@ into the running session. Typing in the app reaches the same session. One agent,
 - `beacon-agent start --task ID --brief "…"` starts one; the brief goes in through the channel once it is up.
   answer-dispatcher's fresh runs (an answer for other work, a handed-off or too-big session, feedback) start one too,
   with the run's prompt as its brief; at the cap, or with `BEACON_LIVE_AGENTS=0`, the hidden `claude -p` run instead.
+  The dispatcher waits until the brief is in the chat; a start that fails, or a brief that never lands, ends the agent,
+  removes the brief, and the hidden run takes the answer, with a note on the task saying so. A dispatcher run killed
+  while it waits leaves the agent's id in its `taken` mark: the next tick ends that agent, then gives the answer
+  back (unless the brief is already in its chat, which then carries it out).
   Answers to chats he opened himself in the desktop app still take the old way (a follow-up).
 - Only his own login (answered on the page or a task note) reads as his words in the chat; an answer an agent
   recorded says so. The prompt hooks step aside in a live agent, so nothing is handed in twice.
@@ -1774,9 +1973,11 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](../hub
   the toast), "Clear all" the lot. They leave after 3 days untouched.
 - A button tap (`POST /api/endings/<id>/act`) files an answered decision of kind `ending` on that session.
   answer-dispatcher carries it on at once (no live-chat grace, no "took the default" skip): `claude -p --resume` of
-  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
+  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 600k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
+  How a session was started is read from `ps`; on Windows, which has none, from the session's own log (`entrypoint`).
+- A reply that is JSON is told in words ("12 claims, 1 not ok: …"), on the way in and for rows stored before.
 - Getting through: the hook first writes the reply to `~/.cache/tasks-hook/<session>.ending`, then gives the post 4 s
   of its own time. A miss (the hub restarting, a slow token lookup) is tried again by a detached helper
   (`tasks hook-stop --post <session>`, for about 4 minutes); every try posts the newest queued reply, so a late one

@@ -35,7 +35,7 @@
 /* chart */
 .chart-wrap { position: relative; }
 #rank-chart { width: 100%; height: auto; display: block; touch-action: pan-y; }
-#rank-chart .band-label { font: 700 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; }
+#rank-chart .band-label { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; font: 700 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; }
 #rank-chart .tick { fill: var(--muted); font: 500 11px var(--sans); }
 .tip { position: absolute; top: -6px; transform: translateX(-50%); padding: 4px 10px; border-radius: var(--r-md); white-space: nowrap;
   background: var(--text); color: var(--bg); font-size: 13px; pointer-events: none; }
@@ -49,7 +49,8 @@
   .signals:has(> :nth-child(9):last-child) > :nth-child(-n + 4) { grid-column: span 5; }
 }
 .sig { border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--panel); padding: 14px 16px; min-width: 0; cursor: help; }
-.sig.off { opacity: .55; }
+.sig.off { border-style: dashed; background: transparent; }  /* not read: no number, no chart, its words still readable */
+.sig.off .big { color: var(--faint); }
 .sig-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .sig h3 { margin: 0; color: var(--muted); font: 600 13px var(--sans); }
 .unlock { flex: none; padding: 2px 8px; border-radius: var(--r-pill); font: 700 11px/1.4 var(--sans); background: var(--accent-soft); color: var(--accent-ink); }
@@ -83,7 +84,7 @@
 
 .sources { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; color: var(--muted); font-size: 12px; }
 .sources .ok { color: var(--good); }
-.sources .bad { color: var(--bad); }
+.sources .bad { color: var(--warn); }  /* not read is no bad number */
 
 @media (max-width: 860px) {
   .hero { grid-template-columns: auto 1fr; }

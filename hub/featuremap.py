@@ -566,6 +566,8 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
 class FeatureMap:
     def __init__(self, store: Any, machines: Any = None, loose: Any = None, ux: Any = None,
                  units: Callable[[], str] = units_dir, path: str = FEATURES):
+        # keeps the feeds a while on the hub (server.py open_map): they read every page and agent file
+        self.cached: Callable[[Callable[[], list[Obj]]], list[Obj]] = lambda build: build()
         self.store, self.machines, self.loose, self.ux = store, machines, loose, ux
         self.units, self.path = units, path
         self.registry: Any = Registry()  # the owner's workflow registry (hub/flows.py); tests swap it
@@ -694,8 +696,8 @@ class FeatureMap:
                 'mapped': sum(bool(f.get('flow')) for f in doc['features']), 'total': len(doc['features'])}
 
     def feeds(self, doc: Obj) -> list[Obj]:
-        """Read on every call: a page edit shows on reload, without a hub restart."""
-        return feeds_view(doc, page_texts(), agent_texts(), labs_sources(read(LABS)))
+        """Read from the files, not from start-up: a page edit shows within a minute, without a hub restart."""
+        return self.cached(lambda: feeds_view(doc, page_texts(), agent_texts(), labs_sources(read(LABS))))
 
     def auto_stars(self, claimed: set[str], machines: list[Obj] | None = None) -> list[Obj]:
         """The registry's stars; a registry read failing leaves them out and says why, never takes the map down."""

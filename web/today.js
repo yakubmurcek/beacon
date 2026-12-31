@@ -147,7 +147,7 @@ function tile(p) {
     const over = p.share != null && p.share > p.cap;
     return h('div', { class: `td-tile td-cap${over ? ' over' : ''}`, style: hue(p) }, h('span', { class: 'td-ring' }, ic(p.icon)),
       h('b', null, p.name), h('span', { class: 'td-why' }, p.why || ''),
-      h('span', { class: 'td-share' }, h('strong', null, p.share == null ? '–' : `${p.share}%`), ` of 7 days, aim under ${p.cap}%`));
+      h('span', { class: 'td-share' }, h('strong', { class: p.share == null ? 'none' : null }, p.share == null ? '–' : `${p.share}%`), ` of 7 days, aim under ${p.cap}%`));
   }
   const by = p.done.at(-1), n = p.done.filter(Boolean).length;
   return h('button', { type: 'button', class: `td-tile${by ? ' on' : ''}`, style: hue(p), 'aria-pressed': String(Boolean(by)),

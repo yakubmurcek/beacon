@@ -155,7 +155,7 @@ const onRing = (i, n, w, turn) => {
 function clear(star, taken, y) {
   const name = /** @type {HTMLElement} */ (star.querySelector('b'));
   const at = name.getBoundingClientRect();
-  const dot = star.classList.contains('lit') ? 30 : 20;  // how far the star itself reaches above its name
+  const dot = star.classList.contains('lit') ? 34 : 20;  // how far the star reaches above its name, a lit one's ring too
   let down = 0;
   /** @param {DOMRect} o */
   const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - dot < o.bottom && at.bottom + down > o.top - 2;

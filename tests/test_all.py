@@ -77,6 +77,13 @@ class ProjectTest(unittest.TestCase):
             with open(os.path.join(d, 'Projects', 'shop-fix', '.git'), 'w') as f:
                 f.write(f'gitdir: {d}/Projects/shop/.git/worktrees/shop-fix\n')
             self.assertEqual(p(os.path.join(d, 'Projects', 'shop-fix', 'web')), 'shop')
+            tree = os.path.join(d, 'Projects', '.wt', 'new-cart')  # worktrees of every repo in one hidden folder
+            os.makedirs(tree)
+            self.assertEqual(p(tree), 'new-cart')  # its .git file is gone: its own name is all that is left
+            with open(os.path.join(tree, '.git'), 'w') as f:
+                f.write(f'gitdir: {d}/Projects/shop/.git/worktrees/new-cart\n')
+            self.assertEqual(p(os.path.join(tree, 'web')), 'shop')
+        self.assertEqual(p('/root/projects/.wt'), '(projects root)')
         self.assertEqual(p('/Users/alex/Projects/ai-brain-wt-win'), 'ai-brain')
         self.assertEqual(p('/private/tmp/claude-501/x/scratchpad'), 'scratch')
         self.assertEqual(p('/Users/me/Library/Application Support/Claude/scratch-workspaces/e8/38/scratch-2026-09-12-43c75d'), 'scratch')
@@ -450,6 +457,18 @@ class StoreTest(unittest.TestCase):
         self.store.warm(70)
         self.assertEqual([len(d) for d in seen], [30, 30, 10])
         self.assertEqual(seen[0][0], self.store.today())
+        self.assertFalse(self.store.warming)
+
+    def test_warming_reads_another_page_after_the_newest_days_and_outlives_its_failure(self):
+        seen = []
+        self.store.day_aggs = lambda dates, *a: seen.append(len(dates))
+
+        def page():
+            seen.append('page')
+            raise OSError('no transcripts')
+        with self.assertLogs(level='ERROR'):
+            self.store.warm(70, then=page)
+        self.assertEqual(seen, [30, 'page', 30, 10])
         self.assertFalse(self.store.warming)
 
     def test_bursts(self):
@@ -877,6 +896,30 @@ class StoreTest(unittest.TestCase):
         self.store.ingest('mac', [{'id': 'g', 'agent': 'Claude Code', 'session': 'Claude Code:s', 'project': 'demo',
                                    'kind': 'prompt', 'ts': self.start + 60, 'text': 'Goal set: ship it'}])
         self.assertEqual(self.store.day('2026-09-24')['totals']['prompts'], 0)
+
+    def test_worktree_logs_are_read_once_more_and_only_their_rows_move(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, 'p', 's.jsonl')
+        home = tempfile.TemporaryDirectory(dir=os.path.dirname(__file__))  # not under /tmp: that is scratch
+        self.addCleanup(home.cleanup)
+        live = os.path.join(home.name, 'projects', '.wt', 'new-cart')
+        os.makedirs(live)
+        with open(os.path.join(live, '.git'), 'w') as f:
+            f.write(f'gitdir: {home.name}/projects/shop/.git/worktrees/new-cart\n')
+        cwds = ('/x/projects/shop-gone', live + '/web', '/x/projects/.wt/old-cart', '/x/projects/shop')
+        write_jsonl(path, [{'type': 'user', 'timestamp': f'2026-09-24T10:0{i}:00Z', 'uuid': f'w{i}', 'cwd': cwd,
+                            'message': {'role': 'user', 'content': f'ask {i}'}}
+                           for i, cwd in enumerate(cwds)])
+        state = collect.State(os.path.join(tmp.name, 'st.json'))
+        state.pending = {}
+        collect.collect_claude(state, 'pc', [tmp.name])
+        state.data.update(state.pending)
+        state.data.pop('claude-wt-v1')  # read by a collector from before the rule
+        for want in ({'shop'}, set()):  # a deleted worktree keeps the project it was stored with
+            state.pending = {}
+            self.assertEqual({e['project'] for e in collect.collect_claude(state, 'pc', [tmp.name])}, want)
+            state.data.update(state.pending)
 
     def test_collector_skips_shell_commands_typed_with_bang(self):
         o = {'type': 'user', 'message': {'content': '<bash-input>git push</bash-input>'}}
