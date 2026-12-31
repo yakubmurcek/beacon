@@ -61,7 +61,7 @@ const ICONS = {
 const paths = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.store}</svg>`;
 export const ic = (name) => h('span', { class: 'ic', 'aria-hidden': 'true', html: paths(name) });
 /** @type {[RegExp, string][]} the first that fits a niche's name or group gives its icon */
-const NICHE_ICONS = [[/dent/, 'tooth'], [/\bvet|animal|pet\b/, 'paw'], [/hair|barber|beaut|nail|cosmet|massage|salon|tattoo/, 'scissors'],
+const NICHE_ICONS = [[/dent/, 'tooth'], [/\bvet|animal|\bpet\b|\bdog/, 'paw'], [/theat|cinema|museum/, 'camera'], [/scaffold|plumb|tailor/, 'wrench'], [/hair|barber|beaut|nail|cosmet|massage|salon|tattoo/, 'scissors'],
   [/law|notar|legal|attorney/, 'scale'], [/account|tax|financ|insur|mortgage|bookkeep/, 'coins'],
   [/hotel|hostel|guest|accommod|apartment/, 'bed'], [/restaur|caf|food|bar\b|pub\b|baker|cater|wine/, 'fork'],
   [/driving|school|educat|language|kindergarten|course|tutor|child/, 'cap'], [/\bcars?\b|auto|garage|tyre|moto/, 'car'],

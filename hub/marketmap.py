@@ -126,7 +126,7 @@ def clean(doc: object) -> Obj:
         f['twin'] = named[f['name']] > 1
         if stale := obj(f.get('stale')):
             f['stale'] = {**stale, 'url': link(stale.get('url'))}
-    niches = [{**n, 'value_url': link(n.get('value_url'))} for n in map(obj, rows(d.get('niches'))) if n.get('id')]
+    niches = [{**n, 'value_url': link(n.get('value_url')), 'why_now_url': link(n.get('why_now_url'))} for n in map(obj, rows(d.get('niches'))) if n.get('id')]
     linked = {k: [{**x, 'url': link(x.get('url'))} for x in map(obj, rows(d.get(k)))] for k in ('funnel', 'sources')}
     whole = {**{k: d.get(k) for k in WHOLE}, 'city': ' '.join(str(d['city']).split())}
     return {**whole, **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],

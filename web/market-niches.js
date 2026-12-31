@@ -1,9 +1,12 @@
 // The niches on /market as cards: whom to sell to, told in firms, real websites and Kč. No axes and no scores: a card shows
 // the sites themselves. A tap on a niche filters the list and opens that niche here, with a wall of its sites.
 import { h, num, picture } from './shared.js';
-import { cap, ic, marketUrl, nicheIcon, outLink, plural, sum } from './market-parts.js';
+import { cap, hue, ic, mark, marketUrl, nicheIcon, outLink, plural, sum } from './market-parts.js';
 
 const CARD = 3;                                    // firms to write to first that earn a niche a picture
+const CARDS = 9;
+const ADS = 20;                                    // per cent of a niche's sites with an ad tag worth telling
+/** @type {Record<string, string>} */ const AREA = { home: 'home', services: 'wrench', health: 'medical', 'food & stay': 'fork', shops: 'bag', 'beauty & sport': 'scissors', learning: 'cap', cars: 'car', leisure: 'camera' };
 /** 600K to 1.8M: what one customer brings, short. */
 function brief(n) {
   const one = (v) => (v >= 1e6 ? `${num(v / 1e6, 1, 0)}M` : v >= 1e3 ? `${num(v / 1e3)}K` : num(v)), lo = one(n.value_low ?? n.value_high), hi = one(n.value_high);
@@ -37,46 +40,48 @@ const target = (f) => f.segment === 'first' || f.segment === 'look';
 /** The sites with a picture: the firms to write to first, then the ugliest. */
 const shown = (list) => list.filter((f) => f.screens).sort((a, b) => Number(target(b)) - Number(target(a)) || (a.looks ?? 101) - (b.looks ?? 101));
 
-/** Each niche with its firms that fit the filters, told apart by what can be done with it. */
+/** Each niche with its firms that fit the filters. On a card: enough firms to write to, or among the best to sell to at all. */
 function sorted(niches, list) {
   /** @type {Map<string, any[]>} */ const by = new Map();
   for (const f of list) { const its = by.get(f.niche); if (its) its.push(f); else by.set(f.niche, [f]); }
   const all = niches.map((n) => {
     const its = by.get(n.id) || [], count = (k) => its.filter((f) => f.segment === k).length;
-    return { n, its, first: count('first'), look: count('look'), rich: count('premium'), small: count('small') };
+    return { n, its, first: count('first'), look: count('look'), rank: n.rank || 999 };
   }).filter((x) => x.its.length).sort((a, b) => b.first - a.first || b.look - a.look || b.its.length - a.its.length);
-  const rest = all.filter((x) => x.first < CARD), cold = rest.filter((x) => !x.first && !x.look);
-  return { cards: all.filter((x) => x.first >= CARD), some: rest.filter((x) => x.first || x.look), rich: cold.filter((x) => x.rich > x.small), small: cold.filter((x) => x.small && x.rich <= x.small), rest: cold.filter((x) => !x.rich && !x.small) };
+  const cards = [...all.filter((x) => x.first >= CARD), ...all.filter((x) => x.first < CARD && x.rank <= CARDS).sort((a, b) => a.rank - b.rank)].slice(0, CARDS);
+  /** @type {Map<string, any[]>} */ const areas = new Map();
+  for (const x of all) if (!cards.includes(x)) areas.set(x.n.group || 'Other', [...(areas.get(x.n.group || 'Other') || []), x]);
+  return { cards, areas: [...areas] };
 }
 
-function card({ n, its, first }, currency, i, { onPick, onFirm }) {
-  const pic = shown(its)[0];
+function card({ n, its, first, look }, currency, i, { onPick, onFirm }) {
+  const pic = shown(its)[0], line = [n.value_high ? `One client: ${brief(n)} ${currency}` : '', n.with_ads >= ADS ? `${n.with_ads}% set up for ads` : ''].filter(Boolean).join(' · ');
   return h('article', { class: 'mk-card', style: `--i:${i}` }, pic ? site(pic, onFirm) : h('span', { class: 'mk-site none' }, ic(nicheIcon(n))),
-    h('button', { type: 'button', class: 'mk-card-b', 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, h('strong', null, n.label), leads(first),
-      n.value_high ? h('span', { class: 'mk-line' }, `One job: ${brief(n)} ${currency}`) : null));
+    h('button', { type: 'button', class: 'mk-card-b', 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, h('strong', null, n.label),
+      first ? leads(first) : h('b', { class: 'mk-leads look' }, look ? `${num(look)} to look at` : plural(its.length, 'firm')), line ? h('span', { class: 'mk-line' }, line) : null));
 }
-/** The number is only the firms the group's title speaks of. */
-const told = ({ its, first, look, rich, small: low }) => first || look || Math.max(rich, low) || its.length;
-const small = (x, onPick) => h('button', { type: 'button', class: 'mk-nb', 'data-k': `niche:${x.n.id}`, onclick: () => onPick(x.n.id) }, x.n.label, h('b', null, num(told(x))));
+/** A niche in its area: its name, the firms to write to in green, else how many firms there are. */
+const small = ({ n, its, first }, onPick) => h('button', { type: 'button', class: `mk-nb${first ? ' has' : ''}`, 'data-k': `niche:${n.id}`, title: `${plural(its.length, 'firm')}${first ? `, ${num(first)} to write to first` : ''}`, onclick: () => onPick(n.id) },
+  n.label, h('b', null, num(first || its.length)), first ? mark('first') : null);
 
-/** Every niche, the best with one of their websites on the card.
+/** Every niche: the best with one of their websites on the card, the rest by area.
  * @param {any[]} niches @param {any[]} list the firms that fit @param {string} currency @param {{ onPick: (id: string) => void, onFirm: (id: string) => void }} on */
 export function board(niches, list, currency, on) {
-  const { cards, some, rich, small: low, rest } = sorted(niches, list);
-  const group = (title, what, all) => (all.length ? h('section', { class: 'mk-group' }, h('h3', null, title, h('small', null, what)), h('div', { class: 'mk-smalls' }, [...all].sort((x, y) => told(y) - told(x)).map((x) => small(x, on.onPick)))) : null);
+  const { cards, areas } = sorted(niches, list);
   return h('div', { class: 'mk-board' }, cards.length ? h('div', { class: 'mk-cards' }, cards.map((x, i) => card(x, currency, i, on))) : null,
-    group('Smaller niches', 'a few firms worth a look', some), group('Good websites already', 'they have money; offer something else', rich), group('Small budgets', 'only a cheap, fast site', low), group('Not judged', 'too little known about these firms', rest));
+    h('div', { class: 'mk-areas' }, areas.map(([name, all]) => h('section', { class: 'mk-area', style: hue({ group: name }) }, h('h3', null, ic(AREA[name.toLowerCase()] || 'store'), name), h('div', { class: 'mk-smalls' }, all.map((x) => small(x, on.onPick)))))));
 }
 
 /** One niche, opened: what a client pays them, how their sites do, what not to say, and a wall of the sites. */
 export function nicheView(n, list, currency, { onClose, onFirm }) {
-  const unread = Math.max(0, (n.listed || 0) - sum(sites(n), (p) => p.n)), wall = shown(list).slice(0, 18);
+  const unread = Math.max(0, (n.listed || 0) - sum(sites(n), (p) => p.n)), wall = shown(list).slice(0, 18), first = list.filter((f) => f.segment === 'first').length;
   return h('div', { class: 'mk-one', id: 'niche' },
-    h('header', null, h('button', { type: 'button', class: 'mk-back', 'data-k': 'niche:close', onclick: onClose }, ic('back'), 'All niches'), h('h3', null, n.label), leads(list.filter((f) => f.segment === 'first').length)),
+    h('header', null, h('button', { type: 'button', class: 'mk-back', 'data-k': 'niche:close', onclick: onClose }, ic('back'), 'All niches'), h('h3', null, n.label), first ? leads(first) : h('b', { class: 'mk-leads look' }, plural(list.length, 'firm'))),
     h('div', { class: 'mk-one-facts' },
-      n.value_high != null ? h('div', { class: 'mk-value' }, h('span', { class: 'mk-k' }, 'One job brings them'), h('b', null, price(n, currency)),
+      n.value_high != null ? h('div', { class: 'mk-value' }, h('span', { class: 'mk-k' }, 'One client brings them'), h('b', null, price(n, currency)),
         h('span', null, cap(n.value_note), MARGIN[n.margin] ? h('em', { class: n.margin }, MARGIN[n.margin]) : null), n.value_url ? outLink(n.value_url, 'out', 'Source') : null) : null,
       h('div', null, h('span', { class: 'mk-k' }, 'Their websites'), split([...sites(n), { name: 'Not checked', n: unread, cls: 'rest' }].filter((p) => p.n > 0), n.label))),
+    n.why_now ? h('p', { class: 'mk-now' }, ic('calendar'), h('span', null, h('b', null, 'Why now: '), n.why_now), n.why_now_url ? outLink(n.why_now_url, 'out', 'Source') : null) : null,
     troubles(n.problems),
     n.limit ? h('p', { class: 'mk-limit' }, ic('alert'), h('span', null, cap(n.limit))) : null,
     wall.length ? h('div', { class: 'mk-wall' }, wall.map((f) => h('figure', null, site(f, onFirm), h('figcaption', null, f.name)))) : h('p', { class: 'mk-small' }, 'No pictures of these sites yet. The firms are in the list.'));

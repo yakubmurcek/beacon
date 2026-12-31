@@ -106,12 +106,17 @@
 .mk-card-b strong { overflow: hidden; font: 700 var(--fs-md)/1.4 var(--sans); text-overflow: ellipsis; }
 .mk-leads { color: var(--green); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
 .mk-line { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.mk-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-md); }
-.mk-group h3 small { color: var(--faint); font-size: var(--fs-sm); font-weight: 400; }
+.mk-areas { display: grid; gap: var(--sp-5); }
+.mk-area { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); }
+.mk-area h3 { display: flex; align-items: center; gap: var(--sp-2); height: 32px; font-size: var(--fs-md); } .mk-area h3 .ic { color: var(--c); }
+.mk-now { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; color: var(--body); } .mk-now > .ic { color: var(--yellow); }
 .mk-smalls { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); }
 .mk-nb { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--body); font-size: var(--fs-md); }
 .mk-nb:hover { background: transparent; color: var(--accent-ink); }
+.mk-leads.look { color: var(--muted); font-weight: 500; }
+.mk-nb .mk-mark { width: 10px; height: 10px; }
 .mk-nb b { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+.mk-nb.has b { color: var(--green); font-weight: 600; }
 
 /* one niche: its facts, then a wall of its sites */
 .mk-one { display: grid; gap: var(--sp-4); }
@@ -298,7 +303,7 @@ a.mk-window:hover { border-color: var(--accent); }
 }
 @media (max-width: 760px) {
   .mk-hero h1 { font-size: var(--fs-xl); }
-  .mk-evs { grid-template-columns: minmax(0, 1fr); }
+  .mk-evs, .mk-area { grid-template-columns: minmax(0, 1fr); }
   .mk-screens { grid-template-columns: minmax(0, 1fr) 26%; gap: var(--sp-3); }
   .mk-d-scroll { padding: var(--sp-4); }
   .mk-tabs { padding: 0 var(--sp-2); }
