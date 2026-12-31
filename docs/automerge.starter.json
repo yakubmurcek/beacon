@@ -21,6 +21,9 @@
     "^\\.husky/",
     "(^|/)CLAUDE\\.md$",
     "(^|/)AGENTS\\.md$",
+    "(^|/)REVIEW\\.md$",
+    "(^|/)\\.gitattributes$",
+    "(^|/)osv-scanner\\.toml$",
     "(^|/)scripts/check",
     "baseline",
     "(^|/)\\.?ruff(\\.strict)?\\.toml$",
@@ -60,6 +63,7 @@
     "payment",
     "stripe",
     "webhook",
+    "paypal|checkout|invoice|pricing|paywall|purchase|payout|refund|(^|/)prices?\\b",
     "prompt",
     "migrations?/",
     "(^|/)supabase/",
@@ -109,6 +113,7 @@
     "compare_digest",
     "(?-i:\\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\\b)",
     "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore",
+    "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b",
     "ssh-(ed25519|rsa|dss|ecdsa)"
   ],
   "deny_removed": [

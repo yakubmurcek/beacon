@@ -4253,10 +4253,12 @@ class AutoMergeTest(unittest.TestCase):
                                                  dict(rules, authors=[])))  # an explicit empty list stays empty
         for path in ('.agent/automerge.json', '.github/workflows/check.yml', 'package.json', 'pnpm-lock.yaml',
                      'lib/auth/session.ts', 'supabase/migrations/1.sql', 'CLAUDE.md', 'scripts/check', 'uv.lock',
-                     'web/vite.config.ts', 'web/.claude/settings.json', 'deploy/app.service', '.sops.yaml'):
+                     'web/vite.config.ts', 'web/.claude/settings.json', 'deploy/app.service', '.sops.yaml',
+                     'app/checkout/page.tsx', 'lib/pricing.ts', 'web/price.js', 'REVIEW.md', 'osv-scanner.toml'):
             self.assertIn('touches', fresh.files_problem([self.file(path)], rules), path)
         self.assertEqual(fresh.files_problem([self.file('app/page.tsx', patch='+<h1>Hi</h1>')], rules), '')
         self.assertTrue(fresh.files_problem([self.file('app/db.py', patch='+DELETE FROM users')], rules))
+        self.assertTrue(fresh.files_problem([self.file('app/pay.ts', patch="+import Stripe from 'stripe'")], rules))
         named = dict(starter, repo='o/web')  # a copy that names another repo stays that repo's
         fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(named), '')
         self.assertIsNone(fresh.github_rules('o/new', {}))
