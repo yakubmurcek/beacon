@@ -93,7 +93,7 @@ class AskTailscaledTest(unittest.TestCase):
 
 READ = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 'eventscout', '/api/week': 'week',
         '/api/knowledge/overview': 'knowledge', '/api/today': 'today', '/api/market': 'market'}
-PRIVATE = {*READ, '/api/market/firm', '/api/market/base', '/api/market/shot',
+PRIVATE = {*READ, '/api/eventscout/way', '/api/eventscout/event.ics', '/api/market/firm', '/api/market/base', '/api/market/shot',
            '/api/ux', '/api/map', '/api/job-runs', '/api/job-runs/log', '/api/moves', '/api/labs/views',
            '/api/talk/mirror', '/api/tasks/auth', '/api/buildlog', '/api/knowledge/', '/api/shown/', '/api/questions/file/'}
 # What any device on the tailnet may read. A new route goes here or into PRIVATE: somebody decides who reads it.
