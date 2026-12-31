@@ -190,9 +190,10 @@ function writeHash() {
 // ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
 
 const leadOf = (id) => id && data.leads.find((r) => r.id === id);
-/** A link from before ids had a town names a group and a firm: it opens the first firm of that name. */
+/** A link from before ids had a town names a group and a firm: it opens that firm while only one has the name. */
 function fromOldLink(id) {
-  return data.leads.find((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id)) || null;
+  const hits = data.leads.filter((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id));
+  return hits.length === 1 ? hits[0] : null;
 }
 const inProject = (r) => !st.project || r.project === st.project;
 const counts = () => {

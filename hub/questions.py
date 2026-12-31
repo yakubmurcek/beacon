@@ -309,6 +309,7 @@ STALE_DAYS = 7
 # (?328 "plug in a cable" stayed after the pad worked, 2026-11-23). Cards asked together, in one go, are kept.
 SUPERSEDED_SEC = 600
 SUPERSEDED_NOTE = 'he answered a newer card of the same session (?{})'  # reopen() finds them by it
+TASK_CLOSED = 'task closed'
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
@@ -356,7 +357,8 @@ class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
         self.tasks = tasks
-        self.on_created = self.on_answered = None  # hub/rules.py listens: propose rules, answer by them
+        # hub/rules.py listens: propose rules, answer by them, follow a proposal that is withdrawn or undone
+        self.on_created = self.on_answered = self.on_withdrawn = self.on_reopened = None
         self.cardrules = None  # hub/cardrules.py, set by the server: his 👎 teaches it, refusals are logged there
         self.harvesting = False  # the live hub (server.py) turns it on: tests never run `gh`
         with store.connect() as con:
@@ -931,6 +933,7 @@ class Questions:
             self.tasks.update(t['id'], {'status': 'todo'})
         for old in behind:
             self.reopen(old)
+        self.notify(self.on_reopened, q)
         return self.get(qid)
 
     @staticmethod
@@ -967,7 +970,9 @@ class Questions:
             if cur.rowcount and drop and q['task_id'] and self.tasks is not None:
                 self.drop_emptied(q['task_id'])
             q = self.get(qid) or q
-            if hands and not cur.rowcount:
+            if cur.rowcount:
+                self.notify(self.on_withdrawn, {**q, 'dismissed': hands or note == TASK_CLOSED})
+            elif hands:
                 self.still_open(q)
         elif q['status'] == 'answered' and chat_placeholder(q['answer']):  # no words of his to keep (task 2537)
             with self.store.connect() as con:
@@ -1087,7 +1092,7 @@ class Questions:
                 "WHERE q.status = 'open' AND t.status IN ('done', 'dropped')"
                 + (' AND q.task_id = ?' if task_id is not None else ''), () if task_id is None else (task_id,))]
         for qid in ids:
-            self.withdraw(qid, 'task closed')
+            self.withdraw(qid, TASK_CLOSED)
         return len(ids)
 
     # ------------------------------------------------------------ the gate's approvals and log
