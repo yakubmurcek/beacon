@@ -311,7 +311,7 @@ a.ev-status:hover { color: var(--text); }
 .ev-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); }
 .ev-two, .ev-past { padding: var(--sp-5); }
 .ev-venn { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: var(--sp-6); align-items: center; margin-top: var(--sp-4); }
-.ev-venn circle { fill: var(--wc); fill-opacity: .16; stroke: var(--wc); stroke-width: 1.5; }
+.ev-venn ellipse { fill: var(--wc); fill-opacity: .16; stroke: var(--wc); stroke-width: 1.5; }
 .ev-venn text { text-anchor: middle; fill: var(--text); }
 .ev-venn .n { font: 700 30px var(--display); }
 .ev-venn .w { font: 500 13px var(--sans); fill: var(--muted); }
