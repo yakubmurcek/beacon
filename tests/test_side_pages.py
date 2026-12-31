@@ -17,13 +17,15 @@ def recording(title, **more):
 class Meetings(unittest.TestCase):
     LIST = (recording('Schůzka s Petrem', people=['Petr'], suggested=[{'text': f'Step {i}', 'made': False} for i in range(5)]),
             recording('Roadmap', state='done'), recording('Pricing', state='done'), recording('Old call', source='memo'),
-            recording('Site plan', state='worked', sessions=[{'id': 's1', 'line': 'the plan'}], tasks=[{'id': 4, 'title': 'Draw it', 'status': 'todo'}]))
+            recording('Site plan', state='worked', sessions=[{'id': 's1', 'line': 'the plan'}],
+                      tasks=[{'id': 4, 'title': 'Draw it', 'status': 'todo'}]))
 
     def draw(self, js):
         return draw('meetings', {'/api/meetings': {'folder': True, 'corpus': True, 'meetings': self.LIST}}, js)
 
     def test_the_bar_says_in_words_how_far_they_are(self):
-        got = self.draw("say([words('.mt-h1'), view.all('.mt-way')[0].kids.map((e) => [e.attrs.class, e.text]), words('.mt-sub')]);")
+        got = self.draw("say([words('.mt-h1'), view.all('.mt-way')[0].kids.map((e) => [e.attrs.class, e.text]), "
+                        "words('.mt-sub')]);")
         self.assertEqual(got, [['1 recording not dealt with yet.'],
                                [['todo', '1 not dealt with'], ['worked', '1 worked on'], ['done', '2 done']],
                                ['1 of 4 talked through with Claude · 1 turned into tasks']])
@@ -60,18 +62,21 @@ def check(part, note, confirmed=True):
 
 class Clients(unittest.TestCase):
     def draw(self, js, **more):
-        app = {'id': 'shop', 'name': 'Shop', 'what': 'checks lists', 'url': None, 'project': None, 'machine': None, 'pipeline': None,
-               'why': None, 'state': 'attention', 'checked_at': NOW - 60, 'since': NOW - 40 * DAY, 'steps': [], 'outages': [],
+        app = {'id': 'shop', 'name': 'Shop', 'what': 'checks lists', 'url': None, 'project': None, 'machine': None,
+               'pipeline': None, 'why': None, 'state': 'attention', 'checked_at': NOW - 60, 'since': NOW - 40 * DAY,
+               'steps': [], 'outages': [],
                'uptime': {'pct': 100, 'days': []}, 'checks': [], 'runs': runs(), **more}
         return draw('clients', {'/api/clients': {'now': NOW, 'clients': [app]}}, js)
 
     def test_it_names_what_needs_a_look_and_goes_there(self):
         got = self.draw("await tap('.cl-why'); say([words('.cl-why'), sent[0].split(' ').includes('cl-upkeep')]);",
-                        checks=[check('cert', 'certificate ends in 6 days'), check('disk', 'disk nearly full'), check('backup', 'seen once', False)])
+                        checks=[check('cert', 'certificate ends in 6 days'), check('disk', 'disk nearly full'),
+                                check('backup', 'seen once', False)])
         self.assertEqual(got, [['Certificate ends in 6 days · 1 more'], True])
 
     def test_the_last_check_that_broke_off_is_named(self):
-        self.assertEqual(self.draw("say(words('.cl-why'));", runs=runs(past(1, state='cut'))), ['The last check did not finish'])
+        got = self.draw("say(words('.cl-why'));", runs=runs(past(1, state='cut')))
+        self.assertEqual(got, ['The last check did not finish'])
 
     def test_nothing_is_named_while_it_works(self):
         self.assertEqual(self.draw("say(words('.cl-why'));", state='up'), [])
@@ -84,13 +89,15 @@ await tap('.chip', 'Clean'); say([tags, words('.cl-rt').length, used.includes('Y
 
 
 def part(pid, seen=0, taps=0, kind='control'):
-    return {'id': pid, 'page': 'tasks', 'name': pid, 'what': '', 'kind': kind, 'seen': seen, 'taps': taps, 'ms': 0, 'rage': 0, 'dead': 0,
+    return {'id': pid, 'page': 'tasks', 'name': pid, 'what': '', 'kind': kind, 'seen': seen, 'taps': taps, 'ms': 0,
+            'rage': 0, 'dead': 0,
             'days_seen': 0, 'days_tapped': 0}
 
 
-class UsageMap(unittest.TestCase):
-    PAGE = {'page': '/tasks', 'views': 4, 'ms': 60000, 'active_days': 2, 'depth': 50, 'quick_backs': 0, 'rage': 0, 'dead': 0}
+PAGE = {'page': '/tasks', 'views': 4, 'ms': 60000, 'active_days': 2, 'depth': 50, 'quick_backs': 0, 'rage': 0, 'dead': 0}
 
+
+class UsageMap(unittest.TestCase):
     def draw(self, js, pages=(PAGE,)):
         use = {'days': 14, 'pages': pages, 'parts': [part('a', 5, 2), part('b', 3), part('c'), part('d', 9, kind='card')],
                'search_misses': [], 'unnamed_taps': [], 'unmapped': [],
@@ -120,13 +127,14 @@ await tap('.chip', 'Phone'); say(view.all('details').map((e) => 'open' in e.attr
 
 class BeaconMap(unittest.TestCase):
     def test_stars_in_trouble_are_named_and_every_colour_is_a_word(self):
-        stars = [{'id': i, 'area': 'see', 'title': i.title(), 'what': '', 'state': state, 'flow': None, 'parts': [], 'code': [], 'jobs': [],
-                  'used': {'measured': False}} for i, state in (('tasks', 'ok'), ('pings', 'bad'), ('names', 'missing'), ('desk', 'unwatched'))]
-        feed = {'id': 'f', 'from': 'tasks', 'title': 'Kept for nobody', 'what': '', 'tables': [], 'state': 'unplugged', 'views': [], 'agents': [],
-                'labs': [], 'elsewhere': []}
-        got = draw('beacon-map', {'/api/map': {'at': NOW, 'areas': [{'id': 'see', 'label': 'See'}], 'mapped': 0, 'unplugged': 1, 'no_view': 1,
-                                               'features': stars, 'feeds': [feed]}},
-                   """say([view.all('.map-look-k').map((e) => e.kids.map((k) => k.text)),
+        stars = [{'id': i, 'area': 'see', 'title': i.title(), 'what': '', 'state': state, 'flow': None, 'parts': [],
+                  'code': [], 'jobs': [], 'used': {'measured': False}} for i, state in
+                 (('tasks', 'ok'), ('pings', 'bad'), ('names', 'missing'), ('desk', 'unwatched'))]
+        feed = {'id': 'f', 'from': 'tasks', 'title': 'Kept for nobody', 'what': '', 'tables': [], 'state': 'unplugged',
+                'views': [], 'agents': [], 'labs': [], 'elsewhere': []}
+        answer = {'at': NOW, 'areas': [{'id': 'see', 'label': 'See'}], 'mapped': 0, 'unplugged': 1, 'no_view': 1,
+                  'features': stars, 'feeds': [feed]}
+        got = draw('beacon-map', {'/api/map': answer}, """say([view.all('.map-look-k').map((e) => e.kids.map((k) => k.text)),
 view.all('.map-star').map((e) => e.all('small').map((x) => x.text)), words(".map-stat").at(-1)]);""")
         self.assertEqual(got, [[['A job fails or work is stuck', 'Pings'], ['A job is gone', 'Names']],
                                [[], ['failing or stuck'], ['job is gone'], ['no live check']], '1of 1 data feeds on no page'])
