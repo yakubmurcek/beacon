@@ -37,7 +37,7 @@ async function load() {
 }
 
 function paint() {
-  data.feeds ??= [];  // a hub not restarted since web/ was pulled serves the map without its feeds
+  data.feeds ??= [];  // a hub not restarted since web/ was pulled serves the map without its feeds: nothing is said about them
   const want = location.hash.slice(1);
   render(data.features.some((f) => f.id === want) ? want : null, false);
 }
@@ -47,7 +47,7 @@ function render(id, animate) {
   document.body.classList.toggle('map-zoomed', !!id);
   const view = $('view');
   if (!id) {
-    view.replaceChildren(hero(), sky(), feedsSec(data.feeds, 'all'));
+    view.replaceChildren(...[hero(), sky(), data.feeds.length ? feedsSec(data.feeds, 'all') : null].filter(Boolean));
     drawSky();
     history.replaceState(null, '', location.pathname);
     return;
@@ -78,8 +78,8 @@ function hero() {
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', fs.some((f) => f.state === 'bad') ? 'bad' : bad ? 'warn' : 'ok'),
       h('div', { class: 'map-stat plain' }, h('b', {}, num(blind)), h('span', {}, h('i', { class: 'map-hollow', 'aria-hidden': 'true' }), 'with no live check')),
       tile(data.mapped, 'drawn as a flow', 'accent'),
-      h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
-        h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`))),
+      data.feeds.length ? h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
+        h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`)) : null),
     look(fs.filter((f) => TROUBLE.includes(f.state))));
 }
 

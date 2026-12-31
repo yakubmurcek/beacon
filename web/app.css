@@ -396,7 +396,7 @@ dialog.cmdk::backdrop { background: transparent; }
 .cmdk-line { display: flex; align-items: center; gap: var(--sp-2); }
 .cmdk-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); height: 52px; padding: 0 var(--sp-4); border-radius: var(--r-lg);
   background: var(--panel); border: 1px solid var(--line); cursor: text;
-  box-shadow: var(--shadow-3), 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent), 0 0 40px -16px color-mix(in srgb, var(--accent) 35%, transparent); }
+  box-shadow: var(--shadow-3), 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent); }
 .cmdk-bar > svg { width: 22px; height: 22px; flex: none; color: var(--accent); }
 dialog.cmdk input.cmdk-input { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
   box-shadow: none; outline: none; font: 500 var(--fs-md)/1.2 var(--sans); color: var(--text); }

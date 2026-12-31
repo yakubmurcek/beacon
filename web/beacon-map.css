@@ -9,7 +9,7 @@
 .map-hero { padding: 8px 0 4px; }
 .map-kicker { font: 600 12px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); margin: 0; }
 .map-hero h1 { font-family: var(--display); font-size: clamp(32px, 6vw, 56px); line-height: .98; letter-spacing: -.02em; margin: 10px 0 8px; }
-.map-hero h1 em { font-style: normal; color: var(--accent); text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 55%, transparent); }
+.map-hero h1 em { font-style: normal; color: var(--accent); }
 .map-lede { color: var(--muted); max-width: 620px; margin: 0; }
 .map-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 18px 0 14px; }
 .map-stat { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; background: color-mix(in srgb, var(--panel) 70%, transparent); }
@@ -40,7 +40,7 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-star { position: absolute; width: max-content; transform: translate(-50%, -11px); display: flex; flex-direction: column; align-items: center; gap: 5px;
   background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; }
 .map-star i { width: 12px; height: 12px; border-radius: 50%; background: var(--c, var(--dim));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--c, var(--dim)) 18%, transparent), 0 0 14px color-mix(in srgb, var(--c, var(--dim)) 60%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--c, var(--dim)) 18%, transparent);
   transition: transform var(--t-fast) var(--ease); }
 .map-star b { font-size: var(--fs-sm); font-weight: 500; max-width: 122px; padding: 0 4px; border-radius: var(--r-sm); text-align: center; line-height: 1.25;
   background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text); }  /* the line between two stars passes behind the name */
@@ -51,7 +51,7 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-star.bad i { animation: map-alarm 1.8s infinite; }
 .map-star.lit i { width: 18px; height: 18px; outline: 2px solid var(--accent); outline-offset: 4px; }
 .map-star.lit b { color: var(--text); font-weight: 700; font-size: 13px; }
-@keyframes map-alarm { 50% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--bad) 8%, transparent), 0 0 30px var(--bad); } }
+@keyframes map-alarm { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 35%, transparent); } }
 @media (max-width: 700px) {
   .map-star b, .map-star.lit b { max-width: 108px; font-size: 12px; }
 }
@@ -74,7 +74,7 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-vital.ok { --c: var(--good); } .map-vital.bad { --c: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .map-vital.warn { --c: var(--warn); } .map-vital.dim { --c: var(--dim); }
 .map-vital.ok b, .map-vital.bad b, .map-vital.warn b { color: var(--c); }
-.map-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--dim)); box-shadow: 0 0 10px var(--c, var(--dim)); }
+.map-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--dim)); }
 .map-space { position: relative; height: 540px; margin-top: 8px; }
 .map-edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .map-edge { fill: none; stroke: color-mix(in srgb, var(--cyan) 60%, transparent); stroke-width: 1.8; stroke-linecap: round; }
@@ -91,7 +91,7 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-node.warn { --c: var(--warn); } .map-node.bad { --c: var(--bad); } .map-node.idle { --c: var(--dim); }
 .map-orb { position: relative; width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; font-size: 26px;
   background: var(--panel); border: 1.5px solid var(--c);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 12%, transparent), 0 0 26px color-mix(in srgb, var(--c) 50%, transparent); }
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 12%, transparent); }
 .map-node.idle .map-orb { box-shadow: none; opacity: .75; border-style: dashed; }
 .map-node.bad .map-orb { animation: map-alarm 1.8s infinite; }
 .map-badge { position: absolute; right: -14px; top: -8px; min-width: 28px; height: 24px; padding: 0 7px; border-radius: 12px;
@@ -122,7 +122,7 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-pips { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; margin: 4px 0; }
 .map-pips i { height: 18px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--cyan) 50%, transparent);
   background: color-mix(in srgb, var(--cyan) 10%, transparent); }
-.map-pips i.busy { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+.map-pips i.busy { background: var(--cyan); }
 .map-pips i.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 30%, transparent); }
 .map-note { color: var(--faint); font-size: 12.5px; margin: 10px 2px 0; }
 .map-watch { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
