@@ -69,6 +69,7 @@
   "POST /api/moves",
   "POST /api/notify/subscribe",
   "POST /api/notify/test",
+  "POST /api/outreach/call",
   "POST /api/outreach/move",
   "POST /api/questions/1/flag",
   "POST /api/rank/ingest",

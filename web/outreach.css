@@ -260,6 +260,21 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .nbox .lab { color: var(--accent); }
 .nbox p { margin: var(--sp-1) 0 0; font-size: var(--fs-md); line-height: 1.45; color: var(--text); }
 .ld-moves:not(:empty) { margin-top: var(--sp-3); }
+/* may he call them: the answer in its colour, why, and what the firm said */
+.callslot:empty { display: none; }
+.callbox { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--cl) 8%, var(--panel)); border: 1px solid color-mix(in srgb, var(--cl) 40%, var(--line)); }
+.callbox > div { flex: 1; min-width: 0; }
+.callbox .ni { flex: none; width: 36px; height: 36px; border-radius: var(--r-md); display: grid; place-items: center;
+  background: color-mix(in srgb, var(--cl) 22%, var(--panel)); color: var(--cl); }
+.callbox .ni .ic { width: 18px; height: 18px; }
+.callbox .cw { display: block; margin-top: var(--sp-1); font: 700 var(--fs-xl)/1.2 var(--display); color: color-mix(in srgb, var(--cl) 70%, var(--text)); }
+.callbox p { margin: var(--sp-1) 0 0; font-size: var(--fs-md); line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.callbox .cf { color: var(--muted); }
+.callbox .moves, .callbox .mv-ask { margin-top: var(--sp-3); }
+.lcall { display: inline-flex; align-items: center; gap: var(--sp-1); font: 600 var(--fs-sm)/1.3 var(--sans); color: color-mix(in srgb, var(--cl) 70%, var(--text)); white-space: nowrap; }
+.lcall .ic, .callg .ic { width: 12px; height: 12px; color: var(--cl); }
+.callg { display: inline-flex; }
 
 .his { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-3); }
 .hi { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); border-radius: var(--r-lg);

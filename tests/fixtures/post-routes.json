@@ -3199,6 +3199,166 @@ null
 503,
 "web push is not set up"
 ],
+"/api/outreach/call | bare | agent | empty": [
+403,
+"forbidden: only he says what a firm told him"
+],
+"/api/outreach/call | bare | agent | list": [
+400,
+"bad request: expected a JSON object"
+],
+"/api/outreach/call | bare | agent | not json": [
+400,
+"bad request: body is not JSON"
+],
+"/api/outreach/call | bare | agent | object": [
+403,
+"forbidden: only he says what a firm told him"
+],
+"/api/outreach/call | bare | anonymous | empty": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | anonymous | list": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | anonymous | not json": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | anonymous | object": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | collector | empty": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | collector | list": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | collector | not json": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | collector | object": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | bare | owner cross-site | empty": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | bare | owner cross-site | list": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | bare | owner cross-site | not json": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | bare | owner cross-site | object": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | bare | owner | empty": [
+500,
+"server error"
+],
+"/api/outreach/call | bare | owner | list": [
+400,
+"bad request: expected a JSON object"
+],
+"/api/outreach/call | bare | owner | not json": [
+400,
+"bad request: body is not JSON"
+],
+"/api/outreach/call | bare | owner | object": [
+500,
+"server error"
+],
+"/api/outreach/call | services | agent | empty": [
+403,
+"forbidden: only he says what a firm told him"
+],
+"/api/outreach/call | services | agent | list": [
+400,
+"bad request: expected a JSON object"
+],
+"/api/outreach/call | services | agent | not json": [
+400,
+"bad request: body is not JSON"
+],
+"/api/outreach/call | services | agent | object": [
+403,
+"forbidden: only he says what a firm told him"
+],
+"/api/outreach/call | services | anonymous | empty": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | anonymous | list": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | anonymous | not json": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | anonymous | object": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | collector | empty": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | collector | list": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | collector | not json": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | collector | object": [
+401,
+"unauthorized"
+],
+"/api/outreach/call | services | owner cross-site | empty": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | services | owner cross-site | list": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | services | owner cross-site | not json": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | services | owner cross-site | object": [
+403,
+"forbidden: cross-site write"
+],
+"/api/outreach/call | services | owner | empty": [
+200,
+null
+],
+"/api/outreach/call | services | owner | list": [
+400,
+"bad request: expected a JSON object"
+],
+"/api/outreach/call | services | owner | not json": [
+400,
+"bad request: body is not JSON"
+],
+"/api/outreach/call | services | owner | object": [
+200,
+null
+],
 "/api/outreach/move | bare | agent | empty": [
 403,
 "forbidden: only he hands a lead to the agent"

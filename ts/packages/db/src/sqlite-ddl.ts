@@ -36,6 +36,7 @@ export const SQLITE_DDL: readonly string[] = [
   "CREATE INDEX ux_events_part ON ux_events(part, kind, at)",
   "CREATE TABLE steamhits_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
   "CREATE TABLE xfeed_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
+  "CREATE TABLE call_answers (\n  id INTEGER PRIMARY KEY,\n  lead TEXT NOT NULL,      -- the lead's id on the page\n  name TEXT NOT NULL,      -- the firm as it was called then\n  numbers TEXT NOT NULL,   -- JSON list of the lead's numbers (number_key)\n  say TEXT NOT NULL,       -- no | yes | '' (taken back)\n  note TEXT NOT NULL,\n  at REAL NOT NULL\n)",
   "CREATE TABLE rank_days (day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (day, key))",
   "CREATE TABLE rank_releases (key TEXT PRIMARY KEY, day TEXT NOT NULL, kind TEXT, what TEXT)",
   "CREATE TABLE rank_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",

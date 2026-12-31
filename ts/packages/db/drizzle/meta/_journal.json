@@ -57,6 +57,13 @@
       "when": 1798112922278,
       "tag": "0007_far_white_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798724180057,
+      "tag": "0008_amused_spirit",
+      "breakpoints": true
     }
   ]
 }

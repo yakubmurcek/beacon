@@ -36,6 +36,7 @@ from collections import Counter
 
 import settings
 from apps import NET_ERRORS
+from callrules import CallRules
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
 jobcards = importlib.import_module('jobsearch.cards')
@@ -115,7 +116,8 @@ def _lead(**kw):
             'next': '', 'touched': '', 'web': '', 'source': {'label': '', 'url': '', 'path': ''},
             # the detail a tap opens: chance of a deal and why, the person to talk to, and sections of facts
             # [{title, rows: [{label?, text, url?, path?, note?}]}] (a row's path opens in the viewer here)
-            'chance': '', 'chance_why': '', 'person': '', 'detail': []}
+            'chance': '', 'chance_why': '', 'person': '', 'detail': [],
+            'phone_from': ''}  # where its number was found (hub/callrules.py FROM), '' when nobody wrote it down
     base.update(kw)
     return base
 
@@ -150,13 +152,14 @@ class Outreach:
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
         self.projects = os.path.realpath(os.path.expanduser(projects or os.environ.get('OUTREACH_PROJECTS') or settings.p('projects')))
         self.lock = threading.Lock()
-        self.cache = (None, None)
+        self.cache: tuple[tuple | None, dict] = (None, {})
         self.dates = {}
         self._sources = (None, None)
         self.questions = questions  # the hub's Questions, for the open cards a lead group waits on
         self.machines = machines  # the hub's Machines, for the jobs that keep a lead group fresh
         self.tasks = tasks  # the hub's Tasks: a lead's next move becomes a task for the task agent
         self.live = live  # () -> the live sessions view, to show the agent working a lead's task
+        self.calls = None  # keep_calls
         self.move_lock = threading.Lock()  # two taps (two tabs) never file the same move twice
         self.job_search = ''  # the job search's data folder (use_job_search)
 
@@ -164,7 +167,12 @@ class Outreach:
         """Build the job-search group from this data folder (default: the deployment's, jobsearch/data.py)."""
         folder = jobdata.folder() if folder is None else folder
         self.job_search = folder if folder and os.path.isdir(folder) else ''
-        self.cache = (None, None)
+        self.cache = (None, {})
+        return self
+
+    def keep_calls(self, store):
+        """Say on each lead whether he may call it, with the firms' own answers kept in this store (hub/callrules.py)."""
+        self.calls = CallRules(store)
         return self
 
     # ------------------------------------------------------------ sources
@@ -358,6 +366,8 @@ class Outreach:
     def view(self):
         view = self.leads_view()
         leads = self.with_agents(view['leads'])
+        if self.calls:
+            leads = self.calls.mark(leads, skip=jobcards.GROUP)
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())
 
     def with_agents(self, leads):
@@ -438,6 +448,19 @@ class Outreach:
             if not mv:
                 raise ValueError(f'move: {lead["name"]} has no move {move!r} now')
             return self._file(lead, mv, note, author)
+
+    def call(self, key, say, note=''):
+        """What a firm told him about calls (hub/callrules.py), kept for that lead id and its numbers."""
+        if not self.calls:
+            raise ValueError('no store for the answers')
+        leads = self.leads_view()['leads']
+        lead = next((x for x in leads if x['id'] == key), None)  # as built: with its numbers
+        if not lead:
+            raise LookupError('no such lead')
+        via = next(x for x in self.calls.mark(leads) if x['id'] == key).get('call', {}).get('via')
+        if via and say != 'no':  # kept, it would end that no once the other firm leaves the page
+            raise ValueError(f'{via} said no on the same number: take it back there')
+        self.calls.answer(lead, say, note)
 
     def hand(self, lead, mv, note='', author=None):
         """The same for a firm that is no lead yet (hub/marketmap.py): its page built the lead and the move."""
