@@ -105,11 +105,17 @@ function head(f, niche, city) {
       link(f.ico && registerLink(f.ico), 'Register', out), link(f.phone && `tel:${String(f.phone).replaceAll(/[^\d+]/g, '')}`, f.phone)));
 }
 
+/** No fault and no money to tell of: how closely we looked. Only the firms to write to had their whole site read. */
+function nothing(f) {
+  if (f.need == null && !f.sells) return 'Not judged yet: only its place and site are known.';
+  return ['first', 'look'].includes(f.segment) ? 'We found nothing wrong with the site.' : 'We only skimmed this site: look at it before you write.';
+}
+
 function body(f, niche, city) {
   const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, f.rebuilding?.says ? 'Their site says a new one is on its way: ask before you offer one' : '', ...(f.watch || []), niche?.limit].filter(Boolean).map(cap).filter((x, i, all) => all.indexOf(x) === i);
   return [head(f, niche, city), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
     list(f.demand?.busy === 'full' ? 'Looks full now' : 'Room for more clients', space(f), 'show'),
-    bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, f.need != null || f.sells ? 'We found nothing wrong with the site.' : 'Not judged yet: only its place and site are known.'),
+    bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, nothing(f)),
     f.wants === 'yes' ? list('They want customers', [cap(f.wants_why || 'Their site says so')], 'show') : null,
     list('Ask them first', trade.map((p) => p.ask[0]).filter(Boolean), ''),
     f.pitch ? list('Show the owner first', [cap(f.pitch)], 'show') : null, staleSection(f), list('Watch out', watch, 'watch'), ...facts(f)].filter(Boolean);
