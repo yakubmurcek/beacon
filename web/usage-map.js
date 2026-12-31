@@ -11,11 +11,16 @@ const RANGES = [[7, '7 days'], [14, '14 days'], [30, '30 days']];
 /** @type {[string, string, (p: any) => boolean][]} */
 const SHOW = [
   ['all', 'All parts', () => true],
-  ['unused', 'On screen, never tapped', (p) => p.seen > 0 && !p.taps && p.kind !== 'card' && p.kind !== 'list'],
+  ['unused', 'On screen, never tapped', (p) => p.seen > 0 && !p.taps && !LOOK_ONLY.includes(p.kind)],
   ['unseen', 'Never on screen', (p) => !p.seen],
   ['used', 'Tapped', (p) => p.taps > 0],
   ['struggle', 'Struggles', (p) => p.rage + p.dead > 0],
 ];
+const LOOK_ONLY = ['card', 'list'];  // parts there is nothing to tap on, so "never tapped" says nothing about them
+const UNCOUNTED = /^\/(budget|lighthouse)/;  // Money and Lighthouse do not report their use yet
+/** Folds he opened or closed by hand: the minute's refresh leaves them as they are. @type {Map<string, boolean>} */
+const folds = new Map();
+const kept = (key, open) => ({ open: folds.get(key) ?? open, ontoggle: (e) => folds.set(key, e.currentTarget.open) });
 const pageInfo = (id) => PAGES.find((p) => p.id === id) || { id, label: id === 'shell' ? 'On every page' : id, group: '' };
 const icon = (group) => {
   const g = GROUPS.find((x) => x.key === group);
@@ -44,7 +49,7 @@ async function load() {
 function chips(items, cur, pick) {
   return h('div', { class: 'filters' }, items.map(([k, ...rest]) => h('button', {
     type: 'button', class: `chip${k === cur ? ' on' : ''}`, 'aria-pressed': String(k === cur), onclick: () => pick(k),
-  }, ...rest)));
+  }, rest.map((x) => typeof x === 'string' ? h('span', null, x) : x))));
 }
 
 function health(d) {
@@ -65,7 +70,7 @@ function health(d) {
 function tiles(d) {
   const views = d.pages.reduce((a, p) => a + p.views, 0), ms = d.pages.reduce((a, p) => a + p.ms, 0);
   const struggles = d.pages.reduce((a, p) => a + p.rage + p.dead, 0) + d.search_misses.reduce((a, m) => a + m.n, 0);
-  const unused = d.parts.filter((p) => p.seen >= 20 && !p.taps && p.kind !== 'card' && p.kind !== 'list').length;
+  const unused = d.parts.filter((p) => p.seen >= 20 && !p.taps && !LOOK_ONLY.includes(p.kind)).length;
   const tile = (ic, k, v, s, cls) => h('div', { class: `tile ${cls || ''}` },
     h('div', { class: 'k' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, ic), k), h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
   return h('section', { class: 'tiles' },
@@ -75,20 +80,31 @@ function tiles(d) {
     tile('💤', 'Never tapped', num(unused), 'controls on screen 20+ times, never used'));
 }
 
+// The pages of the nav he never opened in this range: what could leave it.
+function unopened(d) {
+  const seen = new Set(d.pages.map((p) => pageId(p.page)));
+  const left = PAGES.filter((p) => p.href && !UNCOUNTED.test(p.href) && !seen.has(p.id) && !seen.has(pageId(p.href)));
+  if (!d.pages.length || !left.length) return null;
+  return h('div', { class: 'never' }, h('span', { class: 'muted' }, `Never opened in ${d.days} days${st.device === 'all' ? '' : ` on the ${st.device}`}`),
+    left.map((p) => h('a', { class: 'chip', href: p.href }, icon(p.group), p.label)));
+}
+
+const pageId = (path) => path.replace(/^\//, '').split(/[/#]/)[0] || 'team';
+
 function pages(d) {
   const max = Math.max(1, ...d.pages.map((p) => p.views));
   const rows = d.pages.slice(0, 16).map((p) => {
-    const id = p.page.replace(/^\//, '').split(/[/#]/)[0] || 'team', info = pageInfo(id);
+    const info = pageInfo(pageId(p.page));
     const sub = p.page.includes('#') ? ` ${p.page.slice(p.page.indexOf('#'))}` : '';
     return h('div', { class: 'pg' },
-      h('div', { class: 'pg-name' }, icon(info.group), h('b', null, info.label + sub)),
+      h('div', { class: 'pg-name' }, icon(info.group), h('a', { href: p.page }, info.label + sub)),
       h('div', { class: 'pg-bar' }, h('span', { style: `width:${Math.max(2, (p.views / max) * 100)}%` }, h('b', null, `${num(p.views)}×`))),
       h('div', { class: 'pg-meta muted' }, `${mins(p.ms)} · ${plural(p.active_days, 'day')}`,
         p.depth != null ? ` · scrolled ${p.depth}%` : '', p.quick_backs ? ` · left fast ${p.quick_backs}×` : '', p.rage ? ` · ${plural(p.rage, 'angry tap')}` : '', p.dead ? ` · ${p.dead} ${p.dead === 1 ? 'tap' : 'taps'} did nothing` : ''));
   });
   return h('section', { class: 'panel' }, h('div', { class: 'row' }, h('h2', null, 'Pages you open'),
     h('span', { class: 'muted' }, 'how often, how long, how far down')),
-  rows.length ? h('div', { class: 'pgs' }, rows) : emptyState('📄', 'No page opened yet in this range.'));
+  rows.length ? h('div', { class: 'pgs' }, rows) : emptyState('📄', 'No page opened yet in this range.'), unopened(d));
 }
 
 function partRow(p, maxSeen) {
@@ -105,6 +121,16 @@ function partRow(p, maxSeen) {
       p.rage ? ` · ${plural(p.rage, 'angry tap')}` : '', p.dead ? ` · ${p.dead} ${p.dead === 1 ? 'tap' : 'taps'} did nothing` : ''));
 }
 
+// A page's parts at a glance, on its fold: tapped, only seen, never on screen. A card with nothing to tap counts only once tapped.
+function split(list, matching) {
+  const all = list.filter((p) => p.taps > 0 || !LOOK_ONLY.includes(p.kind));
+  const tapped = all.filter((p) => p.taps > 0).length, unseen = all.filter((p) => !p.seen && !p.taps).length;
+  const piece = (cls, n) => n ? h('i', { class: cls, style: `flex:${n}` }) : null;
+  return [h('span', { class: 'split', 'aria-hidden': 'true' }, piece('used', tapped), piece('idle', all.length - tapped - unseen), piece('unseen', unseen)),
+    h('span', { class: 'muted split-n' }, [matching == null ? '' : `${num(matching)} here · `, all.length ? `${num(tapped)} of ${num(all.length)} tapped` : 'nothing to tap',
+      unseen ? ` · ${num(unseen)} never on screen` : ''].join(''))];
+}
+
 function parts(d) {
   const keep = (SHOW.find((x) => x[0] === st.show) || SHOW[0])[2];
   const counts = Object.fromEntries(SHOW.map(([k, , f]) => [k, d.parts.filter(f).length]));
@@ -119,10 +145,9 @@ function parts(d) {
     shown.length ? order.map((pg) => {
       // one folded block per page, its counts on the fold: 198 parts open at once would be a 16 000 px phone page
       const info = pageInfo(pg), list = byPage.get(pg), all = d.parts.filter((p) => (p.page || '?') === pg);
-      const idle = all.filter(SHOW[1][2]).length, unseen = all.filter(SHOW[2][2]).length;
-      return h('details', { class: 'pg-parts', open: st.show !== 'all' || order.length === 1 },
+      return h('details', { class: 'pg-parts', ...kept(`${st.show}/${pg}`, st.show !== 'all' || order.length === 1) },
         h('summary', null, icon(info.group), h('b', null, info.label),
-          h('span', { class: 'muted' }, plural(list.length, 'part'), idle ? ` · ${idle} never tapped` : '', unseen ? ` · ${unseen} never on screen` : '')),
+          split(all, st.show === 'all' ? null : list.length)),
         list.sort((a, b) => b.seen - a.seen).map((p) => partRow(p, maxSeen)));
     }) : emptyState('✨', d.parts.length ? 'No part fits this filter.' : 'The map of page parts is empty.'));
 }

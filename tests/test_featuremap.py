@@ -4,11 +4,13 @@ import glob
 import importlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
@@ -193,6 +195,151 @@ kind = "store"
                 with self.subTest(feature=f['id'], edge=e):
                     self.assertIn(e[0], nodes)
                     self.assertIn(e[1], nodes)
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding='utf-8') as f:
+        return f.read()
+
+
+def hub_tables():
+    return {t for p in glob.glob(os.path.join(ROOT, 'hub', '*.py'))
+            for t in re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', read(p))}
+
+
+def api_routes():
+    """Every GET /api route the hub serves: GET_ROUTES keys and GET_PREFIXES, read from hub/server.py."""
+    text = read('hub/server.py')
+    exact = re.search(r'^GET_ROUTES = \{(.*?)^\}', text, re.M | re.S).group(1)
+    prefixes = re.search(r'^GET_PREFIXES = \((.*?)^\)', text, re.M | re.S).group(1)
+    special = re.findall(r"url\.path == '(/api/[^']*)'", text)  # served before the route tables (the power meter)
+    return (set(re.findall(r"^    '(/api/[^']*)':", exact, re.M)) | set(re.findall(r"\('(/api/[^']*)',", prefixes))
+            | set(special))
+
+
+class Feeds(unittest.TestCase):
+    """Data Beacon makes (task 2543): a new table or API answer lands on the map in the same commit."""
+    FEEDS = DOC['feeds']
+    PLUMBING = DOC['plumbing']
+
+    def test_every_table_is_a_feed(self):
+        claimed = {t for f in self.FEEDS for t in f['tables']} | set(self.PLUMBING['tables'])
+        for t in sorted(hub_tables()):
+            with self.subTest(t):
+                self.assertIn(t, claimed, 'a table no feed names: add it to a feed (or plumbing) in web/features.json')
+        for t in sorted(claimed - hub_tables()):
+            with self.subTest(gone=t):
+                self.fail(f'{t}: no such table in hub/ any more: fix web/features.json')
+
+    def test_every_api_route_is_a_feed(self):
+        routes = api_routes()
+        for r in ('/api/live', '/api/buildlog', '/api/power'):
+            self.assertIn(r, routes, 'the route reader no longer reads hub/server.py: fix it')
+        block = read('hub/server.py').split('GET_ROUTES = {')[1].split('\n}')[0]
+        self.assertNotIn('"/api/', block, 'a double-quoted route the reader would miss: use single quotes')
+        claimed = {a.partition('#')[0] for f in self.FEEDS for a in f['api']} | set(self.PLUMBING['api'])
+        for r in sorted(routes):
+            with self.subTest(r):
+                self.assertIn(r, claimed, 'an API answer no feed names: add it to a feed (or plumbing) in web/features.json')
+        for r in sorted(claimed - routes):
+            with self.subTest(gone=r):
+                self.fail(f'{r}: the hub serves no such route: fix web/features.json')
+
+    def test_feed_references_resolve(self):
+        ids = [f['id'] for f in self.FEEDS]
+        self.assertEqual(len(ids), len(set(ids)), 'two feeds share an id')
+        features = {f['id'] for f in DOC['features']}
+        sources = featuremap.labs_sources(read('hub/labs.py'))
+        self.assertIn('beacon_map', sources, 'the Labs source reader no longer reads hub/labs.py: fix it')
+        for f in self.FEEDS:
+            with self.subTest(f['id']):
+                self.assertIn(f['from'], features, 'a feed is made by a feature on the map')
+                self.assertTrue(f['title'] and f['what'])
+                self.assertLessEqual(len(f['title']), 40)
+                self.assertTrue(f['api'], 'a feed says where it is served')
+                for x in f.get('labs') or []:
+                    self.assertIn(x, sources, 'no such Labs source')
+                for x in f.get('elsewhere') or []:
+                    self.assertIn(x, featuremap.ELSEWHERE)
+
+    def test_a_route_named_only_in_a_comment_or_docstring_is_no_reader(self):
+        script = {
+            'line': "// api('/api/x')\nrun();",
+            'line after code': "run(); // api('/api/x')",
+            'block': "/* api('/api/x') */ run();",
+            'block after code': "run();/* api('/api/x') */",
+            'JSDoc': "/**\n * Reads '/api/x'.\n * It's the owner's.\n */\nfunction a() {}",
+        }
+        python = {
+            'comment': "# get('/api/x')\nrun()",
+            'comment after code': "run()  # get('/api/x')",
+            'module docstring': '"""Reads /api/x."""\nrun()',
+            'function docstring': 'def a():\n    """Reads\n    /api/x."""\n    run()',
+            'class docstring': "class A:\n    'Reads /api/x.'",
+        }
+        kept = {
+            'a.js': "const u = 'https://example.com/*'; api('/api/x'); /* and */ api(`/api/y//${k}`); // '/api/z'",
+            'a.py': '"""Doc."""\nU = "https://example.com/#a"\nget("/api/x")  # one\nget(f"/api/y/{k}")',
+            'tool': '#!/usr/bin/env python3\n"""/api/z"""\nget("/api/x")\nget("/api/y")',
+        }
+        with tempfile.TemporaryDirectory() as d:
+            def text(name, body):
+                with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+                    f.write(body)
+                return featuremap.code(os.path.join(d, name))
+            for name, cases in (('a.js', script), ('a.py', python)):
+                for kind, body in cases.items():
+                    with self.subTest(name, kind=kind):
+                        got = text(name, body)
+                        self.assertFalse(featuremap.reads(got, '/api/x'))
+                        self.assertEqual('run()' in got, 'run()' in body, 'the code beside it stays')
+            for name, body in kept.items():
+                with self.subTest('kept', name=name):
+                    got = text(name, body)
+                    self.assertEqual([featuremap.reads(got, a) for a in ('/api/x', '/api/y', '/api/z')], [True, True, False])
+
+    def test_readers_found_in_the_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            web = os.path.join(d, 'web')
+            os.makedirs(web)
+            files = {
+                'a.html': '<script src="hub.js"></script><script type="module" src="a.js"></script>',
+                'b.html': '<script type="module" src="b.js"></script>',
+                'hub.js': "api('/api/questions?x=1')",
+                'a.js': "import { x } from './part.js';\n// fetch('/api/role') in a comment reads nothing\n",
+                'part.js': "api('/api/live').then((r) => r.now); api(`/api/know/${k}`); api('/api/gate/x'); Date.now()",
+                'b.js': "api('/api/lively')",
+                'server.py': "PAGE_FILES = {'/a': 'a.html', '/b': 'b.html'}\n",
+                'ux.json': json.dumps({'pages': {'a': {'label': 'A', 'href': '/a'}, 'b': {'label': 'B', 'href': '/b'}}}),
+            }
+            for n, t in files.items():
+                with open(os.path.join(web, n), 'w', encoding='utf-8') as f:
+                    f.write(t)
+            pages = featuremap.page_texts(web, os.path.join(web, 'server.py'), os.path.join(web, 'ux.json'))
+        doc = {'features': [{'id': 'team', 'title': 'Team'}], 'feeds': [
+            {'id': 'line', 'from': 'team', 'api': ['/api/live#now']},
+            {'id': 'role', 'from': 'team', 'api': ['/api/live#role', '/api/role']},
+            {'id': 'cards', 'from': 'team', 'api': ['/api/questions']},
+            {'id': 'notes', 'from': 'team', 'api': ['/api/know/'], 'tables': ['notes']},
+            {'id': 'gate', 'from': 'team', 'api': ['/api/gate'], 'labs': ['gone']},
+            {'id': 'clock', 'from': 'team', 'api': ['/api/live#when'], 'tables': []},
+            {'id': 'wall', 'from': 'team', 'api': ['/api/wall'], 'elsewhere': ['wall']},
+        ]}
+        agents = [{'label': 'tasks', 'text': "get('/api/gate')"}]
+        by = {f['id']: f for f in featuremap.feeds_view(doc, pages, agents, {'beacon_map'})}
+        self.assertEqual([v['id'] for v in by['line']['views']], ['a'], 'imports followed; /api/lively is not /api/live')
+        self.assertEqual(by['line']['made_by'], 'Team')
+        self.assertEqual(by['role']['state'], 'unplugged', 'a field nothing reads, a route named only in a comment')
+        self.assertEqual([v['id'] for v in by['cards']['views']], ['shell'], 'the header every page has')
+        self.assertEqual(by['notes']['state'], 'ok', 'a prefix route reads on into its path')
+        self.assertEqual(by['notes']['stored'], 'tables')
+        self.assertEqual((by['gate']['state'], by['gate']['agents']), ('agents', ['tasks']),
+                         'a dead Labs name is no reader, nor is the page that reads only /api/gate/x')
+        self.assertEqual(by['clock']['state'], 'unplugged', 'a field no page reads')
+        self.assertFalse(featuremap.reads("api('/api/live'); Date.now()", '/api/live#now'), 'the clock is not the narrator')
+        self.assertFalse(featuremap.reads("post('/api/rank/ingest')", '/api/rank'), 'a sub-route is another answer')
+        self.assertTrue(featuremap.reads("api(`/api/tasks/${id}`)", '/api/tasks'))
+        self.assertEqual([v['label'] for v in by['wall']['views']], ['TV wall'])
 
 
 class Automations(unittest.TestCase):
@@ -398,11 +545,24 @@ class View(unittest.TestCase):
         self.assertEqual(by['search']['state'], 'unwatched')
         self.assertFalse(by['money']['used']['measured'], 'no parts: "not measured", never "unused"')
         self.assertEqual(v['mapped'], 2)  # agent tasks and results draw their flow
+        self.assertEqual(len(v['feeds']), len(DOC['feeds']))
+        self.assertEqual(v['unplugged'], sum(f['state'] == 'unplugged' for f in v['feeds']))
+        self.assertIn('narrator-line', by['team']['feeds'], 'a feature lists the feeds it makes')
 
     def test_labs_rows(self):
-        rows = featuremap.FeatureMap(Store(), units=lambda: '').labs()
+        m = featuremap.FeatureMap(Store(), units=lambda: '')
+        feeds = [{'title': 'Kinds of work', 'made_by': 'Team', 'state': 'unplugged'},
+                 {'title': 'Task list', 'made_by': 'Tasks', 'state': 'ok'},
+                 {'title': 'Risky steps', 'made_by': 'Gate', 'state': 'agents'}]
+        with mock.patch.object(m, 'view', return_value=dict(m.view(), feeds=feeds)):
+            rows = m.labs()
         self.assertEqual(rows['kind'], 'items')
-        self.assertEqual(rows['count'], len(DOC['features']))
+        self.assertEqual(rows['count'], len(DOC['features']) + 2, 'every feature, then each feed no page shows')
+        self.assertEqual([r['title'] for r in rows['items'][:-2]], [f['title'] for f in DOC['features']])
+        self.assertEqual(rows['items'][-2:], [
+            {'icon': '🔌', 'title': 'Data: Kinds of work', 'sub': 'made by Team · plugged into nothing', 'tone': 'bad'},
+            {'icon': '🔌', 'title': 'Data: Risky steps', 'sub': 'made by Gate · only agents read it, no page shows it',
+             'tone': 'warn'}])
 
 
 if __name__ == '__main__':

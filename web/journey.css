@@ -26,7 +26,7 @@
 .jr-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); font-weight: 400; }
 .jr-cells, .jr-dots, .jr-bars { display: flex; gap: 3px; margin-left: auto; align-self: center; }
 .jr-cells i { width: 10px; height: 18px; border-radius: 3px; background: var(--raise); }
-.jr-cells i.on { background: var(--violet); box-shadow: 0 0 10px var(--violet); }
+.jr-cells i.on { background: var(--violet); }
 .jr-dots { flex-wrap: wrap; justify-content: flex-end; max-width: 104px; }
 .jr-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); opacity: .8; }
 .jr-bars { align-items: flex-end; height: 28px; }
@@ -87,11 +87,11 @@ button.jr-node:hover { background: none; }
 .jr-disc { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 2px solid var(--who); border-radius: 50%; color: var(--who);
   background: color-mix(in srgb, var(--who) 12%, var(--deep)); transition: transform var(--t-slow) var(--ease), background-color var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease); }
 .jr-node:hover .jr-disc { background: color-mix(in srgb, var(--who) 26%, var(--deep)); }
-.jr-node.now .jr-disc, .jr-list li.now .jr-disc { background: var(--who); color: var(--on-series); transform: scale(1.12); box-shadow: 0 0 26px -2px var(--who); }
+.jr-node.now .jr-disc, .jr-list li.now .jr-disc { background: var(--who); color: var(--on-series); transform: scale(1.12); }
 .jr-node.live .jr-disc { animation: jr-glow 1.8s var(--ease-in-out) infinite; }
-@keyframes jr-glow { 50% { box-shadow: 0 0 24px 2px var(--who); } }
+@keyframes jr-glow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--who) 30%, transparent); } }
 .jr-node.k-end .jr-disc { border-color: var(--good); color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--deep)); }
-.jr-node.k-end.now .jr-disc { background: var(--good); color: var(--on-series); box-shadow: 0 0 26px -2px var(--good); }
+.jr-node.k-end.now .jr-disc { background: var(--good); color: var(--on-series); }
 .jr-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--fs-sm)/1.2 var(--sans); color: var(--text);
   text-shadow: 0 0 3px var(--deep), 0 0 3px var(--deep), 0 0 6px var(--deep), 0 0 6px var(--deep); }
 .jr-node.later, .jr-time.later { opacity: .22; }
