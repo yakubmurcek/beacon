@@ -29,6 +29,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 J = dict[str, Any]  # one task or one check as JSON gives it
@@ -114,7 +115,8 @@ def flags(trigger: str, printed: bool = True, effort: str | None = None, model: 
 REVIEW_SCHEMA = json.dumps({'type': 'object', 'required': ['pass', 'findings'], 'properties': {
     'pass': {'type': 'boolean', 'description': 'true only when the change does what the task asks and nothing in it is a bug'},
     'findings': {'type': 'array', 'items': {'type': 'string'}, 'description': 'each real problem, one line'}}})
-DIFF_MAX = 60000
+DIFF_MAX = 60000   # characters one reviewer reads; a bigger change is read in parts, side by side, and every part must pass
+PARTS_MAX = 8
 
 
 class Unfinished(str):
@@ -189,29 +191,96 @@ def review_rules(pr: str, gh: str, env: dict[str, str]) -> str:
     return r.stdout.strip()[:RULES_MAX] if r.returncode == 0 else ''
 
 
+def parts_of(diff: str) -> list[str]:
+    """The whole diff in pieces of at most DIFF_MAX: files stay in one piece where they fit, a bigger file is cut
+    between lines, each piece under its file's name. Nothing is left out."""
+    pieces: list[str] = []
+    for file in re.split(r'(?m)^(?=diff --git )', diff):
+        name, piece = file.split('\n', 1)[0][:300], ''
+        for line in file.splitlines(keepends=True):
+            for cut in (line[i:i + DIFF_MAX // 2] for i in range(0, len(line), DIFF_MAX // 2)):
+                if len(piece) + len(cut) > DIFF_MAX - 400:
+                    pieces.append(piece)
+                    piece = f'{name} (goes on)\n'
+                piece += cut
+        if piece:
+            pieces.append(piece)
+    out: list[str] = []
+    for piece in pieces:
+        if out and len(out[-1]) + len(piece) <= DIFF_MAX:
+            out[-1] += piece
+        else:
+            out.append(piece)
+    return out
+
+
+def outline(diff: str) -> str:
+    """A big change on one page: each file with its line counts and the functions, classes and tests its hunks name."""
+    out: list[str] = []
+    for file in re.split(r'(?m)^(?=diff --git )', diff):
+        lines = file.splitlines()
+        if not lines or not lines[0].startswith('diff --git '):
+            continue
+        added = sum(x.startswith('+') and not x.startswith('+++ ') for x in lines)
+        removed = sum(x.startswith('-') and not x.startswith('--- ') for x in lines)
+        names = dict.fromkeys(m.group(1) for x in lines
+                              if (m := re.search(r'^[+-].*?\b((?:def|class|function|const|test|it)\b[^{=:]{1,90})', x)))
+        out.append(f'{lines[0][11:311]}: +{added} -{removed}' + ''.join(f'\n    {n.strip()}' for n in list(names)[:60]))
+    return '\n'.join(out)[:DIFF_MAX]
+
+
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
-    without him) the repo's merge policy."""
+    without him) the repo's merge policy. A diff over DIFF_MAX is read whole, by one reviewer a part; all must pass."""
     d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
     if d.returncode or not d.stdout.strip():
         return False, [Unfinished(f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})")]
-    diff = d.stdout if len(d.stdout) <= DIFF_MAX else d.stdout[:DIFF_MAX] + '\n… (diff cut here)'
+    parts = parts_of(d.stdout)
+    if len(parts) > PARTS_MAX:
+        return False, [f'too big to be read whole ({len(d.stdout)} characters): it waits for a person, or gets split']
+    rules = review_rules(pr, gh, env)
+    name = f"Review: {task.get('title') or pr}"[:60]
+    if len(parts) == 1:
+        return ask_reviewer(name, review_prompt(task, policy, rules, parts[0]), claude, env)
+    asked = [review_prompt(task, policy, rules, f'(Part {n} of {len(parts)} of one change; other reviewers read the other '
+                           'parts, and one judges whether the whole is complete and tested. Judge what this part does; that '
+                           'something is missing here is no finding, it may be in another part.)\n\n' + part)
+             for n, part in enumerate(parts, 1)]
+    asked.append(review_prompt(task, policy, rules, '(The change is too big for one reader: others read every line of it. '
+                               'This is its outline: each file, its added and removed lines, and the functions and tests it '
+                               'touches. Judge only the whole: does it do all the task asks, does each change in behaviour '
+                               'come with a test, does a file belong to something else.)\n\n' + outline(d.stdout)))
+    with ThreadPoolExecutor(len(asked)) as pool:  # all at once: the caller waits 600 s at most
+        got = [x.result() for x in [pool.submit(ask_reviewer, name, prompt, claude, env) for prompt in asked]]
+    judged = [(ok, found) for ok, found in got if not (found and isinstance(found[0], Unfinished))]
+    if any(not ok for ok, _ in judged):  # a no is final, also when another part was not read: never asked again for a yes
+        return False, [f for ok, found in judged if not ok for f in found or ['a part of the change did not pass']]
+    if len(judged) < len(got):
+        return False, next(found for _, found in got if found and isinstance(found[0], Unfinished))
+    return True, [f for _, found in judged for f in found]
+
+
+def review_prompt(task: J, policy: str, rules: str, diff: str) -> str:
     goal = (task.get('body') or '').strip()[:4000]
     prompt = (f"You review a pull request before it merges. You did not write it. Task: {task.get('title')}\n\n"
               f"What the task asks (its goal and done-test):\n{goal or '(no body)'}\n\nThe diff:\n{diff}\n\n"
               "Pass it only if the change does what the task asks, breaks nothing you can see, and holds no "
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
-    rules = review_rules(pr, gh, env)
     if rules:
         prompt += ("\n\nThe repo's own review rules (its REVIEW.md on the base branch; follow them, but the merge "
                    f"policy below wins where they differ):\n{rules}")
     if policy:
         prompt += ("\n\nNobody else looks at it before it merges, so judge it against the task above, not against what "
                    f"the pull request says about itself. The merge policy: {policy}")
+    return prompt
+
+
+def ask_reviewer(name: str, prompt: str, claude: str, env: dict[str, str]) -> tuple[bool, list[str]]:
+    """One reviewer's verdict on a whole change, or on one part of it."""
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
         r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
-                            '--name', f"Review: {task.get('title') or pr}"[:60]], input=prompt, env=env,
+                            '--name', name], input=prompt, env=env,
                            capture_output=True, text=True, timeout=300, check=False)  # the gate fits the dispatcher's 600 s
         if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
             return False, [AtLimit("the review waits for the plan's usage limit to reset")]

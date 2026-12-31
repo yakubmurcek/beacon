@@ -127,6 +127,48 @@ class GateTest(unittest.TestCase):
         self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, True))
         self.assertTrue(self.gate(json.dumps({'structured_output': {'pass': True, 'findings': []}}))[0])
 
+    def test_a_big_change_is_read_whole_and_every_part_must_pass(self):
+        lines = [f'+line {i} ' + 'x' * 80 for i in range(3000)]
+        diff = ''.join(f'diff --git a/f{n} b/f{n}\n' + '\n'.join(lines[n::3]) + '\n' for n in range(3))
+        parts = agentrun.parts_of(diff + '+' + 'y' * 200_000)
+        self.assertTrue(all(len(x) <= agentrun.DIFF_MAX for x in parts))
+        self.assertEqual(sum(x.count('y') for x in parts), 200_000)
+        for line in lines:
+            self.assertTrue(any(line in x for x in parts), line[:12])
+        self.assertEqual(agentrun.parts_of('diff --git a/x b/x\n+y\n'), ['diff --git a/x b/x\n+y\n'])
+        for bad, passed in (('line 2999 ', False), ('nowhere', True)):  # a fault in the last lines only
+            read = []
+
+            def run(cmd, bad=bad, read=read, **k):
+                if cmd[0] == 'gh':
+                    return subprocess.CompletedProcess(cmd, 0, diff if 'diff' in cmd else '{}', '')
+                read.append(k['input'])
+                out = {'pass': bad not in k['input'], 'findings': ['a fault'] if bad in k['input'] else []}
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({'structured_output': out}), '')
+            with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+                got = agentrun.review('u', {'title': 'T'}, 'gh', 'claude', {})
+            self.assertEqual(got, (passed, [] if passed else ['a fault']))
+            self.assertGreater(len(read), 4)
+            self.assertEqual(sum('outline' in x and 'diff --git' not in x for x in read), 1)  # one judges the whole
+        with unittest.mock.patch.object(agentrun, 'PARTS_MAX', 2), unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+            self.assertFalse(agentrun.review('u', {'title': 'T'}, 'gh', 'claude', {})[0])
+
+    def test_a_no_on_one_part_is_final_when_another_part_was_not_read(self):
+        diff = ''.join(f'diff --git a/f{n} b/f{n}\n' + f'+{n} {"x" * 80}\n' * 700 for n in range(3))
+        for said, unfinished in ((['a fault'], False), ([], False), (None, True)):
+            def run(cmd, said=said, **k):
+                if cmd[0] == 'gh':
+                    return subprocess.CompletedProcess(cmd, 0, diff if 'diff' in cmd else '{}', '')
+                if '+0 x' in k['input']:
+                    raise subprocess.TimeoutExpired(cmd, 300)
+                no = said is not None and '+2 x' in k['input']
+                out = {'pass': not no, 'findings': said if no else []}
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({'structured_output': out}), '')
+            with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+                ok, found = agentrun.review('u', {'title': 'T'}, 'gh', 'claude', {})
+            self.assertFalse(ok)
+            self.assertEqual(isinstance(found[0], agentrun.Unfinished), unfinished, found)
+
     def test_a_reviewer_at_the_plans_limit_is_asked_later(self):
         out = json.dumps({'is_error': True, 'result': "You've hit your 5-hour limit · resets 6pm (Europe/Prague)"})
         self.assertIsNone(self.gate(out, code=1)[0])

@@ -40,11 +40,59 @@ export async function context(browser, view, mode, extra = {}, options = {}) {
   return ctx;
 }
 
+// A request the page keeps open for as long as it is shown (Labs waits on a speaker box's talk): never waited for.
+const OPEN_ENDED = ['/api/talk/mirror'];
+const RETRIED = new Set([502, 503, 504]);  // web/shared.js ask() asks these again after 1.5 s
+const asked = new WeakMap();  // page -> its requests still on their way, and until when the last one keeps it busy
+
+/** Follows what a page asks for, from before its first load: quiet() reads it. */
+export function follow(page) {
+  if (asked.has(page)) return;
+  const w = { going: new Set(), until: 0 };
+  const over = (r, still = 500) => { if (w.going.delete(r)) w.until = Math.max(w.until, Date.now() + still); };
+  page.on('request', (r) => {
+    if (OPEN_ENDED.includes(new URL(r.url()).pathname)) return;
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) w.going.clear();  // what the page before asked for
+    w.going.add(r);
+  });
+  // an error is over with its headers: Chrome never says "finished" for one whose body the page leaves unread
+  page.on('response', (r) => { if (r.status() >= 400) over(r.request(), RETRIED.has(r.status()) ? 2000 : 500); });
+  page.on('requestfinished', (r) => over(r));
+  page.on('requestfailed', (r) => over(r));
+  asked.set(page, w);
+}
+
+/**
+ * Waits until a followed page has asked for nothing for half a second, `most` ms at the longest. Not Playwright's
+ * `networkidle`: that never comes on a page with an open-ended request or an unread error, and it waited its full
+ * 20 s on Labs and Power at every look (most of the check's 10 minutes, 2026-12-24).
+ */
+export async function quiet(page, most = 20000) {
+  const w = asked.get(page);
+  const end = Date.now() + most;
+  while (w.going.size || Date.now() < w.until) {
+    if (Date.now() > end) {  // said aloud, so the next page that never goes quiet is not paid for unseen
+      const on = [...w.going].map((r) => new URL(r.url()).pathname).join(', ') || 'it keeps asking';
+      console.log(`note: ${new URL(page.url()).pathname} was not quiet after ${most / 1000} s: ${on}`);
+      return;
+    }
+    await page.waitForTimeout(50);
+  }
+}
+
+/** Goes somewhere (`go`: a goto or a reload) and waits until the page is quiet; a slow load is measured as it stands. */
+export async function settled(page, go) {
+  follow(page);
+  const got = await go({ waitUntil: 'load', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
+  await quiet(page);
+  return got;
+}
+
 /** Opens a page and waits until it has settled; a page may reload itself once (a new service worker after a deploy). */
 export async function open(page, url) {
   for (let tries = 1; ; tries++) {
     try {
-      const resp = await page.goto(url, { waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
+      const resp = await settled(page, (o) => page.goto(url, o));
       // the hub restarting (a deploy at night) answers with an error page: try again rather than raise a false alarm
       if (resp && !resp.ok()) throw new Error(`${url} answered ${resp.status()}`);
       await page.evaluate(() => document.fonts.ready);

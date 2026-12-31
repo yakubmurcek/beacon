@@ -1,0 +1,28 @@
+# Known holes that wait for their fix, each with the day the wait ends: from then on the check is red again.
+# minimatch 11.0.10 is a tool for our own checks, never part of the hub or its pages. The fixed 11.0.25 may be installed
+# from 2027-01-01 21:30 UTC, when it passes the 7-day rule against hijacked releases (.npmrc).
+
+[[IgnoredVulns]]
+id = "GHSA-2mvf-44v5-7m6v"
+effectiveUntil = 2027-01-03T00:00:00Z
+reason = "development tool only; fixed in minimatch 11.0.25, installable from 2027-01-01"
+
+[[IgnoredVulns]]
+id = "GHSA-49wm-jrhm-7jr8"
+effectiveUntil = 2027-01-03T00:00:00Z
+reason = "development tool only; fixed in minimatch 11.0.25, installable from 2027-01-01"
+
+[[IgnoredVulns]]
+id = "GHSA-69rp-mmxg-f33g"
+effectiveUntil = 2027-01-03T00:00:00Z
+reason = "development tool only; fixed in minimatch 11.0.25, installable from 2027-01-01"
+
+[[IgnoredVulns]]
+id = "GHSA-p9q2-3w37-w9wr"
+effectiveUntil = 2027-01-03T00:00:00Z
+reason = "development tool only; fixed in minimatch 11.0.25, installable from 2027-01-01"
+
+[[IgnoredVulns]]
+id = "GHSA-x3pc-7mcg-p4r2"
+effectiveUntil = 2027-01-03T00:00:00Z
+reason = "development tool only; fixed in minimatch 11.0.25, installable from 2027-01-01"

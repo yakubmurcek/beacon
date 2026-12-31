@@ -96,7 +96,8 @@ READ = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 
 PRIVATE = {*READ, '/api/market/firm', '/api/market/base', '/api/market/shot',
            '/api/ux', '/api/map', '/api/job-runs', '/api/job-runs/log', '/api/moves', '/api/labs/views',
            '/api/talk/mirror', '/api/tasks/auth', '/api/buildlog', '/api/knowledge/', '/api/shown/', '/api/questions/file/'}
-# What any device on the tailnet may read. A new route goes here or into PRIVATE: somebody decides who reads it.
+# What any device on the tailnet may read. A new route is private by itself; to open one it joins this list, and this
+# file waits for the owner in the merge gate.
 OPEN = {'/ca.crt', '/mcp', '/mcp/', '/outreach/doc', '/outreach/logo', '/api/outcomes', '/api/loose', '/api/team',
         '/api/team/icon', '/api/live', '/api/rank', '/api/ai', '/api/journey', '/api/journey/', '/api/endings',
         '/api/endings/missed', '/api/desk', '/api/desk/queue', '/api/meta', '/api/machines', '/api/backups', '/api/storage',
@@ -127,8 +128,12 @@ class PrivatePagesTest(LiveHub, unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_every_read_is_open_on_purpose_or_private(self):
-        self.assertEqual({*self.server.GET_ROUTES, *(p for p, _ in self.server.GET_PREFIXES)}, OPEN | PRIVATE - {
-            '/api/knowledge/overview'})
+        there = {*self.server.GET_ROUTES, *(p for p, _ in self.server.GET_PREFIXES)}
+        self.assertEqual((OPEN | PRIVATE - {'/api/knowledge/overview'}) - there, set())
+        for path in there - OPEN - PRIVATE:  # new: nobody listed it, so it must refuse strangers
+            for who in STRANGERS:
+                with self.subTest(path, who=who):
+                    self.assertEqual(self.call(path, headers=who)[0], 401)
 
     def test_only_he_and_the_token_read_the_private_ones(self):
         for path in PRIVATE:

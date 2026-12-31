@@ -42,7 +42,10 @@ Open http://127.0.0.1:4829/tasks and http://127.0.0.1:4829/decisions.
 
 ```sh
 scripts/check                       # everything below, in order; red = not done
-scripts/check --fast                # all but the test suite (~20 s instead of ~3 min)
+scripts/check --fast                # all but the tests and the page checks; seconds on files that passed it last
+scripts/check --tests               # the tests, coverage and fail-first alone; --layout: the page checks alone
+python3 scripts/run_tests.py        # only the tests, on every core (TEST_JOBS=2 on a busy box)
+python3 -m unittest tests.test_week # one area, while you work on it
 git config core.hooksPath .githooks # once per clone: every push runs `scripts/check --fast` first
 ```
 
@@ -55,7 +58,7 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Type errors | `scripts/scores.py types`: pyright, basic mode (`pyrightconfig.json`) | errors counted per area (hub, collector, client, scripts) in `quality-baseline.json` `at_most`, may only go down; a count below its baseline fails too until `scripts/scores.py types --update` is committed (slack hides the next error); a new module starts with `# pyright: strict` |
 | Copy-paste | `jscpd` (`.jscpd.json`) | under 1% duplicated lines (0.27% on 2026-11-24) |
 | Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record; on a PR the line must stand in the description too, the only text the squash commit keeps |
-| Tests and coverage | `coverage run -m unittest discover -s tests` (`.coveragerc`, pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
+| Tests and coverage | `scripts/run_tests.py --coverage`: every test `unittest discover -s tests` finds, handed to one process per core a dozen at a time; red when fewer ran than it found; a class held to a tight time limit says `run_alone` and runs after the rest; it names the slowest classes (`.coveragerc`, coverage pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
 | Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
 
 ### What a good test is
@@ -111,8 +114,12 @@ node ts/apps/api/build.mjs && node ts/apps/api/bundle/server.js   # http://127.0
 
 `scripts/check` runs `scripts/check-ts --fast` locally; CI runs it as its own job.
 
-CI runs the same `scripts/check` on every push and pull request (`.github/workflows/ci.yml`); Dependabot keeps
-the Actions current.
+CI runs the same `scripts/check` once per push to a pull request and once per merge into `main`
+(`.github/workflows/ci.yml`), its three parts (`--fast`, `--tests`, `--layout`) side by side; the job named `check (...)`
+is the one the ruleset requires and is green only when all three are. Nothing is picked by what a change touched: every
+change gets every check. A page is drawn once it has asked for nothing for half a second (`quiet()`,
+`scripts/browser.mjs`); one that never goes quiet costs 20 s a look and prints a `note:`. Dependabot keeps the Actions
+current.
 
 ### AI UI review: the bugs no rule names yet (task 1998)
 
@@ -927,11 +934,15 @@ Loose ends, every run, quietly (a task note, no push):
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
-  (all of `client/` but `cards-check`; `hub/server.py` and `hub/questions.py`, whose
-  tables decide who may read or write and what counts as his yes), money, the nav and `web/tokens.css` (every page looks
-  different), every file `scripts/check` counts as check
+  (all of `client/` but `cards-check` and `endings-backstop`; `hub/questions.py`, whose tables decide what
+  counts as his yes), money, every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
-  `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
+  `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too. Widened 2026-12-31 (his words: he
+  merges by hand only what is really dangerous): up to 3000 lines (the `PR size` check warns over 400), the nav, the look, the
+  example settings and `hub/server.py` land alone. Who gets into the hub is held by `tests/test_access.py` instead: it asks the
+  running server every route without a login and with an agent's token and compares with `tests/access.json`; both are denied,
+  so opening a route to the network, or an owner-only action to agents, waits for him. The fresh reviewer reads a diff over
+  60,000 characters whole, in up to 8 parts side by side (`parts_of` in `client/agentrun.py`); every part must pass.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the

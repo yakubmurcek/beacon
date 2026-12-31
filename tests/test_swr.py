@@ -10,6 +10,8 @@ from swr import SWR  # noqa: E402
 
 
 class SWRTest(unittest.TestCase):
+    run_alone = True  # half-second limits (scripts/run_tests.py)
+
     def test_fresh_is_served_without_a_rebuild(self):
         c, calls = SWR(), []
         build = lambda: calls.append(1) or len(calls)  # noqa: E731

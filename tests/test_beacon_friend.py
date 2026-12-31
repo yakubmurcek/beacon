@@ -118,7 +118,7 @@ class EndToEnd(unittest.TestCase):
         self.env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home),
                     'BEACON_FRIEND_HOME': str(home / 'bf'), 'BEACON_FRIEND_SETTINGS': str(self.settings)}
         self.server = http.server.HTTPServer(('127.0.0.1', 0), Sink)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.url = f'http://127.0.0.1:{self.server.server_port}/friend'
         Sink.got = []
 

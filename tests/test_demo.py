@@ -136,8 +136,10 @@ class TestThrowawayHub(unittest.TestCase):
                       'OUTREACH_LOGOS', 'LOGINS_DIR', 'BRAIN_DIR', 'CORPUS_DIR', 'CORPUS_DB', 'GBRAIN_BIN', 'BEACON_CONFIG'):
                 self.assertTrue(env[k].startswith(tmp), k)
             with open(env['BEACON_CONFIG'], encoding='utf-8') as f:
-                for key, path in json.load(f)['paths'].items():
-                    self.assertTrue(path.startswith(tmp), key)
+                config = json.load(f)
+            for key, path in config['paths'].items():
+                self.assertTrue(path.startswith(tmp), key)
+            self.assertNotIn('node_exporter', json.dumps(config['machines']))  # /machines would ask that address
             log, end = os.path.join(tmp, STUB_LOG), time.time() + 15
             while time.time() < end and not os.path.exists(log):  # the sign-in watch's ssh, at start
                 time.sleep(0.2)
