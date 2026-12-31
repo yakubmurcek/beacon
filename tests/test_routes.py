@@ -13,6 +13,8 @@ class Stub:
     def __getattr__(self, name):
         if name == 'health':
             return {}
+        if name == 'code':  # machines.code is an object of its own (hub/freshness.py Running)
+            return Stub()
         if name == 'image':
             return lambda handler, *a: handler.send_json(200, {})
         if name in ('missed', 'feed', 'list', 'weekly', 'decided', 'views'):
