@@ -1865,6 +1865,13 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def open_map():
+    """The Beacon map (task 2497), its data feeds kept half a minute: they read every page and agent file."""
+    found = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)
+    found.cached = lambda build: CACHE.get('feeds', build, fresh=30, stale=300)
+    return found
+
+
 def open_events(folder):
     """The scout's runs and the trips to its events: one folder, one map of towns."""
     trips = Trips(folder)
@@ -1895,9 +1902,7 @@ def main():
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
-    Handler.featuremap = FeatureMap(  # the Beacon map (task 2497)
-        Handler.store, Handler.machines, Handler.loose, Handler.ux,
-        cached=lambda build: CACHE.get('feeds', build, fresh=30, stale=300))
+    Handler.featuremap = open_map()
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,

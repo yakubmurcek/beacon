@@ -531,9 +531,9 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
 
 class FeatureMap:
     def __init__(self, store: Any, machines: Any = None, loose: Any = None, ux: Any = None,
-                 units: Callable[[], str] = units_dir, path: str = FEATURES,
-                 cached: Callable[[Callable[[], list[Obj]]], list[Obj]] = lambda build: build()):
-        self.cached = cached  # keeps the feeds a while: they read every page and agent file (hub/server.py)
+                 units: Callable[[], str] = units_dir, path: str = FEATURES):
+        # keeps the feeds a while on the hub (server.py open_map): they read every page and agent file
+        self.cached: Callable[[Callable[[], list[Obj]]], list[Obj]] = lambda build: build()
         self.store, self.machines, self.loose, self.ux = store, machines, loose, ux
         self.units, self.path = units, path
         self.registry: Any = Registry()  # the owner's workflow registry (hub/flows.py); tests swap it

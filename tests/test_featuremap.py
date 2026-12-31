@@ -519,7 +519,8 @@ class View(unittest.TestCase):
         def cached(build):
             kept[:] = kept or [build()]
             return kept[0]
-        m = featuremap.FeatureMap(Store(), units=lambda: '', cached=cached)
+        m = featuremap.FeatureMap(Store(), units=lambda: '')
+        m.cached = cached
         first = m.view()['feeds']
         with mock.patch.object(featuremap, 'page_texts', side_effect=AssertionError('read again')):
             self.assertEqual(m.view()['feeds'], first)
