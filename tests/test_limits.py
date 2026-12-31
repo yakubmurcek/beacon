@@ -55,6 +55,10 @@ class Limits(unittest.TestCase):
         self.assertEqual(quiet['state'], 'closed')
         self.assertEqual(by_id(at(12))['agent-quiet']['state'], 'open')
 
+    def test_the_event_rides_show_the_planners_cap(self):
+        cap = limits.constants(limits.TRIPS)['DAILY']
+        self.assertIn(f'At most {cap} questions a day', by_id(at(12))['event-rides']['rule'])
+
     def test_the_job_scout_shows_its_nightly_caps(self):
         scout = by_id(at(12))['job-scout']
         self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
