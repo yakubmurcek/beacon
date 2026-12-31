@@ -123,8 +123,23 @@ say(out);
 await open('?state=works&segment=all');
 const all = rows();
 tap('dim:state');
-say([all, rows(), location.search]);
-"""), ['abcdef', 'abc', '?firm=a'])
+const back = rows();
+tap('kind:look'); tap('tab:map'); tap('place:South'); tap('dim:district');                                    // a kind picked by hand stays
+say([all, back, rows(), location.search]);
+"""), ['abcdef', 'abc', 'd', '?segment=look&tab=map'])
+
+    def test_a_picked_firm_stays_picked_on_the_other_tabs(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('');
+tap('tab:map');
+const own = location.search;                                                                 // opened by itself: not picked
+tap('tab:firm');
+document.getElementById('list').querySelectorAll('.mk-row')[1].on.click({ preventDefault() {} });
+tap('tab:map'); const there = location.search;
+tap('tab:firm'); const back = location.search;
+tap('tab:map'); tap('place:North');                                                          // b is in the South
+say([own, there, back, location.search]);
+"""), ['?tab=map', '?tab=map&firm=b', '?firm=b', '?district=North&tab=map'])
 
     def test_another_city_opens_on_the_tab_that_shows(self):
         self.assertEqual(self.run_js(self.CITY + """
