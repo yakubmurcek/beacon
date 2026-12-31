@@ -395,6 +395,8 @@ class Http(unittest.TestCase):
         status, log = self.get(f"/api/job-runs/log?job=copy&id={got['runs'][0]['id']}", 'test-token')
         self.assertEqual((status, log['lines'], log['cut']), (200, ['private words'], False))
         self.assertAlmostEqual(log['read'], time.time(), delta=60)  # when it came, not when the run began (at)
+        for unit, n in (('copy', 1), ('copy-check', 0)):  # one job asked about: never its sibling's runs
+            self.assertEqual(len(self.get(f'/api/job-runs?job=copy&machine=box&unit={unit}', 'test-token')[1]['runs']), n)
         self.assertEqual(self.get('/api/job-runs?job=nope', 'test-token')[0], 404)
         self.assertEqual(self.get('/api/job-runs/log?job=copy&id=nope', 'test-token')[0], 404)
 

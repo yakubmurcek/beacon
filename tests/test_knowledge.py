@@ -83,6 +83,9 @@ class Fixture:
         brain = os.path.join(self.ktmp.name, 'brain')
         notes = {
             'index.md': '# map\n- [[decisions]] — key choices and the *why*.\n',
+            'maps/net.md': '# Net\n\n> About.\n\n- [Hub](../knowledge/reference/hub/hub.md) — every network box.\n',
+            'knowledge/reference/hub/hub.md': '# Hub\n\nFirst paragraph.\n',
+            'knowledge/reference/hub/README.md': 'Moved to [hub.md](hub.md): old links.\n',
             'knowledge/decisions.md': '# Decisions\n\nWe chose the [[router-guide|router guide]].\n',
             'knowledge/reference/net/router-guide.md': '---\ntitle: Router guide\n---\n# Router guide\n\nHow the router works.\n',
             'knowledge/feedback/short-replies.md': '# Short replies\n\nKeep replies short, see [[nowhere]] and `[[not-a-link]]`.\n',
@@ -148,6 +151,8 @@ class KnowledgeTest(Fixture, unittest.TestCase):
     def test_notes_are_cards_with_index_lines_and_no_archive(self):
         notes = {n['path']: n for n in self.k.notes()}
         self.assertNotIn('knowledge/archive/old.md', notes)
+        self.assertEqual(notes['knowledge/reference/hub/hub.md']['blurb'], 'every network box.')  # from its topic map
+        self.assertNotIn('knowledge/reference/hub/README.md', notes)  # a pointer is not a note
         self.assertEqual(notes['knowledge/decisions.md']['blurb'], 'key choices and the why.')
         self.assertEqual(notes['knowledge/reference/net/router-guide.md']['section'], 'reference')
         self.assertEqual(notes['knowledge/feedback/short-replies.md']['section'], 'feedback')

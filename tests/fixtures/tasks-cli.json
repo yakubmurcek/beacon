@@ -688,7 +688,7 @@
     true
    ]
   ],
-  "stdout": "{\n \"id\": 41,\n \"question\": \"Which name?\",\n \"project\": \"beacon\",\n \"kind\": \"naming\",\n \"status\": \"open\",\n \"blocking\": false,\n \"default_answer\": \"Beacon\",\n \"answer\": null,\n \"task_id\": 7,\n \"see\": [],\n \"steps\": []\n}\n",
+  "stdout": "{\n \"id\": 41,\n \"question\": \"Which name?\",\n \"project\": \"beacon\",\n \"kind\": \"naming\",\n \"status\": \"open\",\n \"blocking\": false,\n \"default_answer\": \"Beacon\",\n \"answer\": null,\n \"task_id\": 7,\n \"see\": [],\n \"steps\": [],\n \"session_id\": \"Claude Code:abc12345-0000\"\n}\n",
   "exit": null
  },
  "ask other work": {
@@ -907,6 +907,11 @@
  "block": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/see",
     {
      "blocking": true
@@ -919,6 +924,11 @@
  },
  "see": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
    [
     "/api/questions/41/see",
     {
@@ -936,6 +946,11 @@
  },
  "steps": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
    [
     "/api/questions/41/see",
     {
@@ -996,7 +1011,7 @@
     false
    ]
   ],
-  "stdout": "[\n {\n  \"id\": 41,\n  \"question\": \"Which name?\",\n  \"project\": \"beacon\",\n  \"kind\": \"naming\",\n  \"status\": \"open\",\n  \"blocking\": false,\n  \"default_answer\": \"Beacon\",\n  \"answer\": null,\n  \"task_id\": 7,\n  \"see\": [],\n  \"steps\": []\n }\n]\n",
+  "stdout": "[\n {\n  \"id\": 41,\n  \"question\": \"Which name?\",\n  \"project\": \"beacon\",\n  \"kind\": \"naming\",\n  \"status\": \"open\",\n  \"blocking\": false,\n  \"default_answer\": \"Beacon\",\n  \"answer\": null,\n  \"task_id\": 7,\n  \"see\": [],\n  \"steps\": [],\n  \"session_id\": \"Claude Code:abc12345-0000\"\n }\n]\n",
   "exit": null
  },
  "questions kinds": {
@@ -1024,6 +1039,11 @@
  "answer": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/answer",
     {
      "answer": "Beacon",
@@ -1040,6 +1060,11 @@
  "withdraw": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/withdraw",
     {
      "note": "moot"
@@ -1050,8 +1075,142 @@
   "stdout": "?41  Which name?  [beacon]  naming  answered\n",
   "exit": null
  },
+ "answer not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "answer card with no session": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (no session is recorded for it): „Which name?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "answer wrong words": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (--about is not its question): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "answer part of the question": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (--about is not its question): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "answer theirs on purpose": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
+    "/api/questions/41/answer",
+    {
+     "answer": "Yes",
+     "standing": false
+    },
+    true
+   ]
+  ],
+  "stdout": "?41  Which name?  [beacon]  naming  answered: Yes\n",
+  "exit": null
+ },
+ "answer theirs as my chat": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. --chat is only for a card this session asked; without it his answer goes to the session that asked ?41"
+ },
+ "wait not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "see not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "block not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "steps not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
+ "withdraw not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing changed. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If you do mean THIS one, repeat its whole question: --about \"<question>\""
+ },
  "wait withdrawn": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
    [
     "/api/questions/41/waiting",
     {},
@@ -1069,6 +1228,11 @@
  "wait timeout": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1084,6 +1248,16 @@
  },
  "wait claimed": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
+    "/api/questions/42",
+    null,
+    false
+   ],
    [
     "/api/questions/41/waiting",
     {},
@@ -1118,6 +1292,11 @@
  "wait lost claim": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1146,6 +1325,16 @@
  "wait applied": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
+    "/api/questions/42",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1167,6 +1356,11 @@
  "wait handed earlier": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1182,6 +1376,11 @@
  },
  "wait hand off": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
    [
     "/api/questions/41/waiting",
     {},
@@ -1211,6 +1410,11 @@
  "wait unreachable": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1226,6 +1430,11 @@
  },
  "wait handoff fails": {
   "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
    [
     "/api/questions/41/waiting",
     {},
@@ -1367,6 +1576,11 @@
  "wait claim fails": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/waiting",
     {},
     true
@@ -1505,11 +1719,6 @@
  },
  "wait hub error": {
   "requests": [
-   [
-    "/api/questions/41/waiting",
-    {},
-    true
-   ],
    [
     "/api/questions/41",
     null,

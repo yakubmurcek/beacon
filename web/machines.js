@@ -18,12 +18,13 @@ const MACHINE_PREFIX = new RegExp(`^(${window.BEACON.machines.join('|')})\\b(:|$
 const REFRESH_MS = 30000;
 let data = snap.get('machines');
 let names = snap.get('names');
-let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read when its tab opens
+let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read with the map and its own tab
 
-/** The Storage tab's map: read once a page load (it changes by hand, not every 30 s). */
+/** The Storage tab's map: measured by hand, but with each disk's live room and whether it is plugged in (hub/storage.py).
+ * The same answer keeps the same object, so the tab keeps its open folds (storage-view.js). */
 async function loadStorage() {
-  if (storage && !storage.error) return;
-  storage = await api('/api/storage').catch((e) => ({ map: null, error: String(e.message || e) }));
+  const got = await api('/api/storage').catch((e) => (storage?.map ? storage : { map: null, error: String(e.message || e) }));
+  if (JSON.stringify(got) !== JSON.stringify(storage)) storage = got;
 }
 
 let backups = snap.get('backups');  // GET /api/backups: the verdict and one row per kind of data (hub/backups.py)  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
@@ -68,10 +69,10 @@ const LOGIN_ST = { out: 'bad', soon: 'warn', ok: 'ok', unknown: 'offline' };
 const LOGIN_DAYS = 30;  // a sign-in lasts about this long: the ring on its tile starts full (hub/logins.py)
 let autoLogin = null;  // the box a notice's link (#/login/<box>) already started
 
-/** When a sign-in ends, short: "24 d left", then the day and hour once it is near. */
+/** How long a sign-in still lasts, short: "24 d left", "9 h left" once it is near (the exact time is on hover). */
 function daysLeft(ts) {
-  const d = Math.floor((ts - now()) / DAY);
-  return d >= 3 ? `${d} d left` : d >= 0 ? `Ends ${date(ts, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Ended';
+  const left = ts - now();
+  return left >= 2 * DAY ? `${Math.floor(left / DAY)} d left` : left > 0 ? `${span(left)} left` : 'Ended';
 }
 
 function loginText(b, off) {
@@ -104,6 +105,9 @@ function loginWorking(b) {
   return ['starting', 'checking'].includes(b.flow?.state) || (b.flow?.state === 'waiting' && codeSent.has(b.machine));
 }
 
+/** A redraw while he types a sign-in code would take the field from under him. */
+const typingCode = () => !!document.activeElement?.classList.contains('login-code');
+
 async function pollLogins() {
   try {
     logins = await api('/api/logins');
@@ -114,7 +118,7 @@ async function pollLogins() {
     return;
   }
   for (const b of logins.boxes || []) if (b.flow?.state !== 'waiting') codeSent.delete(b.machine);
-  render();
+  if (!typingCode()) render();
   // the page asks again while the box works (getting the link, checking the code), not while he copies the code;
   // right after his code goes in the box still says 'waiting' for a moment, so that counts as working too
   if ((logins.boxes || []).some(loginWorking)) setTimeout(pollLogins, 1500);
@@ -151,7 +155,7 @@ function loginTile(b) {
   const again = st === 'ok';
   return h('li', { class: `lg st-${st}${flow ? ' open' : ''}`, id: `login-${b.machine}` },
     h('span', { class: 'lg-ring' }, ring(left), logo(osOf(m || {}), 15)),
-    h('span', { class: 'lg-txt' }, h('b', { translate: 'no', title: b.machine }, b.machine), h('small', {}, loginText(b, off))),
+    h('span', { class: 'lg-txt' }, h('b', { translate: 'no', title: b.machine }, b.machine), h('small', { title: b.ends_at ? `Ends ${date(b.ends_at, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : null }, loginText(b, off))),
     busy || (off && b.state === 'unknown') ? null : h('button', { type: 'button', class: `lg-btn tap${again ? ' quiet' : ' pri'}`, onclick: () => startLogin(b.machine),
       'aria-label': `Sign in again on ${b.machine}`, title: again ? 'Sign in again' : null }, again ? icon('sync', 14) : 'Sign in'),
     flow);
@@ -275,8 +279,15 @@ function uptimeStrip(list) {
         h('strong', { class: 'up-name', translate: 'no' }, m.machine),
         h('span', { class: 'up-bar', role: 'img', 'aria-label': `${m.machine}: ${u.uptime['30d']}% up` },
           u.days.map((d) => h('i', { class: `st-${dayState(d)}`, title: dayTitle(d) }))),
-        h('span', { class: `up-pct${u.down_now ? ' bad-t' : low ? ' warn-t' : ''}` }, u.down_now ? 'Down now' : `${u.uptime['30d']}%`));
-    }));
+        h('span', { class: `up-pct${u.down_now ? ' bad-t' : low ? ' warn-t' : ''}` }, u.down_now ? downWords(m) : `${u.uptime['30d']}%`));
+    }),
+    h('div', { class: 'up-row up-axis', 'aria-hidden': 'true' }, h('span'), h('span', {}, h('span', {}, '30 days ago'), h('span', {}, 'Today')), h('span')));
+}
+
+/** "Down 19 d" for a watched box that does not answer, or "Down now" when nothing says since when. @param {any} m */
+function downWords(m) {
+  const seen = (m.tailscale?.last_seen > 0 && m.tailscale.last_seen) || m.seen_at;
+  return seen && !m.online ? `Down ${span(now() - seen)}` : 'Down now';
 }
 
 // When each job may act and how much (merge hours, daily caps, quiet hours), read live from the job's own files
@@ -436,6 +447,21 @@ function viewFor(r, list) {
   return (views[r.view] || (() => overview(list)))();
 }
 
+/** Fills the view. A refresh (`keep`) must not throw a keyboard back to the top: the same control gets the focus again. */
+function redraw(view, parts, keep) {
+  const controls = () => /** @type {NodeListOf<HTMLElement>} */ (view.querySelectorAll('button, a, summary'));
+  const held = keep ? [...controls()].indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1;
+  view.replaceChildren(...parts);
+  if (held >= 0) controls()[held]?.focus({ preventScroll: true });
+}
+
+/** A tab's count, with what it counts on hover and for a screen reader. @param {string} id @param {number} n @param {string} what */
+function count(id, n, what) {
+  const el = $(id);
+  el.textContent = n ? String(n) : '';
+  el.title = n ? `${n} ${what}` : '';
+}
+
 function render(scroll) {
   const r = route();
   for (const a of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#tabs a'))) a.classList.toggle('on', a.dataset.view === r.view);
@@ -450,17 +476,17 @@ function render(scroll) {
   if (!data) return;
   const list = data.machines || [];
   const bad = broken(...list).length;
-  $('bad-count').textContent = bad ? String(bad) : '';
+  count('bad-count', bad, bad === 1 ? 'job is failing' : 'jobs are failing');
   const flagged = names?.flags ? names.flags.filter((f) => !f.decided).length : 0;
-  $('names-count').textContent = flagged ? String(flagged) : '';
+  count('names-count', flagged, flagged === 1 ? 'name to check' : 'names to check');
   const toCheck = backupsToCheck();
-  $('backups-count').textContent = toCheck ? String(toCheck) : '';
+  count('backups-count', toCheck, toCheck === 1 ? 'backup to check' : 'backups to check');
   const parts = [viewFor(r, list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
     while (parts[0].nextSibling) parts[0].nextSibling.remove();
     view.append(...parts.slice(1));
-  } else view.replaceChildren(...parts);
+  } else redraw(view, parts, !scroll);
   if (scroll) jumpTo(r);
 }
 
@@ -493,9 +519,8 @@ async function load() {
   } catch (e) {
     showError(e);
   }
-  const typing = document.activeElement?.classList.contains('login-code');
-  if (!typing) render(!scrolled);
-  scrolled = true;
+  if (!typingCode()) render(!scrolled);
+  if (data) scrolled = true;  // the hub was down: the link still has to open its machine once it answers
 }
 
 if (data) data.fetchedAt = data.fetchedAt || Date.now() / 1000;
@@ -512,6 +537,3 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => render(), 150);
 });
 $('search').addEventListener('input', (e) => { query = /** @type {HTMLInputElement} */ (e.target).value.trim().toLowerCase(); render(); });
-document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && document.activeElement !== $('search')) { e.preventDefault(); $('search').focus(); }
-});

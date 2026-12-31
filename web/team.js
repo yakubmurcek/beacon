@@ -1,7 +1,7 @@
 // Team: what each project's AI team is doing right now, in at most five plain words, the answer you'd give your manager
 // at the coffee machine ("Animating the paywall"; his spec 2026-11-22 and 2026-12-14). Its sessions sit folded under
 // the line as dots, one per helper (his note 2026-12-14: "much less detailed, just dots"); a tap lists them.
-// Results and Working now lead; Your asks sits under them, short.
+// Results and Projects now lead; Your asks sits under them, short.
 // Projects untouched this week have no card and no line (his note 2026-12-15: the Resting line was useless).
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
@@ -44,8 +44,17 @@ function ageLine(c) {
   if (bad.length) return { warn: true, text: bad.map((p) => `${p.short || p.label}: ${p.age}`).join(' · ') };
   const held = c.parts.filter((p) => p.ok && p.counted === false && p.value).map((p) => `${p.short || p.label} not cashable yet`);
   const late = c.parts.filter((p) => p.state === 'late' || /^(through|counted)/.test(p.age)).map((p) => p.age);
-  const text = [...held, ...new Set(late)];
-  return { warn: false, text: text.length ? text.join(' · ') : 'up to date' };
+  // a current number needs no line: only what is late or held back is worth reading
+  return { warn: false, text: [...held, ...oneRange([...new Set(late)])].join(' · ') };
+}
+
+// Two sources a day apart read as one range: "through 21 Dec · through 22 Dec" -> "through 21–22 Dec".
+function oneRange(ages) {
+  const days = ages.map((a) => /^through (\d{1,2}) ([A-Z][a-z]{2})$/.exec(a));
+  if (ages.length < 2 || days.some((d) => !d) || new Set(days.map((d) => d?.[2])).size > 1) return ages;
+  const n = days.map((d) => Number(d?.[1]));
+  if (Math.max(...n) - Math.min(...n) > 1) return ages;  // further apart it would hide that one source is behind
+  return [`through ${Math.min(...n)}–${Math.max(...n)} ${days[0]?.[2]}`];
 }
 
 // A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
@@ -67,7 +76,7 @@ function cardAge(c, st) {
 function partsLine(c, st, parts) {
   if (st) return st.parts.join(' · ');
   if (parts.length) return parts.join(' · ');
-  if (c.value != null) return 'none yet';
+  if (c.value != null) return '';  // the 0 above already says none
   return c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet';
 }
 
@@ -75,6 +84,7 @@ function card(c) {
   const parts = c.parts.filter((p) => p.ok && p.value && p.counted !== false).map((p) => `${p.short || p.label} ${num(p.value, p.unit)}`);
   const st = stand(c);
   const age = cardAge(c, st);
+  const under = partsLine(c, st, parts);
   const isOpen = open === c.key;
   let bar = null;
   if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
@@ -88,8 +98,8 @@ function card(c) {
     h('span', { class: 'res-label' }, h('i', { 'aria-hidden': 'true' }, c.icon), c.label),
     h('span', { class: 'res-num' + (c.value == null ? ' none' : '') + (st ? ' old' : '') }, num(st ? st.value : c.value, c.unit)),
     bar,
-    h('span', { class: 'res-parts' }, partsLine(c, st, parts)),
-    h('span', { class: 'res-age' + (age.warn ? ' warn' : '') }, age.text));
+    under ? h('span', { class: 'res-parts' }, under) : null,
+    age.text ? h('span', { class: 'res-age' + (age.warn ? ' warn' : '') }, age.text) : null);
 }
 
 function detail(c) {
@@ -185,8 +195,10 @@ function askLink(p) {
   if (!p.asks_n) return null;
   const q = p.asks[0];
   return h('div', { class: 'ask-row' },
-    h('a', { class: 'ask-btn', href: `/decisions#/q/${q.id}` }, h('span', null, q.question), h('b', { 'aria-hidden': 'true' }, '→')),
-    p.asks_n > 1 ? h('a', { class: 'ask-rest', href: '/decisions' }, `+${p.asks_n - 1} more`) : null);
+    h('a', { class: 'ask-btn', href: `/decisions#/q/${q.id}`, title: q.question }, h('span', null, q.question), h('b', { 'aria-hidden': 'true' }, '→')),
+    // the rest of this project's questions; the tools card holds several projects' questions, so it opens the whole deck
+    p.asks_n > 1 ? h('a', { class: 'ask-rest', href: p.asks_project ? `/decisions?project=${encodeURIComponent(p.asks_project)}` : '/decisions' },
+      `${p.asks_n - 1} more ${p.asks_n === 2 ? 'question' : 'questions'}`) : null);
 }
 
 // The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
@@ -204,10 +216,11 @@ function node(p) {
   // no line until the team's words are in: a filler like "On the next step" said nothing (his "???" 2026-12-15);
   // the glowing icon and green dot already say it works
   const line = p.doing || null;
-  return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
+  return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`,
+    style: `--c:${c};--dots:${Math.min(ss.length, DOTS_ROW)}` },
     h('div', { class: 'node-top' },
       face(p, k),
-      h('div', { class: 'id' }, h('h2', null, p.name), facts(p))),
+      h('div', { class: 'id' }, h('h3', null, p.name), facts(p))),
     line ? h('p', { class: 'doing' }, line) : null,
     askLink(p),
     // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
@@ -216,6 +229,16 @@ function node(p) {
         h('span', { class: 'dots', 'aria-hidden': 'true' }, ss.map((x) => h('i', { class: x.working ? 'live' : null })))),
       h('ul', { class: 'sessions' }, ss.map(session)),
       p.jobs && p.jobs.length ? job(p.jobs[0]) : null) : null);
+}
+
+const DOTS_ROW = 7;  // helpers' dots per row in a card's corner (team.css --dots)
+
+// How the projects below stand, in words: the heading said "Live" (which on a card means published) while most cards
+// waited for him.
+function standing(real) {
+  const n = (state) => real.filter((p) => (p.state || (p.working ? 'working' : 'quiet')) === state).length;
+  return h('p', { class: 'standing' }, [['working', 'working', 'good'], ['you', 'waiting for you', 'warn'], ['quiet', 'resting', 'dim']]
+    .filter(([state]) => n(state)).map(([state, word, tone]) => h('span', { class: `st-${tone}` }, h('i', { 'aria-hidden': 'true' }), h('b', null, String(n(state))), ` ${word}`)));
 }
 
 function render() {
@@ -227,9 +250,8 @@ function render() {
 
   $('view').replaceChildren(
     h('section', { class: 'results', id: 'results', 'aria-label': 'Results' }),
-    h('section', { class: 'studio', 'aria-label': 'Working now' },
-      h('div', { class: 'res-top' }, h('h1', null, 'Working now'),
-        real.some((p) => p.busy) ? h('span', { class: 'on-air' }, h('i'), 'Live') : null),
+    h('section', { class: 'studio', 'aria-label': 'Projects now' },
+      h('div', { class: 'res-top' }, h('h2', null, 'Projects now'), real.length ? standing(real) : null),
       h('div', { class: 'crew' }, real.map(node)),
       real.length ? null : h('p', { class: 'quiet' }, '☕ Quiet right now: no helper at work'),
       guessLine(data.guesses)));

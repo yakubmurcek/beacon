@@ -31,11 +31,13 @@ from clients import Clients
 from eventscout import EventScout
 from featuremap import FeatureMap
 from journey import Journey
+from marketmap import MarketMap
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME, local
 from steamhits import SteamHits
 from storage import Storage
 from store import LAYER_FIELDS
+from today import Today
 from ux import Ux
 from xfeed import XFeed
 
@@ -115,7 +117,9 @@ class Labs:
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
         self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
+        self.today: Today | None = None  # hub/today.py, set by the server: its my_day source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
+        self.market: MarketMap | None = None  # hub/marketmap.py, set by the server: its market source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -235,6 +239,9 @@ class Labs:
 
     def networking_events(self):
         return self.eventscout.items() if self.eventscout else {'kind': 'items', 'items': [], 'count': 0}
+
+    def market_map(self):
+        return self.market.items() if self.market else {'kind': 'items', 'items': [], 'count': 0}
 
     def x_feed(self):
         return self.xfeed.items()
@@ -381,6 +388,10 @@ class Labs:
         'client_apps': ('the apps his clients pay for: up or down, uptime over 30 days, how often each was used and when last '
                         '(good = up, warn = one part needs a look or not checked, bad = down)',
                         lambda s, d: s.clients.labs()),
+        'my_day': ('his own pillars (what he wants every day to serve: training, posture, selling, food, '
+                   'a small share of tech): done or not today, days done of the last 7, '
+                   'and the share of his hours a capped one takes',
+                   lambda s, d: s.today.labs() if s.today else {'kind': 'items', 'count': 0, 'items': []}),
         'agent_journeys': ('the last tasks his agents finished, each from his ask to live: minutes the AI worked, minutes it '
                            'waited for him, and in all. Bind a list card with "limit":8',
                            lambda s, d: Journey(s.store, s.tasks, s.questions).labs()),
@@ -415,6 +426,9 @@ class Labs:
         'networking_events': ('in-person networking events of the next six weeks from the weekly scout, best first: each scored '
                               '1-10 for finding clients and for finding a job, by who is in the room; good = 6+, worth going',
                               lambda s, d: s.networking_events()),
+        'market': ('who in one city could want a new website: the firms to approach first (count = all of them), '
+                   'how many sites are AI-built, and the best niches with money and need 0-100; the whole map is on /market',
+                   lambda s, d: s.market_map()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
         # His game's playtests: strangers who opted in to send their runs (counts only, never who played).
         'playtests': ('his game\'s playtests, last 30 days: runs, how many finished the demo (finish_rate_pct), '

@@ -2,10 +2,10 @@
 import { $, date, dayLong, dayShort, h, s, usd } from './shared.js';
 import { pname } from './names.js';
 import { markOn } from './usage-header.js';
-import { go, spanDays, state } from './usage-state.js';
+import { go, openDays, spanDays, state } from './usage-state.js';
 import { costText } from './usage-tables.js';
 import { FLAT, hideTip, moveTip, roving, showTip, tipRow } from './usage-timeline.js';
-import { cap, CLICK, count, fmtMin, fmtShare, fmtTok, niceHours, niceMax, projectColor, slotColor, sum, svgText, weekday, WEEKDAY_NAMES, WEEKDAYS } from './usage-util.js';
+import { cap, CLICK, count, fmtMin, fmtShare, fmtTok, niceHours, niceMax, onPress, projectColor, slotColor, sum, svgText, weekday, WEEKDAY_NAMES, WEEKDAYS } from './usage-util.js';
 
 // Both metrics stack by project: the question is where the money and the time went.
 // (By model family it was one color: Opus is nearly all of the value.)
@@ -118,7 +118,7 @@ export function renderTrend(d) {
     $('trend-note').textContent = '';
     return;
   }
-  if (state.trend === 'cost' && !buckets.some((x) => x.cost) && d.totals.unpriced_calls) {
+  if (!autonomy && state.trend === 'cost' && !buckets.some((x) => x.cost) && d.totals.unpriced_calls) {
     $('trend').replaceChildren(h('p', { class: 'empty' }, 'No priced calls in this view: these agents log no cost and their models have no verified price. Switch to Active time.'));
     $('trend-legend').replaceChildren();
     $('trend-note').textContent = '';
@@ -183,14 +183,14 @@ function stackedColumns(el, days, { series, fmt, axis = fmt, nice = niceMax, tot
       h('div', { class: 'muted', style: 'margin-top:4px' },
         day.month ? count(day.prompts, 'prompt') : `${count(day.sessions, 'session')} · ${count(day.prompts, 'prompt')}`),
     ];
-    const open = () => go(day.month ? { view: '30', date: day.last } : { view: 'day', date: day.date });
+    const open = () => (day.month ? openDays(day.date, day.last) : openDays(day.date, day.date));
     svg.append(s('rect', {
       class: 'hit', x: padL + i * slot, y: padT, width: slot, height: plotH, tabindex: 0,
       role: 'button', 'aria-label': `${when}: ${totalText(i)} ${totalLabel}`,
       onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip,
       onfocus: (e) => showTip(e, tip()), onblur: hideTip,
       onclick: () => { hideTip(); open(); },
-      onkeydown: (e) => { if (e.key === 'Enter') open(); },
+      onkeydown: onPress(open),
     }));
   });
   // Drag across columns to open exactly that stretch of days.
@@ -215,9 +215,7 @@ function stackedColumns(el, days, { series, fmt, axis = fmt, nice = niceMax, tot
     brush.style.display = 'none';
     if (!moved || a === b) return;
     addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); }, { capture: true, once: true });
-    const first = days[a].date, lastDay = days[b].month ? days[b].last : days[b].date;
-    const n = Math.round((Date.parse(lastDay + 'T12:00:00Z') - Date.parse(first + 'T12:00:00Z')) / 86400000) + 1;
-    go(n === 1 ? { view: 'day', date: lastDay } : { view: String(Math.min(731, n)), date: lastDay });
+    openDays(days[a].date, days[b].month ? days[b].last : days[b].date);
   };
   svg.addEventListener('pointerup', finish);
   svg.addEventListener('pointerleave', (e) => { if (from != null && moved) finish(e); });
@@ -280,7 +278,7 @@ export function renderCalendar(d) {
       onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip,
       onfocus: (e) => showTip(e, tip()), onblur: hideTip,
       onclick: () => { hideTip(); go({ view: 'day', date: day.date }); },
-      onkeydown: (e) => { if (e.key === 'Enter') go({ view: 'day', date: day.date }); },
+      onkeydown: onPress(() => go({ view: 'day', date: day.date })),
     }));
   });
   $('calendar').replaceChildren(svg);

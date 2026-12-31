@@ -519,8 +519,10 @@ def origin(task, own=()):
         if sid in own:
             continue
         try:
-            s = cli.call('/api/session?session=' + urllib.parse.quote(sid), auth=False)
-        except (SystemExit, Exception):  # not in the hub, or the hub didn't answer: work without it
+            s = cli.call('/api/session?session=' + urllib.parse.quote(sid))  # his words: the hub wants the token
+        except (SystemExit, Exception) as e:  # not in the hub, refused or no answer: work without it, but say so
+            if 'no such' not in str(e):  # a session the hub never saw is no news
+                print(f'task-agent: what he typed in {sid} not read ({e})', file=sys.stderr)
             continue
         said = [t['text'].strip() for t in s.get('turns') or []
                 if t.get('text') and not t['text'].startswith(SCHEDULED) and not t['text'].startswith(SELF)]
@@ -2720,7 +2722,10 @@ READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.
 MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
                 'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
                 'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
-                'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
+                'rewrites stored data or shortens how long it is kept, money, or sends anything to other people, or '
+                'lets anyone see personal data they could not see before, or opens something to strangers for the first '
+                'time, or is a big visible change (how a whole page or the whole app looks or works) that the task does '
+                'not say the owner asked for; or when '
                 'it does more or less than the task asks; or when a behaviour change comes with no test that fails '
                 'without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy of an '
                 'existing test), or it adds far more tests than the change needs.')
@@ -3475,7 +3480,7 @@ def plain_title(pr):
 
 
 def merge_round(rules, env, path, log, today):
-    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
+    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '100', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
     held, waiting = [], {}
     for pr in sorted(prs, key=lambda p: p['createdAt']):
@@ -3581,7 +3586,7 @@ def automerge_dry(rules_file=None):
         if not rules:
             print(f'{slug}: no rules on its default branch')
             continue
-        for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '50', '--json', PR_FIELDS],
+        for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '100', '--json', PR_FIELDS],
                                  env) or [], key=lambda p: p['createdAt']):
             if is_dependabot(pr):
                 why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)

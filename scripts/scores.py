@@ -31,6 +31,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
+from ratchet import read_baseline
+
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "quality-baseline.json"
 # The areas a score is kept for. client/ holds extensionless Python CLIs, so its files are listed one by one.
@@ -58,7 +60,7 @@ Baseline = dict[str, dict[str, float]]
 
 
 def load() -> Baseline:
-    return cast("Baseline", json.loads(BASELINE.read_text()))
+    return cast("Baseline", read_baseline(BASELINE.read_text()))
 
 
 def save(data: Baseline) -> None:

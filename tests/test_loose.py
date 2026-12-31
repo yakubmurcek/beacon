@@ -106,6 +106,16 @@ class LooseTest(unittest.TestCase):
         self.assertEqual(got['status'], 'done')
         self.assertNotIn(HOLD_TAG, got['tags'])
 
+    def test_a_merge_with_another_pr_still_open_never_says_done(self):
+        tid, url, lo, gh = self.held_task()
+        self.tasks.update(tid, {'status': 'done'})
+        gh.nodes, gh.states = [node('beacon', 8, body=f'Task #{tid}: part two')], {url: 'MERGED'}
+        self.tasks.comment(tid, f'Part two: {GH}/beacon/pull/8', author='agent')
+        lo.refresh()
+        got = self.tasks.get(tid)
+        self.assertEqual(got['status'], 'doing')
+        self.assertFalse([c['text'] for c in got['comments'] if c['text'].startswith('✅')])
+
     def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list_without_the_tag(self):
         tid, url, lo, gh = self.held_task()
         self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'doing')

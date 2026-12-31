@@ -127,6 +127,7 @@
   .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
   /* no group row: the page's tools take the second row, so the search pill keeps its place on the first */
   .top .top-row:not(:has(.sys)) > .tools { order: 10; flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
+  .top .sys:has(a:nth-child(7)) a { padding: 0 var(--sp-2); }
 }
 
 /* the narrowest of them: a main tab with six pages still has the search button on the logo's line */
@@ -134,6 +135,7 @@
   .top .top-row { --top-gap: var(--sp-2); }
   .apps .app { padding: 0 6px; }
   .top .sys a { padding: 0 6px; }
+  .top .sys:has(a:nth-child(7)) a { padding: 0 3px; font-size: var(--fs-sm); }  /* seven pages still fit the logo's row */
 }
 
 @media (max-width: 900px) {
@@ -144,6 +146,7 @@
   .top .top-row { position: relative; }
   .top .sys { flex: 1 1 0; min-width: 0; }
   .top .sys a { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); }
+  .top .sys:has(a:nth-child(7)) a { padding: 0 2px; font-size: var(--fs-sm); }  /* seven pages on one phone row: smaller, never touching */
   .top .tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent 0, black 24px); }
   .top .tabs::-webkit-scrollbar { display: none; }
   .top .tools { order: 10; flex: 1 1 100%; margin-left: 0; height: 36px; }
@@ -168,6 +171,10 @@
   .apps .badge { position: absolute; top: 2px; left: calc(50% + 6px); }
   body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
   .toast { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
+}
+
+@media (max-width: 480px) {
+  .top .sys a .count { display: none; }  /* six Business pages in one row: their names ran into each other */
 }
 
 /* links between the pages: a session's tasks and decisions, a decision's task and session */

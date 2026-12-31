@@ -11,7 +11,9 @@ export function pname(p) {
   if (PROJECT_NAMES[p]) return PROJECT_NAMES[p];
   if (/^\d+$/.test(p)) return `Run ${p}`;
   if (/^(local_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p)) return 'No project';  // a session's id, not a name
-  const words = p.replace(/[-_]+/g, ' ').trim().split(/\s+/).map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w));
+  const run = p.match(/^task-(\d{1,6})-\d{9,}$/);  // the folder one task run worked in: the task, without the run's time stamp
+  if (run) return `Task ${run[1]}`;
+  const words = p.replace(/^\.+(?=.)/, '').replace(/[-_]+/g, ' ').trim().split(/\s+/).map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w));
   return words.join(' ').replace(/^./, (c) => c.toUpperCase());
 }
 export const initials = (p) => { const w = pname(p).replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
@@ -46,18 +48,27 @@ const PICKED = new Set(Object.values(PROJECT_COLORS).filter((c) => PALETTE.inclu
 /**
  * @param {string | null | undefined} p
  * @param {Record<string, number>} [slotOf] the palette slots to use (Usage passes its own); else the ones read here
+ * @param {Record<string, number>} [held] the slots the hub gave out, the same on every page
  * @returns {string} a CSS colour, e.g. `var(--yellow)`
  */
-export function projectColor(p, slotOf = slots) {
+export function projectColor(p, slotOf = slots, held = slots) {
   const key = p || 'personal';
   const named = PROJECT_COLORS[key];
   if (PALETTE.includes(named)) return `var(--${named})`;
   const slot = slotOf[key];
   if (slot && !PICKED.has(SLOT_COLOR[slot])) return `var(--s${slot})`;
-  // a spare colour nobody picked and no slot holds, chosen by the name so it stays put
-  const used = new Set([...PICKED, ...Object.values(slotOf).map((n) => SLOT_COLOR[n])]);
+  // a spare colour nobody picked and no slot holds
+  const used = new Set([...PICKED, ...Object.values(held).map((n) => SLOT_COLOR[n])]);
   const free = SPARE.filter((c) => !used.has(c));
-  const pool = free.length ? free : PALETTE.filter((c) => !PICKED.has(c));  // never a colour he gave another project
+  // a top project whose slot colour was picked away, and Personal, each keep a spare of their own: picked by name alone
+  // the two biggest, Beacon and Personal, were the same rose side by side in every bar (2026-12-24)
+  // (from `held`, the hub's own slots: Usage lends free ones for a day, which must not move anyone's colour)
+  const own = ['personal', ...Object.keys(held).filter((p) => p !== 'personal' && PICKED.has(SLOT_COLOR[held[p]]) && !PALETTE.includes(PROJECT_COLORS[p]))
+    .sort((a, b) => held[a] - held[b])].slice(0, free.length && Math.max(1, free.length - 1));
+  if (own.includes(key)) return `var(--${free[own.indexOf(key)]})`;
+  // the rest share what is left, chosen by the name so it stays put
+  const left = free.slice(own.length);
+  const pool = left.length ? left : PALETTE.filter((c) => !PICKED.has(c));  // never a colour he gave another project
   return `var(--${pool[projectHue(key) % pool.length]})`;
 }
 async function readSlots() {

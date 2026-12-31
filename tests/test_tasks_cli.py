@@ -35,7 +35,8 @@ TASK = {'id': 7, 'title': 'Fix the login', 'project': 'beacon', 'status': 'todo'
         'comments': [{'author': 'Claude Code abc', 'text': 'started'}],
         'sessions': [{'session_id': 'Claude Code:abc', 'state': 'working', 'machine': 'box'}], 'source': 'chat'}
 QUESTION = {'id': 41, 'question': 'Which name?', 'project': 'beacon', 'kind': 'naming', 'status': 'open',
-            'blocking': False, 'default_answer': 'Beacon', 'answer': None, 'task_id': 7, 'see': [], 'steps': []}
+            'blocking': False, 'default_answer': 'Beacon', 'answer': None, 'task_id': 7, 'see': [], 'steps': [],
+            'session_id': 'Claude Code:abc12345-0000'}
 
 
 # ideas (2026-12-13): one filed after the cutover and over 14 days old, one too new, one he picked, one from the old pile
@@ -90,6 +91,9 @@ class FakeHub:
         return self.answer(path, body)
 
 
+NOBODYS = {k: v for k, v in QUESTION.items() if k != 'session_id'}
+THEIRS = {**QUESTION, 'question': 'Is the Samsung T7 plugged into your Mac?',
+          'session_id': 'Claude Code:d3ffa27e-0000'}
 ANSWERED = {**QUESTION, 'status': 'answered', 'answer': 'Lighthouse', 'applied_at': None}
 CASES = [
     ('ls', [], {}),
@@ -157,6 +161,23 @@ CASES = [
     ('questions kinds json', ['questions', '--kinds', '--json'], {}),
     ('answer', ['answer', '41', 'Beacon', '-m', 'why', '--always', '--chat'], {}),
     ('withdraw', ['withdraw', '41', '-m', 'moot'], {}),
+    # a guessed number (2026-12-27): his iPhone "It's ready" was logged on another session's disk question
+    ('answer not my card', ['answer', '41', "It's ready", '--chat'], {'/api/questions/41': THEIRS}),
+    ('answer card with no session', ['answer', '41', "It's ready", '--chat'], {'/api/questions/41': NOBODYS}),
+    ('answer wrong words', ['answer', '41', "It's ready", '--chat', '--about', 'Is the iPhone plugged in'],
+     {'/api/questions/41': THEIRS}),
+    ('answer part of the question', ['answer', '41', "It's ready", '--chat', '--about', 'samsung t7 plugged into'],
+     {'/api/questions/41': THEIRS}),
+    ('answer theirs on purpose', ['answer', '41', 'Yes', '--about', 'is the samsung t7 plugged into your mac'],
+     {'/api/questions/41': THEIRS}),
+    ('answer theirs as my chat', ['answer', '41', 'Yes', '--chat', '--about', THEIRS['question']],
+     {'/api/questions/41': THEIRS}),
+    ('wait not my card', ['wait', '41'],
+     {'/api/questions/41': {**THEIRS, 'status': 'answered', 'answer': 'Yes', 'applied_at': None}}),
+    ('see not my card', ['see', '41', 'Try it :: https://example.com'], {'/api/questions/41': THEIRS}),
+    ('block not my card', ['block', '41'], {'/api/questions/41': THEIRS}),
+    ('steps not my card', ['steps', '41', 'Tap Accept'], {'/api/questions/41': THEIRS}),
+    ('withdraw not my card', ['withdraw', '41', '-m', 'moot'], {'/api/questions/41': THEIRS}),
     ('wait withdrawn', ['wait', '41'], {'/api/questions/41': {**QUESTION, 'status': 'withdrawn', 'answer_note': 'moot'}}),
     ('wait timeout', ['wait', '41', '--timeout', '10'], {}),
     ('wait claimed', ['wait', '41', '42'], {'/api/questions/41': ANSWERED, '/api/questions/41/claim': {'won': True}}),
@@ -178,9 +199,11 @@ CASES = [
 ]
 
 
-def run(cli, argv, script, qid=''):
+def run(cli, argv, script, qid='', tty=False):
     """What one command line sends and prints: the requests, stdout, and how it exited."""
     hub = FakeHub(script)
+    stdin = io.StringIO('from stdin')
+    stdin.isatty = lambda: tty
     out, clock = io.StringIO(), iter(NOW + i * 5 for i in range(10_000))
     patches = [mock.patch.object(cli, 'call', hub), mock.patch.object(cli, 'current_project', lambda: 'beacon'),
                mock.patch.object(cli, 'manual_here', lambda: False), mock.patch.object(cli, 'session_log', lambda sid: None),
@@ -188,7 +211,7 @@ def run(cli, argv, script, qid=''):
                mock.patch.object(cli.time, 'time', lambda: next(clock)), mock.patch.object(cli.time, 'sleep', lambda s: None),
                mock.patch.object(cli.os, 'getppid', lambda: 1), mock.patch.object(cli.datetime, 'date', FixedDate),
                mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'abc12345-0000', 'BEACON_QID': qid}),
-               mock.patch('sys.stdin', io.StringIO('from stdin'))]
+               mock.patch('sys.stdin', stdin)]
     with contextlib.ExitStack() as stack:
         for p in patches:
             stack.enter_context(p)
@@ -226,6 +249,22 @@ class TasksCliTest(unittest.TestCase):
         for name, *_ in CASES:
             with self.subTest(name):
                 self.assertEqual(self.want[name], json.loads(json.dumps(self.got[name])))
+
+    def test_an_agent_never_settles_a_card_it_did_not_ask(self):
+        """Not left to the fixture alone: a re-record must not wave a silent write through."""
+        for name in ('answer not my card', 'answer card with no session', 'answer wrong words', 'answer part of the question',
+                     'withdraw not my card', 'answer theirs as my chat', 'wait not my card', 'see not my card',
+                     'block not my card', 'steps not my card'):
+            with self.subTest(name):
+                self.assertEqual([body for _, body, _ in self.got[name]['requests'] if body is not None], [])
+                self.assertIn('nothing changed', self.got[name]['exit'])
+        self.assertIsNone(self.got['answer theirs on purpose']['exit'])
+
+    def test_without_a_session_only_a_terminal_is_trusted(self):
+        for tty, ok in ((True, True), (False, False)):  # him typing; ssh or another harness
+            with self.subTest(tty=tty), mock.patch.object(self.cli, 'session_id', lambda: None):
+                got = run(self.cli, ['answer', '41', 'Yes'], {'/api/questions/41': THEIRS}, tty=tty)
+                self.assertEqual(got['exit'] is None, ok)
 
     def test_the_cases_reach_every_subcommand(self):
         commands = {argv[0] if argv else 'ls' for _, argv, *_ in CASES}

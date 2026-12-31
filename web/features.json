@@ -104,6 +104,14 @@
   {"id": "hours", "area": "see", "title": "Your own hours",
    "what": "The time you spent prompting, reading and thinking, per project per day; agents' run time never counts.",
    "parts": [], "code": ["hub/hours.py"], "jobs": []},
+  {"id": "today", "area": "see", "title": "Did today go to your pillars",
+   "what": "Each pillar in one tap, your hours filled in from your sessions, the people you reached and one line about the day.",
+   "parts": [
+    "today.pillars",
+    "today.hours",
+    "today.sales",
+    "today.diary"
+   ], "code": ["hub/today.py"], "jobs": []},
   {"id": "buildlog", "area": "see", "title": "Game build log",
    "what": "Every game's sessions as a day-by-day story, with playtest numbers.",
    "parts": ["buildlog.days"], "code": ["hub/buildlog.py", "hub/playtests.py"], "jobs": []},
@@ -167,6 +175,9 @@
    ],
    "jobs": []
   },
+  {"id": "market", "area": "business", "title": "Who could want a new website",
+   "what": "One city's firms on a map: which niches pay, whose site is weak, whose an AI built, and whom to approach first. One tap has an agent draft the letter.",
+   "parts": ["market.hero", "market.niches", "market.map", "market.list", "market.ai", "market.firm"], "code": ["hub/marketmap.py"], "jobs": []},
   {"id": "events", "area": "business", "title": "Events worth going to, found every week",
    "what": "The best events of the next weeks, a six-week calendar, and Going or Not for me on each. How the list was made is folded under it.",
    "parts": ["events.worth", "events.weeks", "events.list", "events.how"], "code": ["hub/eventscout.py"], "jobs": ["event-scout"]},

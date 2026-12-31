@@ -19,6 +19,10 @@
   },
   "today": {
    "label": "Today",
+   "href": "/today"
+  },
+  "agenda": {
+   "label": "Lighthouse",
    "href": "/lighthouse/today"
   },
   "wall": {
@@ -60,6 +64,10 @@
   "meetings": {
    "label": "Meetings",
    "href": "/meetings"
+  },
+  "market": {
+   "label": "Market",
+   "href": "/market"
   },
   "events": {
    "label": "Events",
@@ -226,7 +234,7 @@
   {
    "id": "team.working-now",
    "page": "team",
-   "label": "Working now",
+   "label": "Projects now",
    "kind": "card",
    "selector": "section.studio"
   },
@@ -285,9 +293,10 @@
   {
    "id": "week.needs-you",
    "page": "week",
-   "label": "Needs you first",
+   "label": "Then these",
    "kind": "list",
-   "selector": "section.wk-need"
+   "selector": "section.wk-need",
+   "when": "more waits on him than the one under Do now"
   },
   {
    "id": "week.do-now",
@@ -301,7 +310,7 @@
    "page": "week",
    "label": "Machines now",
    "kind": "list",
-   "selector": ".wk-mach",
+   "selector": ".wk-sec:has(> .wk-mach)",
    "when": "only when machines report"
   },
   {
@@ -338,7 +347,7 @@
    "label": "Game picker",
    "kind": "nav",
    "selector": "nav.games",
-   "when": "only when the build log service answers"
+   "when": "only when the build log service answers and has more than one game"
   },
   {
    "id": "buildlog.game-title",
@@ -359,7 +368,7 @@
   {
    "id": "buildlog.every-day",
    "page": "buildlog",
-   "label": "Every day strip",
+   "label": "Agent time per day",
    "kind": "card",
    "selector": ".strip-panel",
    "when": "only when the build log service answers"
@@ -895,6 +904,14 @@
    "when": "#leads"
   },
   {
+   "id": "outreach.unsent",
+   "page": "outreach",
+   "label": "Finished, not sent",
+   "kind": "list",
+   "selector": ".uns",
+   "when": "#leads, only when a finished draft waits"
+  },
+  {
    "id": "outreach.waiting",
    "page": "outreach",
    "label": "Needs you button",
@@ -1117,6 +1134,34 @@
    "when": "#/call/<id>"
   },
   {
+   "id": "today.pillars",
+   "page": "today",
+   "label": "Your pillars, one tap each",
+   "kind": "card",
+   "selector": "#td-pillars"
+  },
+  {
+   "id": "today.hours",
+   "page": "today",
+   "label": "Your hours, filled in by themselves",
+   "kind": "list",
+   "selector": "#td-hours"
+  },
+  {
+   "id": "today.sales",
+   "page": "today",
+   "label": "People reached: messaged, talked, replied",
+   "kind": "card",
+   "selector": "#td-sales"
+  },
+  {
+   "id": "today.diary",
+   "page": "today",
+   "label": "One line about the day, and the days before",
+   "kind": "card",
+   "selector": "#td-diary"
+  },
+  {
    "id": "clients.state",
    "page": "clients",
    "label": "Up or down, in one line",
@@ -1265,6 +1310,102 @@
    "label": "Kept fresh by the Wispr sync",
    "kind": "card",
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "market.hero",
+   "page": "market",
+   "label": "What the data says",
+   "kind": "card",
+   "selector": "#hero",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.funnel",
+   "page": "market",
+   "label": "From every firm to the first ones",
+   "kind": "card",
+   "selector": "#funnel",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.filters",
+   "page": "market",
+   "label": "Filter bar",
+   "kind": "filters",
+   "selector": "#filters",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.niches",
+   "page": "market",
+   "label": "Niches by money and need",
+   "kind": "card",
+   "selector": ".mk-chart",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.niche",
+   "page": "market",
+   "label": "Best niches, or the picked one",
+   "kind": "card",
+   "selector": ".mk-sidebox",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.kinds",
+   "page": "market",
+   "label": "Kinds of firm",
+   "kind": "filters",
+   "selector": ".mk-kinds",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.map",
+   "page": "market",
+   "label": "City map with a pin per firm",
+   "kind": "card",
+   "selector": ".mk-map",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.list",
+   "page": "market",
+   "label": "Who to approach",
+   "kind": "list",
+   "selector": ".mk-list",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.ai",
+   "page": "market",
+   "label": "Built with AI",
+   "kind": "card",
+   "selector": ".mk-ai",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.how",
+   "page": "market",
+   "label": "How this was made",
+   "kind": "control",
+   "selector": ".mk-how summary",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.firm",
+   "page": "market",
+   "label": "One firm",
+   "kind": "card",
+   "selector": ".mk-d-body",
+   "when": "with a firm open, for the owner's login only"
+  },
+  {
+   "id": "market.letter",
+   "page": "market",
+   "label": "Draft the letter",
+   "kind": "control",
+   "selector": ".mk-letter",
+   "when": "with a firm open, for the owner's login only"
   },
   {
    "id": "events.worth",
@@ -1420,14 +1561,6 @@
    "kind": "card",
    "selector": "#timeline-panel",
    "when": "#/day only"
-  },
-  {
-   "id": "usage.pace",
-   "page": "usage",
-   "label": "API value through the day",
-   "kind": "card",
-   "selector": "#pace-panel",
-   "when": "always hidden today: web/usage-render.js:14 hides it and renderPace is never called"
   },
   {
    "id": "usage.per-day",
@@ -1716,7 +1849,7 @@
    "page": "power",
    "label": "Prices and how it is counted",
    "kind": "card",
-   "selector": "#tariff"
+   "selector": ".pw-how"
   },
   {
    "id": "labs.experiments",
