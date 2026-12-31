@@ -128,6 +128,21 @@ tap('kind:look'); tap('tab:map'); tap('place:South'); tap('dim:district');      
 say([all, back, rows(), location.search]);
 """), ['abcdef', 'abc', 'd', '?segment=look&tab=map'])
 
+    def test_on_a_phone_one_tap_closes_the_firm_however_it_was_opened(self):
+        self.assertEqual(self.run_js(self.CITY + """
+global.matchMedia = () => ({ matches: true, addEventListener() {} });
+let steps = 0, backs = 0;
+const push = history.pushState;
+history.pushState = (...a) => { steps += 1; push(...a); }; history.back = () => { backs += 1; };
+const row = (i) => document.getElementById('list').querySelectorAll('.mk-row')[i].on.click({ preventDefault() {} });
+const close = () => document.getElementById('view').all.find((e) => e.attrs['aria-label'] === 'Close').on.click({ preventDefault() {} });
+await open('?firm=a');
+row(1); const linked = location.search; close();
+const shut = [steps, backs, location.search];                                                // came by a link: no step to go back
+row(0); row(1); close();
+say([linked, shut, [steps, backs]]);                                                         // opened here: one step, one Back
+"""), ['?firm=b', [0, 0, ''], [1, 1]])
+
     def test_a_picked_firm_stays_picked_on_the_other_tabs(self):
         self.assertEqual(self.run_js(self.CITY + """
 await open('');

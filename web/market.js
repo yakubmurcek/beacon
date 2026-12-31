@@ -150,7 +150,7 @@ function clear() {
 const cityHref = (slug) => `?${new URLSearchParams({ city: slug, ...(tab === 'firm' ? {} : { tab }) })}`;
 function hero() {
   const n = firms.filter((f) => f.segment === 'first').length;
-  return h('header', { class: 'mk-hero', id: 'hero' }, h('h1', null, n ? `${num(n)} firms to write to in ${data.city}` : `The website market of ${data.city}`),
+  return h('header', { class: 'mk-hero', id: 'hero' }, h('h1', null, n ? `${num(n)} ${n === 1 ? 'firm' : 'firms'} to write to in ${data.city}` : `The website market of ${data.city}`),
     data.cities.length > 1 ? h('nav', { class: 'mk-cities', 'aria-label': 'City' }, data.cities.map((c) => h('a', { href: cityHref(c.slug), 'data-city': c.slug, 'aria-current': c.slug === at.city ? 'page' : null, title: `${num(c.firms)} firms` }, c.city)))
       : h('p', { class: 'mk-over' }, `Data from ${dayMonth(String(data.made))}`));
 }
@@ -271,20 +271,21 @@ function settle(first = false) {
 }
 
 /** The address after a firm opened or closed: on a phone the first one opened is a step, so Back closes it. */
-function write(opened, wide) {
-  if (opened && !wide) history[history.state?.firm ? 'replaceState' : 'pushState']({ firm: true }, '', query());
-  else history.replaceState(null, '', query());
+function write(first, open) {
+  if (first) history.pushState({ firm: true }, '', query());
+  else history.replaceState(open ? history.state : null, '', query());
 }
 /** Opens a firm ('' closes it). From another tab it is a step of its own, so Back returns to that tab. */
 function show(id, push = true) {
   const f = firms.find((x) => x.id === id);
   if (!f && !firm && push) return;
   const wide = !SHEET.matches, leaves = push && Boolean(f) && wide && tab !== 'firm';
+  const was = firm;
   firm = f ? id : '';
   if (push || id !== auto) auto = '';
   if (push && f && !TESTS.segment(f, st.segment)) { st.segment = 'all'; paint(); }   // a picture of another kind of firm: the list has to hold it
   if (leaves) { map.leave(); history.pushState(null, '', query()); list.mark(firm); turn('firm'); }
-  if (push) write(Boolean(f), wide); else remember();
+  if (push) write(!wide && !was && Boolean(f), !wide && Boolean(f)); else remember();
   list.mark(firm);
   if (f && (tab === 'firm' || SHEET.matches)) panel.open(f, niches.get(f.niche), data.city); else panel.close();   // it lies over the stage: never over the map
   if (tab === 'map') map.ring(firm);
