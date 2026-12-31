@@ -54,6 +54,7 @@
   {"id": "shown-notes", "from": "knowledge", "title": "Notes for a shared screen", "what": "Only the notes on your show list, for a screen somebody else can see.", "tables": [], "api": ["/api/shown/"]},
   {"id": "firm-market", "from": "market", "title": "Firms that could want a website", "what": "Every firm of a city with its site's faults, who runs it and whom to approach first.", "tables": [], "api": ["/api/market", "/api/market/firm", "/api/market/base", "/api/market/shot"], "labs": ["market"]},
   {"id": "day-marks", "from": "today", "title": "Your day, as you marked it", "what": "The pillars you tapped, your hours, the people you reached and the line about the day.", "tables": ["day_marks"], "api": ["/api/today"]},
+  {"id": "factory-state", "from": "factory", "title": "How the work moves now", "what": "Each part between your ask and live: works, broken and why, or nothing says.", "tables": [], "api": ["/api/factory"], "labs": ["factory"]},
   {"id": "x-posts", "from": "wall", "title": "X posts for the wall", "what": "The newest on-niche X posts.", "tables": ["xfeed_snapshot"], "api": ["/api/xfeed"], "labs": ["x_feed"]}
  ],
  "plumbing": {"tables": {"palette": "which colour each project gets", "push_subs": "the phones that get Web Push", "labs_calls": "Labs' daily model cap counter"}, "api": {"/api/tasks/auth": "is an agent's token good", "/api/notify/vapid": "the key a phone subscribes with"}},
@@ -243,6 +244,9 @@
   {"id": "journeys", "area": "see", "title": "A task's journey, step by step",
    "what": "Any task an agent worked on plays back from your ask to live: who did each step, when, and the limits.",
    "parts": ["journey.timeline", "journey.recent", "journey.guards"], "code": ["hub/journey.py", "hub/guards.py"], "jobs": []},
+  {"id": "factory", "area": "see", "title": "How work moves through Beacon",
+   "what": "One loop of six stages, from a chat to your answer and back: how each hand-off happens and what is broken now.",
+   "parts": ["factory.map", "factory.part", "factory.pages"], "code": ["hub/factory.py"], "jobs": []},
   {"id": "meetings", "area": "decide", "title": "Meetings talked through",
    "what": "Every recorded meeting and dictated note: who, the topic, talked through with Claude or not, and tasks made or suggested.",
    "parts": ["meetings.summary", "meetings.list", "meetings.suggested"], "code": ["hub/meetings.py"], "jobs": []},

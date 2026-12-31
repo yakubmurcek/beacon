@@ -135,7 +135,11 @@ class GateSwitches(unittest.TestCase):
                 json.dump({'o/a': [{'at': 99000.0}, {'at': 1.0}], '_stopped': {'o/b': 'reverted "x"'}}, f)
             with open(os.path.join(d, 'stopped'), 'w', encoding='utf-8') as f:
                 f.write('stop\n')
+            self.assertFalse(host.gate(100000.0)['paused'])
+            with open(os.path.join(d, 'paused'), 'w', encoding='utf-8') as f:
+                f.write('2026-01-01 10:00\n')
             got = host.gate(100000.0)
+        self.assertTrue(got['paused'])
         self.assertEqual(got['stopped'], 'stop')
         self.assertEqual(got['repos']['o/a'], {'merged_24h': 1, 'breaker': ''})
         self.assertEqual(got['repos']['o/b']['breaker'], 'reverted "x"')
