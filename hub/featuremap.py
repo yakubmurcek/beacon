@@ -54,7 +54,7 @@ UX_MAP = os.path.join(WEB, 'ux-map.json')
 SERVER = os.path.join(ROOT, 'hub', 'server.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 ELSEWHERE = {'wall': 'TV wall', 'desk': 'Desk box'}  # readers outside this repo a feed may name
-IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*['"]\./([\w.-]+\.js)['"]""")
+IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*(?:\(\s*)?['"]\./([\w.-]+\.js)['"]""")
 ENTRY = re.compile(r'<script[^>]*\bsrc="([\w-]+\.js)"')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 STUCK_HOURS = 48  # hub/loose.py STALL_HOURS: the same line Team draws
