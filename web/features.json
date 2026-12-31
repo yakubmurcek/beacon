@@ -42,7 +42,7 @@
   {"id": "power", "from": "money", "title": "Power use at home", "what": "What the home's power meter reads now, passed through from the box it runs on.", "tables": [], "api": ["/api/power"]},
   {"id": "app-names", "from": "names", "title": "App names", "what": "The short name and icon for every app and repo.", "tables": ["names_snapshot"], "api": ["/api/names"]},
   {"id": "ai-runs", "from": "ai-jobs", "title": "Model jobs and their cost", "what": "Each job that runs a model by itself, its runs, model and cost.", "tables": ["job_runs"], "api": ["/api/ai"], "labs": ["ai_jobs", "ai_jobs_spend"]},
-  {"id": "leads", "from": "outreach", "title": "Leads and research", "what": "Every lead and research report.", "tables": [], "api": ["/api/outreach"]},
+  {"id": "leads", "from": "outreach", "title": "Leads and research", "what": "Every lead and research report.", "tables": ["call_answers"], "api": ["/api/outreach"]},
   {"id": "knowledge", "from": "knowledge", "title": "Notes, calls and sources", "what": "What the agents know: notes, calls, sources and how they link.", "tables": [], "api": ["/api/knowledge/"]},
   {"id": "project-month", "from": "project", "title": "One project's last 30 days", "what": "Its money, releases, AI use by model, your time and how its sessions ended, day by day.", "tables": [], "api": ["/api/project"], "labs": ["my_time_projects"]},
   {"id": "rank", "from": "rank", "title": "AI Rank scores", "what": "Daily build, ship, users and money numbers behind the rank.", "tables": ["rank_days", "rank_releases", "rank_meta"], "api": ["/api/rank"], "labs": ["rank"]},
