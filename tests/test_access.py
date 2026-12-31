@@ -115,6 +115,13 @@ class Access(unittest.TestCase):
         self.assertEqual(sorted(set(self.approved['closed_to_agents']) - set(self.now['closed_to_agents'])), [],
                          "an agent's token may do these now, or they moved: only he may, and a move needs his OK for the list")
 
+    def test_no_new_way_to_ask(self) -> None:
+        handler = server.Handler
+        self.assertEqual({m for m in dir(handler) if m.startswith('do_')},
+                         {'do_GET', 'do_HEAD', 'do_POST', 'do_PUT', 'do_PATCH', 'do_DELETE'})
+        for m in (handler.do_PUT, handler.do_PATCH, handler.do_DELETE):  # only handed on to the apps behind the hub
+            self.assertIs(m, handler.pass_through)
+
     def test_the_check_sees_a_login_taken_away(self) -> None:
         with cast(Any, mock.patch).object(server.Handler, 'task_writer', mock.Mock(return_value='owner')):
             self.assertGreater(len(set(seen()['open_to_anyone']) - set(self.approved['open_to_anyone'])), 20)
