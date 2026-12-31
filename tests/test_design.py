@@ -103,6 +103,17 @@ class DesignSystem(unittest.TestCase):
         with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
             self.assertNotIn('cyber-bg', f.read(), 'the backdrop node network came back')
 
+    def test_nothing_glows(self):
+        # his call 2026-12-23: no glow. A blurred shadow in a colour, or a colour that fades out in a circle, is one;
+        # a ring (no blur), the dark shadows of tokens.css and a dark edge that keeps text readable are not
+        dark = re.compile(r'var\(--(bg|deep|panel|scrim|img-scrim)\)')
+        for name, css in sheets():
+            shadows = ', '.join(re.findall(r'(?:box-shadow|text-shadow|drop-shadow)[^;}]*', css))
+            colour = r'(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*'
+            blurs = re.findall(r'(?<!\d )(?<!px )(?<![\w-])-?\d+(?:px)? -?\d+(?:px)? [1-9]\d*px ' + colour, shadows)
+            washes = re.findall(r'radial-gradient\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*,\s*transparent(?: \d+%)?\)', css)
+            self.assertEqual([x for x in blurs + washes if not dark.search(x)], [], f'{name} glows')
+
     def test_one_theme(self):
         # the redesign is Night only: a second theme block or a theme switch would bring back two looks to keep apart
         for name, css in sheets():

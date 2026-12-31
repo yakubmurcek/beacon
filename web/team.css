@@ -23,7 +23,7 @@
 /* a working team's icon breathes a soft green ring, no wiggle (his note 2026-12-14: "I hated the wiggle") */
 .node.busy .proj-face { animation: glow calc(var(--t-slow) * 8) var(--ease) infinite; }
 @keyframes glow { 0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 35%, transparent); }
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 15%, transparent), 0 0 14px color-mix(in srgb, var(--good) 30%, transparent); } }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 15%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .node.busy .proj-face { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 35%, transparent); } }
 .id { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .node h3 { margin: 0; font: 800 19px/1.15 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }

@@ -27,6 +27,7 @@ page's modules, imports followed), the agents (client/) and the collectors, plus
 outside this repo the feed names. A feed nothing reads is drawn unplugged; one only agents read is flagged as on no
 page.
 """
+import ast
 import fnmatch
 import json
 import os
@@ -35,6 +36,7 @@ import sys
 import time
 import urllib.parse
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any, cast
 
 import jobruns
@@ -259,12 +261,44 @@ def read(path: str) -> str:
         return ''
 
 
-COMMENT = re.compile(r'(?m)(?:^\s*#.*$|\s#\s.*$|(?<![:\'"\w])//.*$)')
+# a string is matched first and kept, so what looks like a comment inside one (a URL, a glob) stays
+SCRIPT_COMMENT = re.compile(r"""('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)"""  # a string
+                            r"""|/\*.*?\*/|(?<![:\w\\])//[^\n]*""", re.S)
+HASH_COMMENT = re.compile(r'(?m)(?:^\s*#.*$|\s#\s.*$)')
+
+
+def python_code(text: str) -> str:
+    """Python without its comments and docstrings (every string that stands alone as a statement)."""
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        for name in ('body', 'orelse', 'finalbody'):
+            block = getattr(node, name, None)
+            if isinstance(block, list):
+                lines = cast(list[ast.stmt], block)
+                setattr(node, name, [x for x in lines if not (
+                    isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant) and isinstance(x.value.value, str))])
+    return ast.unparse(tree)  # comments are not in the tree
 
 
 def code(path: str) -> str:
-    """A file without its comments: a route named in a comment is not a reader."""
-    return COMMENT.sub('', read(path))
+    """A file without its comments and docstrings: a route named only there is not a reader. Read again when it changes."""
+    try:
+        return stripped(path, os.stat(path).st_mtime_ns)
+    except OSError:
+        return ''
+
+
+@lru_cache(maxsize=512)
+def stripped(path: str, _changed: int) -> str:
+    text = read(path)
+    if path.endswith(('.js', '.mjs', '.ts', '.swift')):
+        return SCRIPT_COMMENT.sub(lambda m: m.group(1) or ' ', text)
+    if path.endswith('.py') or 'python' in text.partition('\n')[0]:
+        try:
+            return python_code(text)
+        except (SyntaxError, ValueError):  # a newer Python's syntax: its comments still go
+            pass
+    return HASH_COMMENT.sub('', text)
 
 
 def closure(entry: str, web: str = WEB) -> str:

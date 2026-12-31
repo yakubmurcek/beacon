@@ -167,7 +167,6 @@ export class Network {
     const dots = h('div', { class: 'net-dots' });
     const main = L.nodes.find((n) => n.kind === 'main');
     if (main && !phone) {
-      plane.append(h('div', { class: 'net-glow', style: `left:${main.x + main.w / 2 - 150}px;top:${main.y + 36 - 90}px` }));
       if (intro) for (const d of ['.25s', '.6s']) plane.append(h('div', { class: 'net-rip', style: `left:${main.x}px;top:${main.y}px;width:${main.w}px;animation-delay:${d}` }));
     }
     if (intro) plane.append(h('div', { class: 'net-scan' }));

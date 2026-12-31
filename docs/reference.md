@@ -842,8 +842,8 @@ that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet nam
   a time come out of the title and show as chips while typing. Enter adds.
 - A task page (markdown body, notes, linked sessions with their live state) and search (`/`).
 - The question card is shared with `/decisions` ([web/qcards.js](../web/qcards.js)).
-- **One look, Night**: neon accents on violet black over an animated backdrop (drifting glows, a rolling grid floor,
-  a node network with data packets; still under reduced motion). Its tokens are the only set in
+- **One look, Night**: neon accents on a plain violet black, and nothing glows (his call 2026-12-23;
+  `tests/test_design.py` fails on a glow). Its tokens are the only set in
   [web/tokens.css](../web/tokens.css); there is no theme switch.
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
@@ -1339,8 +1339,7 @@ his last taps and the page's recent errors. It also files a `feedback` card born
 answer dispatcher starts a run on it like any answer: no phone ping, never an approval, never a card rule. No
 screenshot (a browser that can't draw the page): he attaches one with the clip.
 The picture is a redrawn copy of the page, moved up by the scroll, so the pen puts sticky and fixed parts back where
-the window shows them. Known gap: the night theme's backdrop (glows, grid, node network) is fixed to the window and
-is drawn at the top of the page in the copy, so a scrolled night picture has a plainer background than the page.
+the window shows them.
 
 ## Usage map: how he uses Beacon itself (http://beacon/usage-map, task 2496)
 

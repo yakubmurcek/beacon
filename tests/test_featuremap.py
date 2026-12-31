@@ -262,6 +262,42 @@ class Feeds(unittest.TestCase):
                 for x in f.get('elsewhere') or []:
                     self.assertIn(x, featuremap.ELSEWHERE)
 
+    def test_a_route_named_only_in_a_comment_or_docstring_is_no_reader(self):
+        script = {
+            'line': "// api('/api/x')\nrun();",
+            'line after code': "run(); // api('/api/x')",
+            'block': "/* api('/api/x') */ run();",
+            'block after code': "run();/* api('/api/x') */",
+            'JSDoc': "/**\n * Reads '/api/x'.\n * It's the owner's.\n */\nfunction a() {}",
+        }
+        python = {
+            'comment': "# get('/api/x')\nrun()",
+            'comment after code': "run()  # get('/api/x')",
+            'module docstring': '"""Reads /api/x."""\nrun()',
+            'function docstring': 'def a():\n    """Reads\n    /api/x."""\n    run()',
+            'class docstring': "class A:\n    'Reads /api/x.'",
+        }
+        kept = {
+            'a.js': "const u = 'https://example.com/*'; api('/api/x'); /* and */ api(`/api/y//${k}`); // '/api/z'",
+            'a.py': '"""Doc."""\nU = "https://example.com/#a"\nget("/api/x")  # one\nget(f"/api/y/{k}")',
+            'tool': '#!/usr/bin/env python3\n"""/api/z"""\nget("/api/x")\nget("/api/y")',
+        }
+        with tempfile.TemporaryDirectory() as d:
+            def text(name, body):
+                with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+                    f.write(body)
+                return featuremap.code(os.path.join(d, name))
+            for name, cases in (('a.js', script), ('a.py', python)):
+                for kind, body in cases.items():
+                    with self.subTest(name, kind=kind):
+                        got = text(name, body)
+                        self.assertFalse(featuremap.reads(got, '/api/x'))
+                        self.assertEqual('run()' in got, 'run()' in body, 'the code beside it stays')
+            for name, body in kept.items():
+                with self.subTest('kept', name=name):
+                    got = text(name, body)
+                    self.assertEqual([featuremap.reads(got, a) for a in ('/api/x', '/api/y', '/api/z')], [True, True, False])
+
     def test_readers_found_in_the_code(self):
         with tempfile.TemporaryDirectory() as d:
             web = os.path.join(d, 'web')
@@ -526,11 +562,19 @@ class View(unittest.TestCase):
             self.assertEqual(m.view()['feeds'], first)
 
     def test_labs_rows(self):
-        rows = featuremap.FeatureMap(Store(), units=lambda: '').labs()
+        m = featuremap.FeatureMap(Store(), units=lambda: '')
+        feeds = [{'title': 'Kinds of work', 'made_by': 'Team', 'state': 'unplugged'},
+                 {'title': 'Task list', 'made_by': 'Tasks', 'state': 'ok'},
+                 {'title': 'Risky steps', 'made_by': 'Gate', 'state': 'agents'}]
+        with mock.patch.object(m, 'view', return_value=dict(m.view(), feeds=feeds)):
+            rows = m.labs()
         self.assertEqual(rows['kind'], 'items')
-        flagged = [r for r in rows['items'] if r['icon'] == '🔌']
-        self.assertEqual(rows['count'], len(DOC['features']) + len(flagged), 'every feature, then each feed no page shows')
-        self.assertTrue(all(r['tone'] in ('bad', 'warn') for r in flagged))
+        self.assertEqual(rows['count'], len(DOC['features']) + 2, 'every feature, then each feed no page shows')
+        self.assertEqual([r['title'] for r in rows['items'][:-2]], [f['title'] for f in DOC['features']])
+        self.assertEqual(rows['items'][-2:], [
+            {'icon': '🔌', 'title': 'Data: Kinds of work', 'sub': 'made by Team · plugged into nothing', 'tone': 'bad'},
+            {'icon': '🔌', 'title': 'Data: Risky steps', 'sub': 'made by Gate · only agents read it, no page shows it',
+             'tone': 'warn'}])
 
 
 if __name__ == '__main__':
