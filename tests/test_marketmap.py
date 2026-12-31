@@ -253,7 +253,8 @@ class LetterTest(Brain, unittest.TestCase):
             return {c: got[i] if i < len(got) else None for i, c in enumerate(v['cols']) if c in ('room', 'dead_link')}
         self.assertEqual(row({'busy': 'some room', 'share': 0.5}), {'room': 50, 'dead_link': None})
         self.assertEqual(row({'busy': 'some room', 'share': 0.8}), {'room': None, 'dead_link': None})
-        self.assertEqual(row({'busy': 'some room', 'share': None, 'says': 'We take new people'}), {'room': None, 'dead_link': None})
+        own_words = {'busy': 'some room', 'share': None, 'says': 'We take new people'}
+        self.assertEqual(row(own_words), {'room': None, 'dead_link': None})
         self.assertEqual(row({'busy': None, 'share': None, 'dead_link': True}), {'room': None, 'dead_link': 1})
 
     def test_a_letter_knows_a_new_site_is_already_coming(self):
