@@ -209,7 +209,7 @@
 /* one firm: the whole stage, or a sheet over the page on a phone */
 .mk-d { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel); }
 .mk-d[hidden] { display: none; }
-.mk-d-bar { position: absolute; top: var(--sp-3); right: var(--sp-4); z-index: 1; display: flex; align-items: center; gap: var(--sp-1); }
+.mk-d-bar { position: absolute; top: var(--sp-3); right: var(--sp-4); z-index: 1; display: flex; align-items: center; gap: var(--sp-1); padding-left: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); }
 .mk-d-bar .mk-small { padding-right: var(--sp-2); font-variant-numeric: tabular-nums; }
 .mk-d-bar .mk-x:last-child, .mk-d-bar .mk-x:nth-last-child(2) { border: 0; background: transparent; }
 .mk-d-bar .mk-x:hover { background: var(--hover); color: var(--text); }
@@ -296,7 +296,7 @@ a.mk-window:hover { border-color: var(--accent); }
   .mk-stage:not([data-tab="firm"]) .mk-views { flex: none; height: 520px; }
   .mk-stage[data-tab="firm"] .mk-tabs { border-bottom: 0; }
   .mk-d { position: fixed; inset: 0; z-index: 49; background: var(--bg); }
-  .mk-d-bar { position: static; flex: none; height: 48px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--line); }
+  .mk-d-bar { position: static; flex: none; height: 48px; padding: 0 var(--sp-3); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
   .mk-d-bar .mk-small { flex: 1; padding-left: var(--sp-2); }
   .mk-d-head { padding-right: 0; }
   .mk-d-foot { padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
