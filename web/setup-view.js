@@ -114,7 +114,7 @@ export function setupView(boxes, name, query) {
   const b = boxes.find((x) => x.machine === name) || boxes[0];
   if (!b) return emptyState('🧩', 'No setup parts yet.', 'They come from the parts list in your setup repo.');
   const parts = b.parts.filter((p) => !query || `${p.title} ${p.gives} ${p.group}`.toLowerCase().includes(query));
-  const ready = parts.filter((p) => p.add && p.state !== 'on');
+  const ready = parts.filter((p) => p.add && !['on', 'failing'].includes(p.state));
   const rest = parts.filter((p) => !ready.includes(p));
   const all = [...new Set(boxes.flatMap((x) => x.parts.map((p) => p.group)))].sort((a, z) => a.localeCompare(z));  // a topic keeps its colour on every machine
   /** @param {Part[]} ps */

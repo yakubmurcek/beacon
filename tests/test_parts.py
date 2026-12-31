@@ -1,5 +1,6 @@
 """Machines > Setup: the setup's parts from the registry, each with a state read from its machine, never a guess
 (hub/parts.py), the one write a part may make, and the tab as he sees it (web/setup-view.js)."""
+import copy
 import importlib
 import json
 import os
@@ -112,6 +113,8 @@ class State(unittest.TestCase):
         self.assertEqual(keys(40 * 24 * H)['state'], 'unknown', 'too long ago to say')
         failing = build([box(keys_check='failed')], {'box': {'keys': NOW}})['box']
         self.assertEqual(states(failing)['keys'], 'failing', 'a use does not hide a broken job')
+        gone = build([box(other='ok')], {'box': {'keys': NOW}})['box']
+        self.assertEqual(states(gone)['keys'], 'off', 'nor turn on what the machine says is off')
 
 
 class Used(unittest.TestCase):
@@ -192,6 +195,14 @@ class Tab(unittest.TestCase):
         _, silent, heads, _, lines = self.draw([box(sync='failed')], machine='/box')
         self.assertEqual((silent, heads), ([], ['Active', "Not on it, can't be added alone yet", 'Not known']))
         self.assertEqual(lines, ['SyncThe same files everywhere.Failing', 'KeysSee your keys.', 'GuardNo leaks.'])
+
+    def test_a_broken_part_is_active_and_failing_never_offered_again(self):
+        addable = copy.deepcopy(REGISTRY)
+        addable['part'][0]['add']['box'] = 'add keys'
+        with mock.patch.dict(REGISTRY, addable):
+            _, _, heads, cards, lines = self.draw([box(keys_check='failed')], machine='/box')
+        self.assertEqual((heads[0], cards), ('Active', 0))
+        self.assertIn('KeysSee your keys.Failing', lines)
 
     def test_copy_takes_the_whole_command(self):
         got = self.draw(js="const got = [], clipboard = { writeText: async (t) => { got.push(t); } };\n"

@@ -123,7 +123,7 @@ def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None,
                                  'reports': reports(box), 'seen_at': box.get('seen_at'), 'parts': []})
         is_on = state(jobs, box)
         used_at = (used or {}).get(m, {}).get(str(p.get('id')))
-        if used_at and now - used_at < LATELY and is_on['state'] in {'off', 'unknown'}:
+        if used_at and now - used_at < LATELY and is_on['state'] == 'unknown':  # a machine that reports knows better
             is_on = {'state': 'on', 'why': None}
         command = ' && '.join(str(c) for c in (prepare.get(m), add) if c) if add else None
         row['parts'].append({**{k: text(p.get(k)) for k in ('id', 'title', 'group', 'icon', 'gives')}, **is_on,
