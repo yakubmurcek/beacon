@@ -73,6 +73,53 @@ panel.open(firm('c'), null, 'City'); calls.at(-1).say(200, firm('c')); await lat
 say(out);
 """), [[True, True, False], [False, False, True], [False, True, True], [True, False, False], [False, False, True]])
 
+    CITY = (Path(__file__).parent / 'market_city.mjs').read_text(encoding='utf-8')
+
+    def test_the_tabs_the_niches_and_the_map_filter_one_list(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('');
+const seen = [[views(), rows()]];
+tap('tab:niches'); seen.push([views(), rows(), location.search]);
+tap('niche:cafe'); seen.push([views(), rows(), location.search]);
+tap('niche:close'); tap('tab:map'); seen.push([views(), rows(), drawn()]);
+tap('place:South'); seen.push([rows(), drawn(), location.search]);
+tap('tab:firm');
+const firm = location.search;
+tap('tab:firm'); seen.push([views(), firm === location.search, firm.includes('firm=b')]);
+say(seen);
+"""), [['firm', 'abc'], ['niches', 'abc', '?tab=niches'], ['niches', 'd', '?niche=cafe&segment=look&tab=niches'],
+       ['map', 'abc', 'Map of 3 firms'], ['bc', 'Map of 2 firms', '?district=South&tab=map'], ['firm', True, True]])
+
+    def test_a_city_is_a_link_and_stays_in_every_address(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?city=small&tab=niches', 'Small');
+const links = document.getElementById('view').querySelector('.mk-cities').kids;
+tap('niche:roof');
+say([calls[0].url, links.map((a) => [a.text, a.attrs.href, a.attrs['aria-current'] || '']), location.search]);
+"""), ['http://hub/api/market?city=small', [['Big', '?city=big&tab=niches', ''], ['Small', '?city=small&tab=niches', 'page']],
+       '?niche=roof&city=small&tab=niches'])
+
+    def test_a_niche_with_firms_to_write_to_comes_first(self):
+        self.assertEqual(self.run_js("""
+const { board } = await web('market-niches.js');
+const niche = (id, more) => ({ id, label: id, group: 'Services', ...more });
+const firms = (id, segment, n, screens) => Array.from({ length: n },
+  (_, i) => ({ id: id + i, name: id, niche: id, segment, screens }));
+const list = [...firms('few', 'first', 3), ...firms('many', 'first', 5), ...firms('ranked', 'skip', 2, true),
+  ...firms('plain', 'skip', 50)];
+const el = board([niche('plain', { rank: 2 }), niche('ranked', { rank: 1 }), niche('few'),
+  niche('many', { value_low: 600000, value_high: 1800000 }), niche('empty')], list, 'CZK', { onPick() {}, onFirm() {} });
+say([el.querySelectorAll('.mk-card').map((c) => c.text.trim()), el.querySelectorAll('.mk-nb').map((c) => c.dataset.k)]);
+"""), [['many 5 leads One client: 600K to 1.8M CZK', 'few 3 leads', 'ranked 2 firms'], ['niche:plain']])
+
+    def test_the_map_draws_what_is_on_it_and_opens_the_crowd_up_with_the_zoom(self):
+        self.assertEqual(self.run_js("""
+const { crowdApart, onScreen } = await web('market-map.js');
+const whole = crowdApart(1, 1, 18000, true), close = crowdApart(20, 1, 18000, true), few = crowdApart(1, 1, 200, true);
+say([onScreen([{ x: 0, y: 0 }, { x: 60, y: 10 }, { x: 53, y: 10 }], { k: 2, x: 5, y: 5 }, { w: 100, h: 100 }, 24),
+  [whole, close, few > .5, crowdApart(1, 1, 18000, false)]]);
+"""), [[[5, 5], [111, 25]], [0, 1, True, 1]])
+
 
 if __name__ == '__main__':
     unittest.main()

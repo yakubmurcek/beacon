@@ -290,7 +290,7 @@ a.mk-window:hover { border-color: var(--accent); }
   .market-page main.wrap { padding-bottom: var(--sp-12); }
   .mk-work { display: flex; flex: none; flex-direction: column; }
   .mk-stage { order: -1; }
-  .mk-stage[data-tab="firm"] .mk-view, .mk-work:has(.mk-stage[data-tab="data"]) .mk-listcol { display: none; }
+  .mk-stage[data-tab="firm"] .mk-view { display: none; }
   .mk-listcol { overflow: visible; }
   .mk-scroll { flex: none; overflow: visible; }
   .mk-stage:not([data-tab="firm"]) .mk-views { flex: none; height: 520px; }

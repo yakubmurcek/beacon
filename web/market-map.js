@@ -43,6 +43,19 @@ function blur(from, w, hgt, r) {
   return a;
 }
 
+/** How far the crowd has come apart into its marks: 0 = all glow, 1 = every firm on its own. The fewer there are, the
+ * sooner; a crowd he filtered to is what he came for, so it always shows.
+ * @param {number} k the zoom  @param {number} fitted the zoom of the whole city  @param {number} crowd how many firms  @param {boolean} targets firms to write to are on the map too */
+export function crowdApart(k, fitted, crowd, targets) {
+  if (!targets) return 1;
+  const from = Math.max(.9, fitted * 1.4) * Math.sqrt(crowd / 18000);
+  return Math.max(0, Math.min(1, Math.log2(k / Math.max(1e-6, from)) / 2.2));
+}
+/** The places on the screen of the firms that are on it, or up to `past` pixels off its edge.
+ * @param {{ x: number, y: number }[]} firms @param {{ k: number, x: number, y: number }} view @param {{ w: number, h: number }} size @param {number} past */
+export const onScreen = (firms, view, size, past) => firms.map((f) => [f.x * view.k + view.x, f.y * view.k + view.y])
+  .filter(([x, y]) => x > -past && y > -past && x < size.w + past && y < size.h + past);
+
 /** @param {{ onFirm: (id: string) => void, nicheName: (id: string) => string, onDistrict?: (name: string) => void }} opts */
 export function cityMap(opts) {
   const canvas = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'mk-canvas', role: 'img', tabindex: 0, 'aria-label': 'Map of the firms' }));
@@ -195,13 +208,7 @@ export function cityMap(opts) {
   }
 
   const crowdSize = () => CROWD.reduce((n, k) => n + (byKind.get(k)?.length || 0), 0);
-  /** How far the crowd has come apart into its marks: 0 = all glow, 1 = every firm on its own. The fewer there are, the
-   * sooner; a crowd he filtered to is what he came for, so it always shows. */
-  function apart() {
-    if (!TARGETS.some((k) => byKind.get(k)?.length)) return 1;
-    const from = Math.max(.9, fitted * 1.4) * Math.sqrt(crowdSize() / 18000);
-    return Math.max(0, Math.min(1, Math.log2(view.k / Math.max(1e-6, from)) / 2.2));
-  }
+  const apart = () => crowdApart(view.k, fitted, crowdSize(), TARGETS.some((k) => byKind.get(k)?.length));
 
   /** Where the crowd is dense, as light: once per filter, in the city's own units. */
   function makeGlow() {
@@ -263,14 +270,7 @@ export function cityMap(opts) {
   }
 
   /** The firms of a kind that are on the screen now (or `past` its edge), with their place on it. */
-  function visible(kind, past = 24) {
-    const at = [];
-    for (const f of byKind.get(kind) || []) {
-      const x = f.x * view.k + view.x, y = f.y * view.k + view.y;
-      if (x > -past && y > -past && x < size.w + past && y < size.h + past) at.push([x, y]);
-    }
-    return at;
-  }
+  const visible = (kind, past = 24) => onScreen(byKind.get(kind) || [], view, size, past);
 
   function lay() {
     clearTimeout(settling);
