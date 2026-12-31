@@ -1816,9 +1816,10 @@ def inbox_knows(store):
         registry = h.featuremap.registry.read() if hasattr(h, 'featuremap') else {}
         with store.connect() as con:
             loose = h.loose if hasattr(h, 'loose') else None
+            signed_in = h.logins.signed_in() if hasattr(h, 'logins') else None
             if loose is None or loose.error:  # after a failed read its list is an old one
-                return inbox.look(con, None, registry)
-            return inbox.look(con, loose.prs, registry, loose.read_at)
+                return inbox.look(con, None, registry, signed_in=signed_in)
+            return inbox.look(con, loose.prs, registry, loose.read_at, signed_in)
     except Exception:  # the inbox still opens, only its entries close by themselves less well
         log.exception('the inbox could not read what else the hub knows')
         return inbox.Known()

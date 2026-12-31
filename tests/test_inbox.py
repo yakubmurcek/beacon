@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inbox
+import logins
 from inbox import DAY, Known, sentence, threads, trouble
 from notify import Notify
 from store import Store
@@ -115,6 +116,22 @@ class EndsTest(unittest.TestCase):
         self.assertEqual(show(pr(2, red=True))['group'], 'needs')  # one failed check: still open, so still his
         self.assertIn('19', show(at=NOW - 3 * DAY)['title'])  # GitHub not read since: nothing is claimed
         self.assertEqual(show(at=NOW - 3 * DAY)['group'], 'needs')
+
+    def test_a_sign_in_ends_its_notice_without_a_green_one(self):
+        rows = Rows().add('🔑 Claude on devbox is signed out', 2 * HOUR, key='claude-login:devbox', source='🔑 Claude logins')
+        self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['over'], 'fixed')
+        for seen in ({}, {'laptop': (NOW, 0)}, {'devbox': (NOW - 3 * HOUR, 0)}):
+            self.assertEqual(rows.show(Known(signed_in=seen))[0]['group'], 'needs')
+
+    def test_a_login_the_server_refuses_ends_only_with_a_new_sign_in(self):
+        for level in ('urgent', 'normal'):  # the box's own check: its end date is 20 days off, so the hub reads it as good
+            rows = Rows().add('🔴 Claude login needs a refresh on devbox', 2 * HOUR, level=level, source='🤖 Claude Code',
+                              body="• devbox: login refused by Claude's servers")
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['group'], 'needs')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, NOW - 3 * HOUR)}))[0]['group'], 'needs')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, NOW - HOUR)}))[0]['over'], 'fixed')
+            rows.add('🔑 Claude on devbox signs out Friday', HOUR, key='claude-login:devbox', source='🔑 Claude logins')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['group'], 'needs')
 
     def test_waiting_answers_end_once_they_are_taken(self):
         rows = Rows().add('⚠️ Your answers on Decisions wait and no run has started for 20 min', 5 * HOUR, key='dispatch-stuck')
@@ -416,20 +433,25 @@ class CauseGoneTest(LiveHub, unittest.TestCase):
             con.execute('CREATE TABLE IF NOT EXISTS alarms (key TEXT)')
         pr = {'url': 'https://github.com/me/shop/pull/1', 'red': False, 'age_days': 9, 'tasks': []}
         loose = SimpleNamespace(error=None, prs=[pr], read_at=now)
+        ends = {'devbox': 0.0}
         n = Notify(hub.store)
         n.known = lambda: self.server.inbox_knows(hub.store)
         for title, key in (('⏸️ shop: 19 green PRs open over 1 working day', 'stuck-prs-me/shop'),
+                           ('🔑 Claude on devbox is signed out', 'claude-login:devbox'),
                            ('⚠️ Your answers on Decisions wait and no run has started for 20 min', 'dispatch-stuck')):
-            n.post({'title': title, 'key': key, 'source': 'gate'}, now=now - 2 * HOUR)
+            n.post({'title': title, 'key': key, 'source': logins.LOGINS}, now=now - 2 * HOUR)
         q = hub.questions.create({'question': 'Ship it?', 'options': ['Yes', 'No'], 'kind': 'decision', 'project': 'shop'})
         hub.questions.answer(q['id'], {'answer': 'Yes'})
         with hub.store.connect() as con:
             con.execute('UPDATE questions SET answered_at = ?', (now - 3 * HOUR,))
-        with mock.patch.object(hub, 'loose', loose, create=True):
+        with mock.patch.object(logins, 'BOXES', {'devbox': {}}), mock.patch.object(hub, 'loose', loose, create=True), \
+             mock.patch.object(hub, 'logins', logins.Logins(expiry=ends.get), create=True):
+            hub.logins.check(now)
             groups = {t['title']: t['group'] for t in n.view(now=now)['threads']}
-            self.assertEqual(sorted(groups.values()), ['broken', 'needs'], groups)
+            self.assertEqual(sorted(groups.values()), ['broken', 'needs', 'needs'], groups)
             self.assertIn('1 pull request in shop waits for your Merge', groups)
-            loose.prs = []
+            ends['devbox'], loose.prs = now + 30 * DAY, []
+            hub.logins.check(now)
             hub.questions.claim(q['id'], 'answer-dispatcher')
             self.assertEqual({t['group'] for t in n.view(now=now)['threads']}, {'earlier'})
 

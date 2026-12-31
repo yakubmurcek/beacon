@@ -1695,9 +1695,10 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
 How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
-it "Fixed", and so does what the hub reads itself (`cause_gone`): no answer of his waits for a run. "N green pull
-requests" shows how many still wait today and is "Closed" once all are merged or closed. A closed task, an answered card,
-or a pull request gone from a GitHub read newer than the ask
+it "Fixed", and so does what the hub reads itself (`cause_gone`): the box is signed in to Claude again (the login's end
+date ends only the hub's own notice; a box that says its login is refused waits for a sign-in), no answer of his waits for
+a run. "N green pull requests" shows how many still wait today and is "Closed" once all are merged or closed. A closed
+task, an answered card, or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
 keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.
