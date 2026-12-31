@@ -156,7 +156,7 @@
 
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
-   "parts": ["outreach.leads", "research.list"], "code": ["hub/outreach.py"], "jobs": []},
+   "parts": ["outreach.leads", "research.list"], "code": ["hub/outreach.py", "hub/callrules.py"], "jobs": []},
   {
    "id": "client-apps",
    "area": "business",

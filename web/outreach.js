@@ -37,6 +37,9 @@ function bandWord(r) {
   return r.status === 'sent' && r.touched ? word.replace('Sent', `Sent ${fmtDate(r.touched)}`) : word;
 }
 const CHANCE = { high: ['High', 'var(--good)'], mid: ['Medium', 'var(--accent)'], low: ['Low', 'var(--dim)'] };
+// may he call this firm with an offer (hub/callrules.py): its colour, its icon, and the short word a list row has room for
+const CALL = { ok: ['var(--good)', 'phone', 'OK to call'], consent: ['var(--orange)', 'phone', 'Needs their yes'],
+  check: ['var(--warn)', 'phone', 'Check first'], no: ['var(--bad)', 'ban', "Don't call"] };
 const AI = { native: [3, 'AI-native'], daily: [2, 'AI daily'], mentioned: [1, 'AI mentioned'], none: [0, 'No AI'] };
 // one colour per project, the same on Leads and Research
 const PCOL = ['var(--teal)', 'var(--violet)', 'var(--yellow)', 'var(--orange)', 'var(--lime)', 'var(--pink)', 'var(--blue)', 'var(--sky)',
@@ -124,7 +127,7 @@ const fieldIc = (v) => /\bIT\b|software|dev/i.test(v || '') ? 'laptop' : /econom
   : /engineer|tech|research|science/i.test(v || '') ? 'gear' : 'shapes';
 const placeIc = (v) => /remote|home/i.test(v || '') ? 'home' : /elsewhere|abroad|other/i.test(v || '') ? 'map' : 'pin';
 const REACH_IC = { 'E-mail': 'mail', Phone: 'phone', 'Web form': 'file', 'Website only': 'globe', 'No contact yet': 'x' };
-const FACET_IC = { State: 'send', Reach: 'phone', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
+const FACET_IC = { State: 'send', Reach: 'phone', Calls: 'phone', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
 function valueGlyph(k, v) {
   if (k === 'State') {
     const hit = Object.entries(BAND).find(([, x]) => x[1] === v);
@@ -137,6 +140,10 @@ function valueGlyph(k, v) {
     return lv ? h('span', { class: 'aiglyph' }, ic('spark'), bars3(AI[lv][0], 'var(--cyan)')) : ic('spark');
   }
   if (k === 'Reach') return ic(REACH_IC[v] || 'phone');
+  if (k === 'Calls') {
+    const [col, icon] = Object.values(CALL).find((x) => x[2] === v) || ['var(--dim)', 'x'];
+    return h('span', { class: 'callg', style: `--cl:${col}` }, ic(icon));
+  }
   if (k === 'Field') return ic(fieldIc(v));
   if (k === 'Where' || k === 'Town') return ic(placeIc(v));
   if (k === 'Posted' || k === 'Age') return ic('clock', /today|week/i.test(v) ? 'fresh' : '');
@@ -212,6 +219,7 @@ function reachOf(r) {  // how he can get to them today
 }
 function facetsOf(r) {
   const f = { State: [stateWord(r)], Reach: reachOf(r), ...(r.facets || {}) };
+  if (r.project !== JOBS) f.Calls = [r.call ? CALL[r.call.state][2] : 'No number'];
   if (r.chance && !f.Chance) f.Chance = [`${(CHANCE[r.chance] || [r.chance])[0]} chance`];
   if (r.segment && !f.Type) f.Type = [r.segment];
   const town = (r.town || '').split(/[·,]/)[0].trim();
@@ -233,7 +241,7 @@ function ageOf(when) {
 const ORDER = {
   get Age() { return AGES; }, get Posted() { return POSTED; },
   get State() { return [...Object.values(BAND).map((x) => x[1]), "Ad closed: don't send", 'Ad closed: skip it']; },
-  Reach: Object.keys(REACH_IC),
+  Reach: Object.keys(REACH_IC), Calls: [...Object.values(CALL).map((x) => x[2]), 'No number'],
   get AI() { return [...Object.values(AI).map((x) => x[1]), 'Not rated']; }, Chance: ['High chance', 'Medium chance', 'Low chance'] };
 function facetList(rows) {  // [name, [[value, count]...]] for filters that split these rows into 2-14 useful parts
   const out = {};
@@ -402,7 +410,12 @@ function rowEdge(r, g) {  // the right edge: the stage while searching (a search
   const chance = CHANCE[r.chance];
   return h('span', { class: 'lr-r' }, st.q.trim() ? h('span', { class: 'lstage', style: `--sc:${SCOL[g]}` }, SWORD[g]) : null,
     h('span', { class: 'lage', title: r.touched ? `Last touched ${dayMonth(r.touched)}` : '' }, ageOfDay(r.touched)),
-    chance ? h('span', { class: 'lch', title: `${chance[0]} chance` }, meter(r.chance), chance[0]) : null);
+    chance ? h('span', { class: 'lch', title: `${chance[0]} chance` }, meter(r.chance), chance[0]) : null,
+    r.call ? callChip(r.call) : null);
+}
+function callChip(c) {
+  const [col, icon, word] = CALL[c.state];
+  return h('span', { class: 'lcall', style: `--cl:${col}`, title: c.why }, ic(icon), word);
 }
 
 function renderList() {
@@ -445,12 +458,14 @@ function phoneOf(r) {  // the first number only, to call and to read: a row may 
   const url = x.url.split(/[;,/]/)[0];
   return { url, text: x.text.split(/[,;(/]/)[0].trim() || url.slice(4) };
 }
+/** The number to offer as the next step: only where the firm said yes, or a call sells nothing (the job search). */
+const dialOf = (r) => (!r.call || r.call.state === 'ok' ? phoneOf(r) : null);
 function upNext() {
   const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !onHold(r) && !(r.agent && r.agent.status !== 'done'))
-    .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+    .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || dialOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
   if (!cand.length) return null;
   const at = st.up % cand.length, u = cand[at];
-  const mail = mailOf(u), email = emailOf(u), phone = phoneOf(u);
+  const mail = mailOf(u), email = emailOf(u), phone = dialOf(u);
   const line = mail ? (email ? `Mail is written · send it to ${email}` : 'Mail is written · find where to send it') : (u.next || 'Write the first message');
   const go = mail ? h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u, false, 'mail') }, 'Send the mail')
     : phone ? h('a', { class: 'btn pri', href: phone.url }, `Call ${phone.text}`)
@@ -785,6 +800,7 @@ function leadPanel(r) {
       h('div', { class: 'nbox' }, h('span', { class: 'ni' }, ic('arrow')),
         h('div', null, h('div', { class: 'lab' }, 'Next step'), h('p', null, r.next || (stageOf(r) === 'out' ? 'Nothing: dropped' : 'No step set yet')),
           h('div', { class: 'ld-moves' }, movesFor(r, 'detail')))),
+      h('div', { class: 'callslot' }, callBox(r)),
       hi.length ? h('div', { class: 'his' }, hi.map((x) => h('div', { class: 'hi', style: `--tc:${x.tc}` }, ic('spark'), h('b', null, x.t), h('span', null, x.s)))) : null,
       knowOf(r),
       r.ai && r.ai_why ? why('spark', `AI in this job: ${(AI[r.ai] || [0, r.ai])[1]}`, r.ai_why) : null,
@@ -798,6 +814,44 @@ function leadPanel(r) {
     h('div', { class: 'acts' }, pager(),
       srcLinks.map(([t, u]) => h('a', { class: 'btn sm src', href: u, title: t, ...ext(u) }, ic('link'), h('span', null, t))),
       h('button', { type: 'button', class: 'btn sm back', onclick: () => closeLead() }, 'Back to overview')));
+}
+
+// ------------------------------------------------------------ may he call them
+// Where the number came from, what that means for a call with an offer, and what the firm itself said (hub/callrules.py).
+// He writes the answer down here; the open note uses st.moving, so a refresh waits for it like for a move's note.
+function callBox(r) {
+  if (!r.call) return null;
+  const c = r.call, [col, icon] = CALL[c.state];
+  const open = st.moving && st.moving.key === r.id && st.moving.where === 'call' ? st.moving : null;
+  const ask = (say) => () => { st.moving = { key: r.id, where: 'call', say }; rerender(); /** @type {HTMLElement | null} */ (document.querySelector('.callbox .mv-note'))?.focus(); };
+  const facts = [c.from ? `Number from: ${c.from}` : '', c.said ? `Noted ${dayMonth(c.at)}${c.note ? `: ${c.note}` : ''}` : ''].filter(Boolean);
+  return h('div', { class: 'callbox', style: `--cl:${col}` }, h('span', { class: 'ni' }, ic(icon)),
+    h('div', null, h('div', { class: 'lab' }, 'Calling them with an offer'), h('b', { class: 'cw' }, c.word), h('p', null, c.why),
+      facts.map((t) => h('p', { class: 'cf' }, t)),
+      c.said ? null : h('p', { class: 'cf' }, 'Asking by phone, e-mail or SMS counts as an offer too: ask in person or by letter. ',
+        h('a', { href: c.rules, target: '_blank', rel: 'noopener' }, 'The rules (Czech)')),
+      open ? callNote(r, open) : h('div', { class: 'moves' },
+        c.said === 'no' ? null : h('button', { type: 'button', class: 'mv', onclick: ask('no') }, ic('ban'), 'They said no'),
+        c.said === 'yes' ? null : h('button', { type: 'button', class: 'mv', onclick: ask('yes') }, ic('check'), 'They said yes'),
+        c.said ? h('button', { type: 'button', class: 'mv ghost', onclick: (e) => saveCall(r, '', '', e.currentTarget) }, 'Take it back') : null)));
+}
+function callNote(r, open) {
+  const yes = open.say === 'yes';
+  const go = h('button', { type: 'button', class: 'mv go', disabled: yes && !(open.note || '').trim(), onclick: () => saveCall(r, open.say, open.note || '', go) },
+    ic(yes ? 'check' : 'ban'), yes ? 'Save their yes' : 'Never call them');
+  const note = h('textarea', { class: 'mv-note', rows: '2', 'aria-label': 'Note', placeholder: yes ? 'Who said yes, when and how? (needed as proof)' : 'What did they say? (optional)',
+    oninput: (e) => { open.note = e.target.value; go.disabled = yes && !open.note.trim(); } });
+  note.value = open.note || '';
+  return h('div', { class: 'mv-ask' }, note, h('div', { class: 'mv-row' }, go,
+    h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; if (late) render(); else rerender(); } }, 'Cancel')));
+}
+async function saveCall(r, say, note, btn) {
+  btn.disabled = true;
+  try {
+    await api('/api/outreach/call', { lead: r.id, say, note });
+    st.moving = null; painted = '';
+    await load();  // draws the list and the open lead again: the same number may sit on another firm's row
+  } catch (e) { btn.disabled = false; showError(e); }
 }
 
 // ------------------------------------------------------------ next moves
@@ -857,6 +911,8 @@ function rerender() {  // the list and an open lead's moves, keeping the panel's
   if (!r) { renderSide(); return; }
   const slot = d.querySelector('.ld-moves');
   if (slot) slot.replaceChildren(movesFor(r, 'detail') || '');
+  const calls = d.querySelector('.callslot');
+  if (calls) calls.replaceChildren(callBox(r) || '');
   for (const x of d.querySelectorAll('.mail-edit')) x.replaceChildren(movesFor(r, 'mail') || '');
   const ask = /** @type {HTMLElement | null} */ (d.querySelector('.mail-edit .mv-note'));
   if (ask && st.moving && st.moving.where === 'mail' && st.moving.focus) { st.moving.focus = false; ask.focus(); ask.scrollIntoView({ block: 'center', behavior: 'smooth' }); }

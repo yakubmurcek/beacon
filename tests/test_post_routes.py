@@ -15,7 +15,8 @@ from test_tasks import ROOT, LiveHub
 FIXTURE = os.path.join(ROOT, 'tests', 'fixtures', 'post-routes.json')
 PATHS = [
     '/api/tasks', '/api/tasks/1', '/api/tasks/1/comments', '/api/tasks/1/sessions', '/api/tasks/x',
-    '/api/outreach/move', '/api/questions', '/api/questions/1', '/api/questions/1/answer', '/api/questions/1/reopen',
+    '/api/outreach/move', '/api/outreach/call',
+    '/api/questions', '/api/questions/1', '/api/questions/1/answer', '/api/questions/1/reopen',
     '/api/questions/1/withdraw', '/api/questions/1/claim', '/api/questions/1/release', '/api/questions/1/waiting',
     '/api/questions/1/handoff', '/api/questions/1/see', '/api/questions/1/flag', '/api/questions/1/applied',
     '/api/questions/x', '/api/feedback', '/api/rules/sweep', '/api/rules/1', '/api/rules/uses/1/undo', '/api/rules/x',

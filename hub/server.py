@@ -850,6 +850,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {'error': f'bad request: {e}'})
         return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
+    def post_outreach_call(self, path):
+        """What a firm told him about being called: no, yes (with a note), or '' to take it back."""
+        who, body = self.writer_body()
+        if not who:
+            return
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he says what a firm told him'})
+        try:
+            self.outreach.call(str(body.get('lead') or ''), str(body.get('say') or ''), str(body.get('note') or ''))
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(200, {'ok': True})
+
     def get_journey(self, path, q):
         """The Journey page: the board, or one task's timeline (hub/journey.py)."""
         tid = path.removeprefix('/api/journey').strip('/')
@@ -1652,6 +1667,7 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/outreach/call': (None, Handler.post_outreach_call),
     '/api/meetings/mark': ('meetings', Handler.post_meetings),  # his Done / Skip on a recording
     '/api/meetings/task': ('meetings', Handler.post_meetings),  # one suggested task filed from a recording
     '/api/moves': ('moves', Handler.post_moves),
@@ -1819,7 +1835,7 @@ def main():
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
-                                live=Handler.store.live_now).use_job_search()
+                                live=Handler.store.live_now).use_job_search().keep_calls(Handler.store)
     Handler.knowledge, Handler.shown = open_brain(loops)
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)

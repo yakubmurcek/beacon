@@ -1150,6 +1150,7 @@ district counts as its town). A lead's id, in links and moves, is its group, nam
 | `chance`, `chance_why`, `person` | `high` / `mid` / `low` (any case; `medium` is `mid`) and why; who to write to |
 | `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Reach (e-mail, phone, web form, website only), Chance, Type and Posted filters from the fields here |
 | `ai`, `ai_why`, `posted`, `ad` | the most AI any role asks for (`native` / `daily` / `mentioned` / `none`) and the ad's own words; the newest open ad's date; `closed` when every ad closed |
+| `phone_from` | where its phone number was found: `website` (their own), `directory`, `maps`, `osm`; left out = nobody wrote it down. Decides what the card says about calling, below |
 | `moves` | the buttons, below |
 | `detail` | the sections a tap opens: `[{title, rows, mail?}]` |
 
@@ -1160,6 +1161,13 @@ body}`, plus `firm` and `where`, the firm and the form or site to send it throug
 send link and a Copy text button.
 
 A row labelled Phone gets its `tel:` link from the number in its text, so every number can be tapped.
+
+**May he call them** (`hub/callrules.py`): every lead with a number, outside the job search, says OK to call, Only with their
+yes, Check first or Don't call, with the reason, as a word on its row, a box on its card and the Calls filter. The rules are
+Czech law (an offer by phone needs the firm's yes; the module's docstring has the source). `POST /api/outreach/call`
+`{"lead", "say": "no" | "yes" | "", "note"}` (his login only) keeps what the firm told him in `call_answers`, one row per answer,
+the newest counting for that lead and for every lead with the same number. A yes needs a note. A no takes the number's link
+off the page. Up next offers a call only where the state is OK.
 
 **Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
 moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job
