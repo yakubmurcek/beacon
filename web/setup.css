@@ -70,4 +70,6 @@
   .su-cmd { flex-direction: column; align-items: stretch; padding: var(--sp-3); }
   .su-copy { justify-content: center; min-height: 44px; }
   .su-steps { flex-direction: column; }
+  .su-part:has(> .su-undo) { flex-wrap: wrap; }  /* the undo gets its own line, a finger tall */
+  .su-undo { flex: 1 0 100%; min-height: 44px; }
 }
