@@ -307,7 +307,7 @@ and in each bundle's task; the hub only holds the switches, the queue and the an
 Labs holds every experiment, not only the ask-in-words chat: a row of tiles on top of `/labs` opens each one.
 The Beacon map is everything Beacon does, drawn live, so a feature built in one session is never forgotten: each star
 is one outcome for the owner, grouped by area, coloured by its live state (its jobs run / one fails or work is stuck / a
-job is gone / no live check yet). Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
+job is gone / no live check yet, drawn hollow); the ones in trouble are also named above the sky. Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
 router, the queue, the workers, open PRs and the tasks stuck in doing, with moving dots where work flows), its knobs as
 they really run, what watches it, the files and jobs underneath and the pages it shows on.
 
@@ -323,6 +323,15 @@ they really run, what watches it, the files and jobs underneath and the pages it
   workflow registry live (hub/flows.py) and adds, in the "Runs by itself" area, one star per pipeline and one per
   registry area for every workflow no pipeline or feature already shows, each job with its live state. A job listed
   under a feature's `jobs` shows there instead.
+- Data feeds (task 2543): every piece of data Beacon makes is a `feeds` entry in `web/features.json`: the feature
+  that makes it, its tables (none = kept in memory) and the GET routes that serve it (`/api/live#now` when it rides
+  as a field on another answer). Who reads it is never written down: `hub/featuremap.py` finds it in the code on
+  every `/api/map` call, in each page's modules (imports followed, comments skipped), the agents in `client/` and
+  the collectors, plus the Labs sources and readers outside this repo (`elsewhere`: the TV wall, the desk box) the
+  feed names. Below the sky the map draws maker → data → pages; a feed nothing reads says "Plugged into nothing"
+  (red), one only agents read says "no page shows it" (orange), and the hero counts both. The Labs source
+  `beacon_map` lists them too. `tests/test_featuremap.py` fails when a hub table or a GET `/api/` route belongs to
+  no feed and no `plumbing` line, so new data lands on the map in the same commit.
 - Read-only: changing a knob spends his weekly limit, so it comes as a decision card.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)
@@ -451,7 +460,8 @@ Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`
 [hub/swr.py](../hub/swr.py) with `send_cached`: a page (it sends `X-Stale-Ok`) gets the last build at once, marked
 `X-Stale` while a newer one is made; an agent or a script gets a live one. Every JSON read carries an ETag, so a poll
 that finds nothing new costs a 304. Outreach's list (`?part=list`) goes without the leads' details (`?part=detail`,
-loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
+loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile. The project
+pages' own slow reads come right after the newest 30 days (`Store.warm(then=)`), not behind all 800.
 
 ### Loading
 
@@ -637,6 +647,22 @@ letters); `registry.extra` adds aliases or words, or pins a machine. `--until DA
 registry that has not seen a test set); `--prompt` prints the one line per active project a routing model reads. The
 output holds project names, so it lives outside the repo (`registry.path`). Tests: `tests/test_registry.py`.
 
+## Factory: http://beacon/factory
+
+How work moves through Beacon: a loop of six stages, each opening its own left-to-right flow, with how every hand-off happens
+written on its line. **Pages**, the second view, shows which page leads to which, and the taps that did nothing.
+
+- **Words** (`web/factory.json`): stages, parts and lines. A part's `proof` names a file and words that must be in it, so a
+  mechanic that changes fails `tests/test_factory.py` until its text is right again.
+- **Lamps** (`hub/factory.py`, `GET /api/factory`): read when asked, from the readers the other pages use. Green needs a fresh
+  sign, red says what is wrong, hollow means nothing says either way (also when a source is down); a step he does has none. A
+  stage is red when any part is, else it follows the part it lives on (`HEART`). A new part needs its `p_<part>` method.
+- **Who asked**: a worker signs its notes and questions as its chat (`Claude Code <id>`), so they are told apart by the run ids in
+  the pickup notes. **Not known, and shown so**: whether an answer woke the chat or its copy.
+- **Page links** are read from each page's own HTML and scripts; `every` lists all pages, `data` has links only its data knows. His dead
+  taps (14 days, from the usage events) never stay in the browser's copy. Reads need his login or the agents' token.
+- **Labs**: source `factory`, broken parts first.
+
 ## Journeys: http://beacon/journey
 
 What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (workers busy, waits
@@ -709,6 +735,21 @@ and stores only his taps, hour tags and one line a day (`day_marks` in the usage
 `GET /api/today?date=`, `POST /api/today/{mark,hour,note,sales}`: reading needs his login or the token, writing his login.
 Labs source `my_day`. Lighthouse's own phone page (`/lighthouse/today`) gave up the tab and is a ⌘K search away.
 
+## Project: http://beacon/project?k=KEY (task 2567)
+
+Tapping a project (a Team card, a Week card, the project chip of an open task, a game in the build log) opens its own
+page; `/project` alone lists every project. [hub/project.py](../hub/project.py) stores nothing and joins, over the last 30 days:
+
+- **Money and people**: the Results parts of the platform that names the project: the Roblox game (settings
+  `rank.game_name`), or the App Store when its report holds that one app. Bank income and invoices have no project.
+  "Money in" is what he can get (Team's rule); Robux under the cash-out line are shown apart.
+- **Went live**: App Store versions, Roblox updates and site deploys whose name starts with the project's name.
+- **AI use**: the usage store filtered to the folder, value at API list price. `hq` adds up its `folders`.
+- **Your time**: "His own hours" above. **Diary** (14 days): the Week page's session endings, closed tasks, releases.
+
+What no source covers is `null` and drawn as "—": no store, no transcripts on this box, a day after the collectors' last
+report. `GET /api/project?k=` needs his login or the token. Labs source `my_time_projects`.
+
 ## Navigation: five main tabs, one group row
 
 Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
@@ -728,7 +769,7 @@ stars round a glowing core (a bigger kind shares its stars), linked to its neigh
 Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
 only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
 kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
-`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Lighthouse, Usage map) with Feedback on this page, and three
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Projects, Lighthouse, Usage map) with Feedback on this page, and three
 questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
 These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
 
@@ -1429,10 +1470,10 @@ a note: read it whole at the commit, add its path, open the page and read it the
 ### Meetings: http://beacon/meetings (task 2475)
 
 Knowledge's second tab: every recorded meeting and dictated note (Wispr Flow first, older Voice Memo calls folded),
-who it was with, a one-line topic, and whether it was dealt with: 🔴 not talked through, 💬 talked through with
+who it was with, a one-line topic, and whether it was dealt with (the bar on top and each card say so in words): 💬 talked through with
 Claude (a session he drove names it in ai-corpus), 🗂️ tasks made (a task body names its transcript), or his own
 ✅ Done / Skip. Each card lists the digest's suggested tasks; **+ Make task** files one, linked back by the transcript
-path. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
+path. One search finds a name or a topic in every recording, whatever the filter. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
 `MEETINGS_DIR`); kept fresh by the Wispr sync job. Code and API: `hub/meetings.py` (its docstring), `web/meetings.*`;
 his marks live in `meeting_marks` (Postgres mirror too). Reads need his login or the token; marks and tasks only his
 login.
@@ -1444,17 +1485,46 @@ folded at the foot "How this list was made" (one weekly run). The scout is a job
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
+Since 2026-12-23 plain code reads the known event sites first, the scouts look beyond them, and every collected event is
+either on the list or left out with a reason; the page names each site, what it gave and the ones that would not open.
 The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
 kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
 block. What is over is left out.
 
-His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
-and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+What the page is for, top down: **Your plan** (what he marked Going, soonest first, with the one step left: Sign up,
+then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the whole
+list as one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
+are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
+feeds the Near filter (1.5 h or less). After work (16:00 or later, or a weekend) and Free narrow any other choice and stay
+on the device too. An event in a far town names what else is on there the same day. `new` is a club no list at least three days older had. A form that takes
+no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
+link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
+
+**Trips** (`hub/trips.py`, `web/events-map.js`): a map of the towns with events and, for one trip, the ride there and
+back and a bed. Good events (5 or more) two days in a row in a town over 1.5 h away make one trip with a night there;
+the days he goes to come first. `GET /api/eventscout/way?town=&in=&out=` asks RegioJet and FlixBus (the open services
+their own sites use) for that day and picks three rides each way: the best (price plus `hour_worth` per hour away, and
+400 on top for coming home between two and six), the cheapest and the fastest. A ride arrives 40 minutes before the
+start and leaves 40 minutes after the end (two hours after the start, which the page says; an unknown hour counts as
+nine to five); one that has left is no offer. All events he goes to on one day are one trip. When the last ride home
+is past midnight or missing, the morning's ride after a night there is offered; between two days it says what going
+home would cost instead. Carriers without open prices (České dráhy, Leo Express) are links to the timetable. It asks
+only while the page is open (for the trip shown), keeps an answer an hour, says when the prices were read, and stops
+at 300 questions a day. Beds: a friend's name he saved for the town (`POST /api/eventscout/friend`, his login only,
+kept in `eventscout/friends.json`, never in the repo), the places in settings with the price they had on `stays_seen`,
+and Booking and Airbnb searches with his dates. Nothing is booked here. Towns, places and the map's outline are
+settings (`events` in `config.example.json`).
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
+he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
 when its link, hour or dates change. Hiding keeps every date of the club, and a new date under its own link is known by
 the same site, city and title. A date he goes to that the newest list lost still shows, with a warning. A broken
-marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
-form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar is a file
+(`GET /api/eventscout/event.ics?url=&start=`) his own calendar app opens, with alerts a day before and when it is time to
+leave; the page signs him up nowhere. Once an event he went to is over, **How was it?** asks for 14 days: Good room, Not
+worth it or Didn't go (marks `good`, `poor`, `missed`); the club's next dates carry the answer, and one not worth it leaves
+the best three. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.
 
 What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35
@@ -1468,7 +1538,7 @@ turns red.
 Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
+Code: `hub/eventscout.py`, `hub/trips.py`, `web/events.*`, `web/events-map.js`, `web/events-one.js`, `web/events-how.js`.
 
 ## Clients: http://beacon/clients (task 2713)
 

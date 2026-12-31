@@ -23,7 +23,7 @@ class Stub:
 
 
 SERVICES = ('outcomes', 'studio', 'rank', 'aijobs', 'endings', 'machines', 'names', 'outreach', 'labs', 'rules', 'buildlog',
-            'knowledge', 'week', 'journey')
+            'knowledge', 'week', 'journey', 'factory')
 AGENT = {'Authorization': 'Bearer tok'}
 PATHS = [
     '/api/outcomes', '/api/team', '/api/live', '/api/rank', '/api/ai', '/api/endings', '/api/endings/missed',
@@ -35,6 +35,7 @@ PATHS = [
     '/api/questions',
     '/api/rules', '/api/gate/approval', '/api/gate/log', '/api/buildlog', '/api/buildlog/game',
     '/api/buildlog/session', '/api/buildlog/zzz', '/api/week', '/api/journey', '/api/journey/7', '/api/journey/x',
+    '/api/factory',
     '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
 ]
 # path -> status (no services: anonymous, token; every service: anonymous, token), read from the router
@@ -83,6 +84,7 @@ STATUS = {
     '/api/journey': (404, 404, 200, 200),
     '/api/journey/7': (404, 404, 200, 200),
     '/api/journey/x': (404, 404, 404, 404),
+    '/api/factory': (404, 404, 401, 200),
     '/api/nothing': (404, 404, 404, 404),
     '/': (200, 200, 200, 200),
     '/outreach/doc?p=x.md': (404, 404, 404, 404),

@@ -150,7 +150,8 @@ class Hours:
         self.store, self.tasks, self.labs = store, tasks, labs
         self.db: str = corpus_db or cast(str, settings.corpus_db())
 
-    def view(self, days: int = 7) -> dict[str, Any]:
+    def view(self, days: int = 7, threads: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """His hours over the last `days` days; `threads`: these days' sessions, when the caller already read them."""
         days = max(1, min(DAYS_MAX, days))
         today = self.store.today()
         first = (datetime.date.fromisoformat(today) - datetime.timedelta(days=days - 1)).isoformat()
@@ -162,7 +163,7 @@ class Hours:
         out: dict[str, Any] = {'from': first, 'to': today, 'rule': {k: r[k] for k in ('cap_min', 'first_min')},
                                'corpus': {'ok': False}, 'days': [{'date': d, 'minutes': 0, 'projects': {}} for d in dates],
                                'projects': [], 'minutes': 0}
-        slices = self.slices(start, end)
+        slices = self.slices(start, end, threads)
         if slices is None:
             return out
         out['days'] = per_day(slices, dates, self.store.tz)
@@ -176,10 +177,12 @@ class Hours:
         out['corpus'] = {'ok': True}
         return out
 
-    def slices(self, start: float, end: float) -> list[tuple[float, float, dict[str, float]]] | None:
+    def slices(self, start: float, end: float,
+               threads: list[dict[str, Any]] | None = None) -> list[tuple[float, float, dict[str, float]]] | None:
         """His time in [start, end) as wall-clock slices with each project's share; None when the corpus is away."""
         r = rules()
-        threads = week.read_corpus(self.db, start, end, week.markers()) if os.path.exists(self.db) else None
+        if threads is None and os.path.exists(self.db):
+            threads = week.read_corpus(self.db, start, end, week.markers())
         if threads is None:
             return None
         ss = [t for t in threads if week.driven(t)]

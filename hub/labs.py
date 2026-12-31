@@ -25,10 +25,12 @@ import tempfile
 import threading
 import time
 import unicodedata
+from typing import TYPE_CHECKING
 
 from backups import Backups
 from clients import Clients
 from eventscout import EventScout
+from factory import Factory
 from featuremap import FeatureMap
 from journey import Journey
 from marketmap import MarketMap
@@ -42,6 +44,9 @@ from store import LAYER_FIELDS
 from today import Today
 from ux import Ux
 from xfeed import XFeed
+
+if TYPE_CHECKING:
+    from project import Project
 
 log = logging.getLogger('beacon.labs')
 
@@ -130,8 +135,10 @@ class Labs:
         self.storage = Storage(live=self.disks_now)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
+        self.factory: Factory | None = None  # hub/factory.py, set by the server: its factory source
         self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
         self.today: Today | None = None  # hub/today.py, set by the server: its my_day source
+        self.project: Project | None = None  # hub/project.py, set by the server: its my_time_projects source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.market: MarketMap | None = None  # hub/marketmap.py, set by the server: its market source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
@@ -382,6 +389,8 @@ class Labs:
         'prompts_days': ('messages he typed to agents per day', lambda s, d: s.series(d, 'prompts', 'messages')),
         'spend_projects': ('work value (API list price, not money spent) by project, $', lambda s, d: s.breakdown(d, 'by_project', 'cost', '$')),
         'time_projects': ('agent hours by project', lambda s, d: s.breakdown(d, 'by_project', 'active_min', 'h', 1 / 60)),
+        'my_time_projects': ('his own hours by project (prompting, reading, thinking; not the agents), last 30 days',
+                             lambda s, d: s.project.labs() if s.project else {'kind': 'breakdown', 'unit': 'h', 'items': []}),
         'spend_machines': ('work value (API list price, not money spent) by machine, $', lambda s, d: s.breakdown(d, 'by_machine', 'cost', '$')),
         'spend_models': ('work value (API list price, not money spent) by model family, $', lambda s, d: s.models(d)),
         'sessions_live': ('agent sessions open right now: working, or waiting for him', lambda s, d: s.sessions_live()),
@@ -406,6 +415,10 @@ class Labs:
                        'on screen. Bind a list card with "limit":12',
                        lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
                                      else {'kind': 'items', 'count': 0, 'items': []})),
+        'factory': ('how work moves through Beacon (the Factory page): each part that is broken now with what is wrong, then '
+                    'the six stages (chats, tasks, agents, merging, decisions, answers) with how they do (good = works, '
+                    'bad = a part is broken, warn = nothing says either way). Bind a list card with "limit":12',
+                    lambda s, d: s.factory.labs() if s.factory else {'kind': 'items', 'count': 0, 'items': []}),
         'client_apps': ('the apps his clients pay for: up or down, uptime over 30 days, how often each was used and when last '
                         '(good = up, warn = one part needs a look or not checked, bad = down)',
                         lambda s, d: s.clients.labs()),

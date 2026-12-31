@@ -48,6 +48,11 @@ class Rules(unittest.TestCase):
         self.assertEqual((dates1[0], dates1[-1]), ('2026-11-21', '2026-11-27'))
         self.assertEqual(end1, start)
 
+    def test_a_long_line_ends_at_a_word(self):
+        got = week.first_line('word ' * 100)
+        self.assertTrue(got.endswith('word…') and len(got) <= week.LINE_MAX, got)
+        self.assertEqual(week.first_line('Short and whole.'), 'Short and whole.')
+
     def test_the_last_reply_first_line_is_the_state(self):
         self.assertEqual(week.outcome('**✅ Done: the build is up.**\n\nmore'), ('done', 'Done: the build is up.'))
         self.assertEqual(week.outcome('⚠️ Not yet: [the PR](https://x) waits.'), ('stuck', 'Not yet: the PR waits.'))

@@ -92,8 +92,9 @@ class AskTailscaledTest(unittest.TestCase):
 
 
 READ = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 'eventscout', '/api/week': 'week',
-        '/api/knowledge/overview': 'knowledge', '/api/today': 'today', '/api/market': 'market'}
-PRIVATE = {*READ, '/api/market/firm', '/api/market/base', '/api/market/shot',
+        '/api/knowledge/overview': 'knowledge', '/api/today': 'today', '/api/market': 'market', '/api/project': 'project'}
+PRIVATE = {*READ, '/api/eventscout/way', '/api/eventscout/event.ics', '/api/factory',
+           '/api/market/firm', '/api/market/base', '/api/market/shot',
            '/api/ux', '/api/map', '/api/job-runs', '/api/job-runs/log', '/api/moves', '/api/labs/views',
            '/api/talk/mirror', '/api/tasks/auth', '/api/buildlog', '/api/knowledge/', '/api/shown/', '/api/questions/file/'}
 # What any device on the tailnet may read. A new route is private by itself; to open one it joins this list, and this
@@ -117,7 +118,7 @@ class PrivatePagesTest(LiveHub, unittest.TestCase):
         super().setUp()
         table = [*self.server.GET_ROUTES.values(), *(r for _, r in self.server.GET_PREFIXES)]
         for name in {name for name, _ in table if name} | {'knowledge'}:  # there, with something to say: only the check refuses
-            views = ('view', 'clients.view', 'overview')
+            views = ('view', 'clients.view', 'overview', 'index')
             part = mock.Mock(**{f'{view}.return_value': {'secret': name} for view in views})
             self.patch(self.server.Handler, name, part)
         self.patch(self.server, 'CACHE', self.server.SWR())  # its own answers, not another test's
