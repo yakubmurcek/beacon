@@ -128,7 +128,7 @@ def clean(doc: object) -> Obj:
         if f.get('state') in UNSAFE:   # betting ads, or a site somebody broke into: never a link
             f['url'] = ''
         if stale := obj(f.get('stale')):
-            f['stale'] = {**stale, 'url': link(stale.get('url'))}
+            f['stale'] = {**stale, 'url': '' if f.get('state') in UNSAFE else link(stale.get('url'))}
     niches = [{**n, **{k: link(n.get(k)) for k in ('value_url', 'why_now_url')}}
               for n in map(obj, rows(d.get('niches'))) if n.get('id')]
     linked = {k: [{**x, 'url': link(x.get('url'))} for x in map(obj, rows(d.get(k)))] for k in ('funnel', 'sources')}
@@ -324,6 +324,10 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
              ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
+    look = ('Never open its site, and link to it nowhere: use only the facts above, and say in the letter what was seen and when.'
+            if unsafe else
+            'Open its site and check every claim above that the letter will use. One that no longer holds is left out.')
+    proof = 'comes from the facts above, its site never opened' if unsafe else 'was seen on the site today'
     known = '\n'.join(f'- {k}: {" ".join(str(v).split())}' for k, v in facts if v)
     return f"""## Goal
 A short approach letter to {firm['name']} ({city}) lies ready as a draft on its card in Outreach. Nobody has been contacted.
@@ -333,13 +337,13 @@ A short approach letter to {firm['name']} ({city}) lies ready as a draft on its 
 
 ## Steps
 1. Look whether the firm is in Outreach already. A client, or one that was written to: stop and say so on this task.
-2. Open its site and check every claim above that the letter will use. One that no longer holds is left out.
+2. {look}
 3. Write the letter in the firm's language, with the owner's writing skill and his cold outreach notes. Start from the owner's
-   problem, not from the website: a trouble of the trade above that something seen today says this firm has too, what it
+   problem, not from the website: a trouble of the trade above that something seen on this firm says it has too, what it
    costs them, how we would fix it and the number that will show it worked, one easy next step. No sign of any of them:
    ask about it, never claim it. The site's faults are only the proof. Keep to the rule of the trade above.
 4. Save it as a draft on the firm's row in Outreach's hand-kept list, with these facts and links.
 5. Send nothing: no mail, no form, no message. Sending is his own step.
 
 ## Done-test
-The firm's card on /outreach shows the draft, and each claim in it was seen on the site today."""
+The firm's card on /outreach shows the draft, and each claim in it {proof}."""

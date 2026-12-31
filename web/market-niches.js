@@ -1,7 +1,7 @@
 // The niches on /market as cards: whom to sell to, told in firms, real websites and Kč. No axes and no scores: a card shows
 // the sites themselves. A tap on a niche filters the list and opens that niche here, with a wall of its sites.
 import { h, num, picture } from './shared.js';
-import { cap, hue, ic, mark, marketUrl, nicheIcon, outLink, plural, sum } from './market-parts.js';
+import { at, cap, hue, ic, mark, marketUrl, nicheIcon, outLink, plural, sum } from './market-parts.js';
 
 const CARD = 3;                                    // firms to write to first that earn a niche a picture
 const CARDS = 9;
@@ -33,7 +33,7 @@ const troubles = (list) => (list?.length ? h('section', null, h('h3', null, 'Wha
   h('div', null, h('b', null, p.problem), h('p', null, `Try: ${firstFix(p.fix)}`), p.ask[0] ? h('p', { class: 'ask' }, `Ask: “${p.ask[0]}”`) : null,
     p.sources[0] ? outLink(p.sources[0], 'out', 'Source') : h('small', null, 'No public source'))))) : null);
 
-const site = (f, onFirm, cls = '') => h('a', { class: `mk-site ${cls}`, href: `?firm=${encodeURIComponent(f.id)}`, title: f.name, 'data-k': `site:${f.id}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); onFirm(f.id); } },
+const site = (f, onFirm, cls = '') => h('a', { class: `mk-site ${cls}`, href: `?${new URLSearchParams({ city: at.city, firm: f.id })}`, title: f.name, 'data-k': `site:${f.id}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); onFirm(f.id); } },
   picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: `The website of ${f.name}`, loading: 'lazy' }));
 const leads = (n) => h('b', { class: 'mk-leads' }, plural(n, 'lead'));
 const target = (f) => f.segment === 'first' || f.segment === 'look';

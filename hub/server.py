@@ -1188,7 +1188,8 @@ class Handler(BaseHTTPRequestHandler):
         if who != 'owner':
             return self.send_json(403, {'error': 'forbidden: only he hands a firm to the agent'})
         try:
-            t = self.market.letter(str(body.get('id') or ''), str(body.get('note') or ''), OWNER_ID, str(body.get('city') or ''))
+            t = self.market.letter(str(body.get('id') or ''), str(body.get('note') or ''), OWNER_ID,
+                                   str(body.get('city') or ''))
         except LookupError as e:
             return self.send_json(404, {'error': str(e)})
         except ValueError as e:

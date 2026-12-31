@@ -266,12 +266,17 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertNotIn('- Site:', body)
 
     def test_a_hacked_site_is_never_a_link(self):
-        self.first.update(state='hacked', hacked={'says': 'Program code is printed on the page'})
+        self.first.update(state='hacked', hacked={'says': 'Program code is printed on the page'},
+                          stale={'says': 'Old news', 'url': 'https://broken.example/news'})
         fixture.write(self.brain, self.doc)
         self.assertEqual(self.m.firm(self.first['id'])['url'], '')
         body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
         self.assertIn('Site somebody broke into: do not open it', body)
         self.assertIn('hacked site: Program code is printed on the page', body)
+        self.assertEqual(self.m.firm(self.first['id'])['stale']['url'], '')
+        self.assertIn('Never open its site', body)
+        self.assertNotIn('Open its site and check', body)
+        self.assertNotIn('seen on the site today', body)
 
     def test_a_letter_knows_a_new_site_is_already_coming(self):
         self.first['rebuilding'] = {'says': 'A new website is on its way'}

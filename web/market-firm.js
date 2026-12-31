@@ -76,7 +76,7 @@ const lacking = (f) => [...(f.sells?.missing || []), ...(f.why_need || [])];
 /** What is wrong with their site, measured things first with their number. */
 function wrong(f) {
   const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [(f.state === 'lost' && LOST[f.lost?.kind]) || (f.state === 'hacked' && cap(f.hacked?.says)) || STATES[f.state]] : [], looks = f.looks?.score, speed = f.speed?.shown;
-  if (looks != null && looks < UGLY) out.push(f.looks.why ? `Looks bad: ${f.looks.why.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}` : 'Looks bad');
+  if (looks != null && looks < UGLY) out.push(f.looks.why ? `Looks bad: ${String(f.looks.why).replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}` : 'Looks bad');
   if (speed > SLOW) out.push(`${num(speed, 1)} s before anything shows, on a phone with a slow connection`);
   if (f.age >= OLD) out.push(`The footer still says ${f.year}`);
   return [...new Set([...out, ...lacking(f).map(lack), cap(f.eye)])].filter(Boolean);
