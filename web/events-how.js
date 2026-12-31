@@ -279,14 +279,14 @@ function knownSites(run) {
 // ------------------------------------------------------------------ which scout saw what, and the past runs
 
 function twoScouts(run) {
-  const { only_a: a, only_b: b, both } = run, circle = (cls, x) => s('circle', { class: cls, cx: x, cy: 100, r: 86 });
-  const part = (x, n, word) => [s('text', { class: 'n', x, y: 104 }, String(n)), s('text', { class: 'w', x, y: 126 }, word)];
+  const { only_a: a, only_b: b, both } = run, oval = (cls, x) => s('ellipse', { class: cls, cx: x, cy: 56, rx: 96, ry: 54 });
+  const part = (x, n, word) => [s('text', { class: 'n', x, y: 60 }, String(n)), s('text', { class: 'w', x, y: 82 }, word)];
   const lone = run.events_list.filter((e) => !e.remembered && e.series == null && e.found_by.length === 1 && e.found_by[0] !== 'c').sort((p, q) => best(q) - best(p)).slice(0, 4);
   return h('section', { id: 'two', class: 'panel ev-two' }, h('h2', { class: 'ev-h2' }, run.known ? 'What the scouts added' : 'Who found what'),
     run.known ? h('p', { class: 'ev-p' }, `On top of ${plural(run.known, 'event')} from the known sites.`) : null,
     h('div', { class: 'ev-venn' },
-      s('svg', { viewBox: '0 0 360 200', role: 'img', 'aria-label': `Only scout A found ${a}, both ${both}, only scout B ${b}` },
-        circle('w-a', 128), circle('w-b', 232), ...part(84, a, 'only A'), ...part(180, both, 'both'), ...part(276, b, 'only B')),
+      s('svg', { viewBox: '0 0 360 112', role: 'img', 'aria-label': `Only scout A found ${a}, both ${both}, only scout B ${b}` },
+        oval('w-a', 122), oval('w-b', 238), ...part(84, a, 'only A'), ...part(180, both, 'both'), ...part(276, b, 'only B')),
       lone.length ? h('div', { class: 'ev-lone' }, h('h3', null, 'Best ones seen by one scout'),
         h('ul', null, lone.map((e) => h('li', null, badge(e.found_by[0]), h('span', null, e.title), h('b', null, fit(best(e))))))) : null));
 }
