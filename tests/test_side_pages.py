@@ -137,7 +137,7 @@ class BeaconMap(unittest.TestCase):
         got = draw('beacon-map', {'/api/map': answer}, """say([view.all('.map-look-k').map((e) => e.kids.map((k) => k.text)),
 view.all('.map-star').map((e) => e.all('small').map((x) => x.text)), words(".map-stat").at(-1)]);""")
         self.assertEqual(got, [[['A job fails or work is stuck', 'Pings'], ['A job is gone', 'Names']],
-                               [[], ['failing or stuck'], ['job is gone'], ['no live check']], '1of 1 data feeds on no page'])
+                               [[], ['failing or stuck'], ['job is gone'], []], '1of 1 data feeds on no page'])
 
 
 if __name__ == '__main__':

@@ -165,12 +165,13 @@ function hero(list, corpus) {
   const withTasks = real.filter((m) => m.tasks.length).length;
   const done = real.filter(isDone).length, worked = real.length - todo - done;
   const parts = [['todo', todo, 'not dealt with'], ['worked', worked, 'worked on'], ['done', done, 'done']].filter(([, n]) => n);
+  const said = [corpus && talked && `${num(talked)} of ${num(real.length)} talked through with Claude`, withTasks && `${num(withTasks)} turned into tasks`].filter(Boolean);
   return h('section', { class: 'mt-hero' },
     h('h1', { class: 'mt-h1' }, todo ? `${plural(todo, 'recording', 'recordings')} not dealt with yet.` : 'Every recording is dealt with.'),
-    // how far they are: every piece of the bar carries its own words, so it needs no legend
-    parts.length ? h('div', { class: 'mt-way' }, parts.map(([cls, n, words]) => h('div', { class: cls, style: `flex-grow:${n}` },
+    // how far they are: every piece of the bar carries its own words (one piece alone is what the headline says)
+    parts.length > 1 ? h('div', { class: 'mt-way' }, parts.map(([cls, n, words]) => h('div', { class: cls, style: `flex-grow:${n}` },
       h('i', { 'aria-hidden': 'true' }), h('span', null, h('b', null, num(n)), ` ${words}`)))) : null,
-    h('p', { class: 'mt-sub' }, `${corpus ? `${num(talked)} of ${num(real.length)} talked through with Claude · ` : ''}${num(withTasks)} turned into tasks`));
+    said.length ? h('p', { class: 'mt-sub' }, said.join(' · ')) : null);
 }
 
 // One field for the whole visit: a redraw of the page never takes the letters he is typing.

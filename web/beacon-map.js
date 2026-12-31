@@ -15,8 +15,8 @@ const phone = () => innerWidth <= 700;
 const STATE = {
   ok: ['ok', 'Running'], bad: ['bad', 'A job fails or work is stuck'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
 };
-/** Under a star's name when it is not simply running: the colour in words, so the sky needs no legend. */
-const SHORT = { bad: 'failing or stuck', warn: 'work piles up', missing: 'job is gone', unwatched: 'no live check' };
+/** Under the name of a star in trouble: its colour in words, so the sky needs no legend (the hollow ones are named on their tile). */
+const SHORT = { bad: 'failing or stuck', warn: 'work piles up', missing: 'job is gone' };
 const TROUBLE = ['bad', 'warn', 'missing'];
 const pageOf = (part) => {
   const id = String(part).split('.')[0];
@@ -76,7 +76,7 @@ function hero() {
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', fs.some((f) => f.state === 'bad') ? 'bad' : bad ? 'warn' : 'ok'),
-      tile(blind, 'with no live check', 'plain'),
+      h('div', { class: 'map-stat plain' }, h('b', {}, num(blind)), h('span', {}, h('i', { class: 'map-hollow', 'aria-hidden': 'true' }), 'with no live check')),
       tile(data.mapped, 'drawn as a flow', 'accent'),
       h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
         h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`))),
@@ -118,18 +118,19 @@ function drawSky() {
     taken.push(label.getBoundingClientRect());
     let prev = null;
     fs.forEach((f, i) => {
-      const at = ph ? inRow(i, fs.length, W) : onRing(i, fs.length, W / cols, ai);
-      const x = ph ? at[0] : cx + at[0];
+      const rows = ph || fs.length > RING_MAX;  // too many for a ring: their names would lie on each other
+      const at = rows ? inRow(i, fs.length, W / cols) : onRing(i, fs.length, W / cols, ai);
+      const x = cx + at[0];
       let y = top + 42 + at[1];
       const [tone] = STATE[f.state] || STATE.unwatched;
       const star = h('button', {
         class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
         'aria-label': `${f.title}: ${(STATE[f.state] || STATE.unwatched)[1]}`,
         onclick: () => zoom(star, f.id),
-      }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title, f.state === 'ok' ? null : h('small', {}, SHORT[f.state] || SHORT.unwatched)));
+      }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title, SHORT[f.state] ? h('small', {}, SHORT[f.state]) : null));
       el.append(star);
       y += clear(star, taken, y);
-      if (prev && !(ph && i % 3 === 0)) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      if (prev && !(rows && i % 3 === 0)) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
       prev = [x, y];
       low = Math.max(low, y + star.offsetHeight);
     });
@@ -137,10 +138,11 @@ function drawSky() {
   el.style.height = `${low + 22}px`;
 }
 
-// Where star i of n sits under its area's name: on a phone three to a row, else on a ring as tall as it has stars.
-const inRow = (i, n, W) => {
+// Where star i of n sits under its area's name, from the area's middle: three to a row, or on a ring as tall as it has stars.
+const RING_MAX = 8;
+const inRow = (i, n, w) => {
   const across = Math.min(3, n - Math.floor(i / 3) * 3);
-  return [(i % 3 + 0.5) / across * W, Math.floor(i / 3) * 78 + (i % 3 === 1 ? 12 : 0)];
+  return [((i % 3 + 0.5) / across - 0.5) * w, Math.floor(i / 3) * 78 + (i % 3 === 1 ? 12 : 0)];
 };
 const onRing = (i, n, w, turn) => {
   if (n === 1) return [0, 0];

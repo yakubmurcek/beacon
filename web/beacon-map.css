@@ -15,6 +15,7 @@
 .map-stat { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .map-stat b { display: block; font: 800 30px/1 var(--display); }
 .map-stat span { color: var(--muted); font-size: 13px; }
+.map-hollow { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--dim); border-radius: 50%; box-sizing: border-box; }
 .map-stat.bad b { color: var(--bad); } .map-stat.ok b { color: var(--good); } .map-stat.warn b { color: var(--warn); }
 .map-stat.accent b { color: var(--accent); }
 a.map-stat { color: inherit; text-decoration: none; }
@@ -44,7 +45,6 @@ a.map-stat { color: inherit; text-decoration: none; }
 .map-star b { font-size: var(--fs-sm); font-weight: 500; max-width: 122px; padding: 0 4px; border-radius: var(--r-sm); text-align: center; line-height: 1.25;
   background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text); }  /* the line between two stars passes behind the name */
 .map-star small { display: block; color: var(--c); font: 600 var(--fs-xs)/1.3 var(--sans); }
-.map-star.dim small { color: var(--faint); }
 .map-star:hover i, .map-star:focus-visible i { transform: scale(1.5); }
 .map-star.ok { --c: var(--good); } .map-star.bad { --c: var(--bad); } .map-star.warn { --c: var(--warn); } .map-star.dim { --c: var(--dim); }
 .map-star.dim i { background: var(--panel); border: 2px solid var(--dim); box-shadow: none; }  /* nothing checks it: hollow, not a dead star */
