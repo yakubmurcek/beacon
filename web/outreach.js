@@ -828,7 +828,7 @@ function leadPanel(r) {
 /** A note with words in it is open: back to it, so another tap never loses them. */
 function typedNote() {
   if (!st.moving || !(st.moving.note || st.moving.quote)) return false;
-  /** @type {HTMLElement | null} */ (document.querySelector('.lpanel .mv-note'))?.focus();
+  /** @type {HTMLElement | null} */ (document.querySelector('.lpanel .mv-note') || document.querySelector('.mv-note'))?.focus();
   return true;
 }
 function callBox(r) {

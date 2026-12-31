@@ -453,9 +453,13 @@ class Outreach:
         """What a firm told him about calls (hub/callrules.py), kept for that lead id and its numbers."""
         if not self.calls:
             raise ValueError('no store for the answers')
-        lead = next((x for x in self.leads_view()['leads'] if x['id'] == key), None)  # as built: with its numbers
+        leads = self.leads_view()['leads']
+        lead = next((x for x in leads if x['id'] == key), None)  # as built: with its numbers
         if not lead:
             raise LookupError('no such lead')
+        via = next(x for x in self.calls.mark(leads) if x['id'] == key).get('call', {}).get('via')
+        if via and say != 'no':  # kept, it would end that no once the other firm leaves the page
+            raise ValueError(f'{via} said no on the same number: take it back there')
         self.calls.answer(lead, say, note)
 
     def hand(self, lead, mv, note='', author=None):

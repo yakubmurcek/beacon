@@ -102,7 +102,7 @@ class CallRules:
         here = {str(x['id']) for x in page}
         rows: list[Obj] = []
         with self.store.connect() as con:
-            for r in con.execute('SELECT lead, name, numbers, say, note, at FROM call_answers ORDER BY id DESC'):
+            for r in con.execute('SELECT id, lead, name, numbers, say, note, at FROM call_answers ORDER BY id DESC'):
                 rows.append({**dict(r), 'numbers': set(json.loads(r['numbers'])), 'here': r['lead'] in here})
         out: list[Obj] = []
         for x in page:
@@ -112,18 +112,23 @@ class CallRules:
 
     @staticmethod
     def _heard(lead: Obj, nums: list[str], rows: list[Obj]) -> tuple[str, Obj]:
-        """(no | yes | '', its row): the lead's own newest answer, or a no from another lead with one of its numbers."""
-        mine = [r for r in rows if r['lead'] == lead['id'] or (not r['here'] and r['numbers'] & set(nums))]
-        if mine and mine[0]['say'] == 'no':
-            return 'no', mine[0]
-        newest: dict[str, Obj] = {}
+        """(no | yes | '', its row): the lead's own newest answer, or a no from another lead with one of its numbers.
+        Only a no passes on, never a yes. The no of a lead that left the page (a firm renamed) counts as this lead's
+        own, so it can be taken back here: an answer given here later about the same number ends it."""
+        newest: dict[str, Obj] = {}  # rows come newest first
         for r in rows:
-            if r['here'] and r['lead'] != lead['id']:
-                newest.setdefault(str(r['lead']), r)
-        shared = next((r for r in newest.values() if r['say'] == 'no' and r['numbers'] & set(nums)), None)
+            newest.setdefault(str(r['lead']), r)
+        own = newest.pop(str(lead['id']), None)
+        if own and own['say'] == 'no':
+            return 'no', own
+        noes = [r for r in newest.values() if r['say'] == 'no' and r['numbers'] & set(nums)]
+        shared = next((r for r in noes if r['here']), None)
         if shared:
             return 'no', {**shared, 'via': shared['name']}
-        return (str(mine[0]['say']), mine[0]) if mine else ('', {})
+        for r in noes:
+            if not own or own['id'] < r['id'] or not r['numbers'] & set(nums) <= own['numbers']:
+                return 'no', r
+        return (str(own['say']), own) if own else ('', {})
 
     def _one(self, lead: Obj, rows: list[Obj]) -> Obj:
         nums = numbers(lead)

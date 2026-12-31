@@ -82,7 +82,8 @@ class CallRulesTest(unittest.TestCase):
         both = self.one('Same Number')
         self.assertEqual(both['call']['via'], 'Book Firm')
         for say in ('yes', ''):  # it has a second number of its own: neither answer may bring the refused one back
-            self.o.call(both['id'], say, 'the owner')
+            with self.assertRaises(ValueError):
+                self.o.call(both['id'], say, 'the owner')
             self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('no', 'no'))
         self.o.call(self.one('Book Firm')['id'], '')
         self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('check', 'consent'))
@@ -90,6 +91,32 @@ class CallRulesTest(unittest.TestCase):
     def test_a_yes_is_not_lent_to_another_firm(self):
         self.o.call(self.one('Same Number')['id'], 'yes', 'the owner')
         self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('ok', 'consent'))
+
+    def test_a_firm_that_left_the_page_lends_its_no_but_never_its_yes(self):
+        def firm(key, *phones):
+            rows = [{'url': f'tel:{p}', 'text': p} for p in phones]
+            return {**lead(key, 'maps', ''), 'id': key, 'detail': [{'rows': rows}]}
+
+        rules, a, b = self.o.calls, '601000001', '601000002'
+        gone, here = firm('gone', a), firm('here', a)
+
+        def state(x):
+            return rules.mark([x])[0]['call']['state']
+
+        rules.answer(gone, 'yes', 'the owner')
+        self.assertEqual(state(here), 'check')
+        rules.answer(here, 'no', '')
+        for say in ('yes', ''):  # newer words of the firm that left never lift this firm's own no
+            rules.answer(gone, say, 'the owner')
+            self.assertEqual(state(here), 'no')
+        rules.answer(here, 'yes', 'the owner')
+        self.assertEqual(state(here), 'ok')
+        rules.answer(gone, 'no', '')
+        self.assertEqual(state(here), 'no')
+        two = firm('two', b)
+        rules.answer(two, 'yes', 'the owner')  # about its first number only
+        self.assertEqual(state(two), 'ok')
+        self.assertEqual(state(firm('two', a, b)), 'no')
 
     def test_a_renamed_firm_keeps_its_no_and_can_take_it_back(self):
         detail = [{'rows': [{'url': 'tel:601000001', 'text': '601 000 001'}]}]
