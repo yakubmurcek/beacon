@@ -346,7 +346,8 @@ TOOLS_TO_SELL = {
         'viewer3d': {'what': 'a kind without a name'},
     },
     'trades': {
-        'jewel': {'tool': 'configurator', 'second': 'viewer3d', 'fit': 'strong', 'rank': 2, 'why': 'Nobody can picture the ring.'},
+        'jewel': {'tool': 'configurator', 'second': 'viewer3d', 'fit': 'strong', 'rank': 2, 'needs': ['rings'],
+                  'why': 'Nobody can picture the ring.'},
         'roof': {'tool': 'calculator', 'second': 'configurator', 'fit': 'strong', 'rank': 1, 'why': 'Quotes eat the evenings.',
                  'ask': 'How many quotes a month?', 'show': 'Their own three prices.',
                  'examples': [{'firm': 'Made-up Roofs', 'url': 'https://example.com/calc', 'does': 'Area in, price out.'},
@@ -365,7 +366,7 @@ def sites(doc):
     """What was seen on each site: some have a calculator, some link to one elsewhere, some hide prices."""
     tool = {'kind': 'calculator', 'says': 'Count your price', 'url': 'https://example.com/calc'}
     return {f['host']: {'pages': 4, 'has': [tool] if i % 5 == 0 else [{**tool, 'away': True}] if i % 4 == 0 else [],
-                        'asks': 'Write to us for a price' if i % 3 == 0 else ''}
+                        'asks': 'Write to us for a price' if i % 3 == 0 else '', 'does': ['rings'] if i % 2 else []}
             for i, f in enumerate(doc['firms']) if f['host']}
 
 

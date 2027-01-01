@@ -40,6 +40,13 @@ class OfferTest(unittest.TestCase):
                 self.assertEqual(sitetools.offer(firm, site, trade), '')
         self.assertEqual(sitetools.offer(FIRM, {**NONE, 'has': [tour]}, TRADE), 'calculator')  # a tour counts no prices
 
+    def test_a_trade_that_needs_a_job_is_offered_only_to_firms_that_do_it(self):
+        homes = {**TRADE, 'needs': ['homes', 'floors_doors']}
+        for does, offered in ((['homes'], 'calculator'), (['rings', 'floors_doors'], 'calculator'), (['rings'], ''), ([], '')):
+            with self.subTest(does=does):
+                self.assertEqual(sitetools.offer(FIRM, {**NONE, 'does': does}, homes), offered)
+        self.assertEqual(sitetools.offer(FIRM, NONE, homes), '')  # a count made before the jobs were read
+
     def test_the_count_is_of_sites_that_were_read(self):
         firms = [{**FIRM, 'niche': 'roof', 'host': h} for h in ('a', 'b', 'c', 'd', 'unread')]
         seen = {'a': NONE, 'b': {**NONE, 'asks': 'write to us'}, 'c': {**NONE, 'has': [{'kind': 'calculator', 'away': False}]},
@@ -60,7 +67,7 @@ class FileTest(unittest.TestCase):
             with self.subTest(doc=doc):
                 t = sitetools.clean(doc)
                 self.assertEqual((t['kinds'], t['trades'], t['products'], t['ours']), ({}, {}, [], None))
-        self.assertEqual(sitetools.seen({'a': None, 'b': {'has': 'x'}}), {'b': {'pages': 0, 'asks': '', 'has': []}})
+        self.assertEqual(sitetools.seen({'a': None, 'b': {'has': 'x'}}), {'b': {'pages': 0, 'asks': '', 'does': [], 'has': []}})
 
 
 class MarketTest(unittest.TestCase):

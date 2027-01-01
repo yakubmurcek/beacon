@@ -239,15 +239,18 @@ const line = (tool) => toolLine({ niche: 'roof', url: 'https://example.com', too
 const own = { kind: 'calculator', says: 'Count it', url: 'https://example.com/c' };
 say([line({ offer: 'calculator', pages: 4, asks: 'x', has: [{ ...own, away: true }] }).includes('Offer them: price calculator'),
   line({ offer: '', pages: 4, has: [own] }).includes('They already have'), line({ offer: '', pages: 4, has: [] }),
-  toolLine({ niche: 'roof' }, null), toolNote('cafe', tools), toolNote('roof', null), toolNote('roof', tools, null).text.includes('3 firms')]);
+  toolLine({ niche: 'roof' }, null), toolNote('cafe', tools), toolNote('roof', null),
+  toolNote('roof', tools, null).text.includes('3 firms')]);
 """), [True, True, '', None, None, None, True])
 
     OFFERED = """
-const TOOLS = { verdict: [], avoid: [], limits: [], products: [], ours: null, kinds: { calculator: { label: 'Calculator', what: 'W', proof: 'none' } },
+const TOOLS = { verdict: [], avoid: [], limits: [], products: [], ours: null,
+  kinds: { calculator: { label: 'Calculator', what: 'W', proof: 'none' } },
   trades: { roof: { tool: 'calculator', second: null, why: 'Quotes', ask: '', show: '', shot: false, examples: [] },
     boats: { tool: 'calculator', second: null, why: 'No such firm here', ask: '', show: '', shot: false, examples: [] } },
   counts: { roof: { read: 3, have: 1, open: 2, asks: 0 } } };
-const withTools = (search) => open(search, 'Big', { tools: TOOLS, cols: [...COLS, 'offer'], firms: FIRMS.map((f) => (f[0] === 'a' || f[0] === 'b' ? [...f, 'calculator'] : f)) });
+const withTools = (search) => open(search, 'Big', { tools: TOOLS, cols: [...COLS, 'offer'],
+  firms: FIRMS.map((f) => (f[0] === 'a' || f[0] === 'b' ? [...f, 'calculator'] : f)) });
 const shown = () => document.getElementById('view-tools').text;
 """
 
