@@ -1,18 +1,18 @@
 """What more than a website to sell a firm (hub/sitetools.py): who is offered a tool, who is not, and what the page may trust."""
+import importlib
 import json
 import os
 import sys
 import tempfile
 import unittest
 
+from tests import market_fixture as fixture
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
-
-import sitetools  # noqa: E402
-from marketmap import COLS, MarketMap, brief  # noqa: E402
-
-from tests import market_fixture as fixture  # noqa: E402
+sitetools, marketmap = importlib.import_module('sitetools'), importlib.import_module('marketmap')
+COLS, MarketMap, brief = marketmap.COLS, marketmap.MarketMap, marketmap.brief
 
 TRADE = {'tool': 'calculator'}
 FIRM = {'segment': 'premium', 'state': 'works'}
