@@ -1323,8 +1323,12 @@ archive (`JOB_MARKET_DATA`, never in git) into `market/summary.json` in the data
 | `ads.rows[role]` = `[[region, people wanted, pay from, open to non-EU workers]]` | advertised: the lowest pay the ad offers, `0` = none for a full-time month | the labour office's full file of one day. Most IT ads there are filed for work permits, so the pay is a floor. An ad that names only a town gets the region the other ads give it |
 | `filed` | none | vacancies per month from the daily change files, from March 2026 (before it they hold about 70 records a day); `kept` of `days` files were published |
 
-Surveyed and advertised pay never share a chart or an average. Under 10 ads the page shows a count, no middle pay and no trend.
+Surveyed and advertised pay never share a chart or an average, with one marked exception: each of the scout's picks is drawn
+against the surveyed middle pay of its job, as a line in the survey's colour. Only when its title names one job (`role_named`),
+in the region its place names (`region_named`), else (or under 500 people) in the whole country; no match, no line. Under 10 ads the page shows a count, no middle pay and no trend.
 Labs source `job_market`. Roles, home region and ask: `[market]` in `profile.toml`. Tests: `tests/test_jobpay.py`.
+The night fails (and alarms) when its full file is not on disk after 04:00, when a file the source lists could not be kept, or
+when no change file came for over 2 days; a shorter gap is the source's own (`gap` in `last-run.json`), no alarm.
 
 `tests/test_jobsearch.py` builds the example's cards through the same code the page uses, so a change that breaks
 the example fails the tests.

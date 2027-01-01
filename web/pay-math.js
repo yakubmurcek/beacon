@@ -17,11 +17,19 @@ export function earnLess(row, at) {
   return { n, words: `About ${n} of 100` };
 }
 
-/** Advertised pay in steps of 10,000 Kč, the last step open-ended: how many ads in the country and in the region.
+/** An opening's stated pay against the surveyed middle pay of its job. @param {number} from  @param {number} to  @param {number} half */
+export const against = (from, to, half) => (from > half ? 'Above the middle' : to < half ? 'Below the middle' : 'Around the middle');
+
+/** Advertised pay in steps of 10,000 Kč, both ends open: how many ads in the country and in the region, and the step's
+ * name. The first step holds everything lower too, so it says "under".
  * @param {[string, number, number, number][]} rows  @param {string} region */
 export function steps(rows, region) {
   const paid = rows.filter((x) => x[2]), low = 20000, high = 140000, size = 10000;
-  const out = Array.from({ length: (high - low) / size + 1 }, (_, i) => ({ from: low + i * size, all: 0, here: 0, last: low + i * size === high }));
+  const out = Array.from({ length: (high - low) / size + 1 }, (_, i) => {
+    const from = low + i * size, k = from / 1000, last = from === high;
+    const words = last ? `${k},000 Kč or more` : i ? `${k},000 to ${k + 9},999 Kč` : `Under ${k + 10},000 Kč`;
+    return { from, all: 0, here: 0, last, words, tick: last ? `${k}k+` : i ? `${k}k` : `<${k + 10}k` };
+  });
   for (const [where, , from] of paid) {
     const bin = out[Math.min(out.length - 1, Math.max(0, Math.floor((from - low) / size)))];
     bin.all++;

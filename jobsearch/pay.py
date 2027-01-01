@@ -305,7 +305,7 @@ def _market(base):
 
 NOT_A_MONTH = re.compile(r'chyb|hodin|hour|/\s*(h|md|day)\b|man-?day|rozpočet|budget|jednorázov|mil\.|\bnad\b', re.IGNORECASE)
 AMOUNT = r'\d{1,3}[ .,\u00a0]\d{3}|\d{2,3}'
-STATED = re.compile(rf'(?<!\d)({AMOUNT})(?:\s*[-\u2013]\s*({AMOUNT}))?\s*(tis|Kč|CZK)', re.IGNORECASE)
+STATED = re.compile(rf'(?<!\d)({AMOUNT})(?:\s*(?:tis\.?|Kč|CZK)?\s*[-\u2013]\s*({AMOUNT}))?\s*(tis|Kč|CZK)', re.IGNORECASE)
 
 
 def monthly(text):
@@ -319,17 +319,48 @@ def monthly(text):
     return (low, high) if MONTHLY[0] <= low <= high <= MONTHLY[1] else None
 
 
+# which job a title names, in the scout's two languages; the survey's own job groups decide what belongs together
+TITLES = {
+    '2512': r'software (engineer|developer)|full-?\s?stack|back-?end|softwarov\w+ (inženýr|vývojář)',
+    '2513': r'front-?end|web (developer|designer)|webov\w+ vývojář|vývojář\w* web',
+    '2514': r'\bprogramátor|\bprogrammer',
+    '2511': r'systems? analyst|systémov\w+ analytik|\bit analyti?k?',
+    '2522': r'sysadmin|systems? administrator|správce (systém|sít|it\b)',
+    '3512': r'help-?\s?desk|\bit support|technická podpora|aplikační podpora',
+    '2413': r'finanční\w* analyti|financial analyst',
+    '2411': r'controlling|\bcontroller\b',
+    '3343': r'asistent\S* (vedení|ředitel)|executive assistant',
+}
+OTHER_LEVEL = re.compile(r'manager|manaž|vedoucí|\bhead\b|\blead\b|intern\b|stáž|trainee|brigád', re.IGNORECASE)
+
+
+def role_named(title):
+    """The one job a title names, '' when it names none, two, or a boss's or a trainee's post: those pay another way."""
+    got = [r for r, words in TITLES.items() if re.search(words, title, re.IGNORECASE)]
+    return got[0] if len(got) == 1 and not OTHER_LEVEL.search(title) else ''
+
+
+def region_named(where):
+    """The one region whose biggest city a place names, else the whole country."""
+    towns = {k: v[1] for k, v in REGIONS.items()} | {'19': 'Prague|Praha'}
+    got = [k for k, town in towns.items() if re.search(rf'\b({town})\b', where, re.IGNORECASE)]
+    return got[0] if len(got) == 1 else ALL
+
+
 def finds(picks, live):
-    """The nightly scout's picks that state a monthly pay, newest first, and how many picks there are in all. Freelance
-    projects (Webtrh) pay by the project, so they are in neither."""
+    """The nightly scout's picks that state a monthly pay, newest first, how many picks there are in all and the newest
+    one's day. Each names the job and region the page may hold it against. Freelance projects (Webtrh) pay by the
+    project, so they are in none of it."""
     jobs = {x['url'] or x['title']: x for x in picks if not x['company'].lower().startswith('webtrh')}
     rows = []
     for url, x in jobs.items():
         pay = monthly(x['pay']) or monthly(re.split(r'[;,]', x['why'])[0])
         if pay:
             row = {k: x[k] for k in ('company', 'title', 'url', 'date')}
+            row |= {'role': role_named(x['title']), 'region': region_named(x['where'])}
             rows.append(row | {'from': pay[0], 'to': pay[1], 'state': (live.get(url) or {}).get('state', '')})
-    return {'rows': sorted(rows, key=lambda x: x['date'], reverse=True), 'of': len(jobs)}
+    last = max((x['date'] for x in jobs.values()), default='')
+    return {'rows': sorted(rows, key=lambda x: x['date'], reverse=True), 'of': len(jobs), 'last': last}
 
 
 def load(base):
@@ -364,11 +395,13 @@ def labs(base):
         for role, name in summary['roles']:
             rows, said = summary['survey']['rows'][role], [x[2] for x in ads['rows'][role] if x[2]]
             words = [
-                f'surveyed {year}, {summary["regions"][k][0]}: half earn over {rows[k][year][3]:,} Kč a month'
+                f'state pay survey (ISPV) {year}, {summary["regions"][k][0]}: half earn over {rows[k][year][3]:,} Kč a month, '
+                f'about {rows[k][year][0]:,} people'
                 for k in dict.fromkeys((home, ALL))
                 if year in rows.get(k, {})
             ]
-            offer = f', half offer at least {round(median(said)):,} Kč' if len(said) >= 10 else ''
+            stated = f'; of the {len(said)} that state a full-time monthly pay, half offer at least '
+            offer = f'{stated}{round(median(said)):,} Kč' if len(said) >= 10 else ''
             words.append(f'{len(ads["rows"][role])} vacancies at the labour office on {ads["day"]}{offer}')
             items.append({'title': name, 'sub': ' · '.join(words), 'tone': ''})
     return {'kind': 'items', 'count': len(items), 'items': items}

@@ -1,17 +1,18 @@
 // What the work pays (/outreach#pay, a tab of the job search): one role in one region, as surveyed pay (what people
 // really earn) and advertised pay (what the labour office's vacancies offer). The two are different kinds of pay, so
-// they never share a chart, and each has its own colour: surveyed = the accent, advertised = violet.
+// they never share a chart, and each has its own colour: surveyed = the accent, advertised = violet. Only the scout's
+// picks carry a line in the survey's colour: the middle pay of the job their title names.
 // Data: GET /api/outreach?part=pay (jobsearch/pay.py).
-import { ALL, earnLess, steps } from './pay-math.js';
+import { against, ALL, earnLess, steps } from './pay-math.js';
 import { api, dayMonth, h, num, s, showError } from './shared.js';
 
 /** @typedef {import('./pay-math.js').Row} Row */
-/** @typedef {{ company: string, title: string, url: string, date: string, from: number, to: number, state: string }} Find */
+/** @typedef {{ company: string, title: string, url: string, date: string, from: number, to: number, state: string, role: string, region: string }} Find */
 /** @typedef {{ made: string, roles: [string, string][], regions: Record<string, [string, string]>,
  *   survey: { year: string, rows: Record<string, Record<string, Record<string, Row>>> },
  *   ads: { day: string, total: number, rows: Record<string, [string, number, number, number][]> },
  *   filed: { months: string[], last: string, kept: number, days: number, rows: Record<string, Record<string, number[]>> } }} Summary */
-/** @typedef {{ summary: Summary | null, home: string, ask: Record<string, number>, finds: { rows: Find[], of: number } }} Pay */
+/** @typedef {{ summary: Summary | null, home: string, ask: Record<string, number>, finds: { rows: Find[], of: number, last: string } }} Pay */
 /** @typedef {(name: string, cls?: string) => HTMLElement} Icon */
 
 const FEW = 500;         // a survey figure that stands for fewer people than this jumps from year to year: marked
@@ -22,7 +23,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 /** @type {Pay | null} */
 let pay = null;
-const st = { role: '', region: '', ask: 0 };  // ask 0 = his own ask for the role, else the middle of the scale
+const SHOWN = 8;         // openings drawn before "Show more"
+const st = { role: '', region: '', ask: 0, finds: SHOWN };  // ask 0 = his own ask for the role, else the middle of the scale
 
 // ------------------------------------------------------------ numbers and words
 
@@ -41,8 +43,10 @@ function card(ic, { kind, title, kids }) {
   return h('section', { class: `pay-card ${kind}` },
     h('header', null, h('h2', null, title), h('span', { class: 'pay-kind' }, ic(icon), word)), kids);
 }
-const source = (...words) => h('p', { class: 'pay-src' }, words);
+const source = (...words) => h('p', { class: 'pay-src' }, words.flat());
 const link = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener' }, text);
+/** Which survey a figure is from and how many people it stands for. @param {string} years  @param {Row} row */
+const survey = (years, row, where = '') => [link(SURVEY_URL, `State pay survey ${years}`), `, about ${num(Math.round(row[0] / 10) * 10)} people${where}.`];
 
 /** Bars that stand side by side: the country's faint, this region's part solid; the one under the pointer says its words. */
 function bars(list, { label, tell, first }) {
@@ -110,7 +114,7 @@ function regionsCard(ic, d, p, pick) {
       h('span', { class: 'pay-range' }, h('i', { style: `left:${x(row[1])};right:calc(100% - ${x(row[5])})` }), line && line <= hi ? h('em', { style: `left:${x(line)}` }) : null,
         h('u', { class: row[0] < FEW ? 'few' : '', style: `left:${x(row[3])}` })),
       h('strong', null, kc(row[3]))))),
-    none.length ? h('p', { class: 'pay-src' }, `Too few people surveyed: ${none.join(', ')}.`) : null] });
+    source(survey(year, list[0].row, ` ${inPlace(d, list[0].k)}`), none.length ? ` Too few people surveyed: ${none.join(', ')}.` : '')] });
 }
 
 /** The middle pay year by year, this region against the whole country. */
@@ -140,7 +144,7 @@ function yearsCard(ic, d) {
     h('div', { class: 'pay-line' }, s('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
       here ? s('path', { class: 'all', d: path(all) }) : null, s('path', { d: path(main) })), cols),
     h('p', { class: 'pay-key' }, h('span', null, h('i'), here ? d.regions[st.region][0] : 'Whole country'), here ? h('span', { class: 'all' }, h('i'), 'Whole country') : null),
-    source('Not adjusted for inflation. A missing year means too few people were surveyed.')] });
+    source(survey(`${got[0]} to ${got[got.length - 1]}`, main[got[got.length - 1]], ` in ${got[got.length - 1]}`), ' Not adjusted for inflation. A missing year means too few people were surveyed.')] });
 }
 
 // ------------------------------------------------------------ advertised pay
@@ -152,10 +156,10 @@ function adsCard(ic, d) {
   const people = rows.reduce((n, x) => n + x[1], 0), local = mine.filter((x) => x[2]).map((x) => x[2]);
   const where = st.region === ALL ? '' : ` ${!mine.length ? 'None' : num(mine.length)} ${inPlace(d, st.region)}${local.length >= FEW_ADS ? `, half from ${kc(middle(local))} up` : mine.length ? ', too few to compare' : ''}.`;
   const list = steps(rows, st.region), most = Math.max(...list.map((x) => x.all)), top = list.findIndex((x) => x.all === most);
-  const tell = (x) => `From ${num(x.from)}${x.last ? ' Kč up' : ` to ${num(x.from + 9999)} Kč`}: ${ads(x.all)}${st.region === ALL ? '' : `, ${num(x.here)} here`}`;
+  const tell = (x) => `${x.words}: ${ads(x.all)}${st.region === ALL ? '' : `, ${num(x.here)} here`}`;
   return card(ic, { kind: 'ads', title: 'Open now', kids: [
-    h('p', { class: 'pay-big' }, h('b', null, ads(rows.length)), ` for ${num(people)} people${paid.length >= FEW_ADS ? `, half offer ${kc(middle(paid.map((x) => x[2])))} or more` : ''}.${where}`),
-    ...(paid.length ? bars(list, { label: (x, i) => (i % 2 ? '' : x.last ? `${short(x.from)}+` : short(x.from)), tell, first: top }) : [h('p', { class: 'pay-note' }, 'No ad states a monthly pay.')]),
+    h('p', { class: 'pay-big' }, h('b', null, ads(rows.length)), ` for ${num(people)} people.${where}${paid.length >= FEW_ADS ? ` Of the ${num(paid.length)} that state a full-time monthly pay, half offer ${kc(middle(paid.map((x) => x[2])))} or more.` : ''}`),
+    ...(paid.length ? bars(list, { label: (x, i) => (i % 2 ? '' : x.tick), tell, first: top }) : [h('p', { class: 'pay-note' }, 'No ad states a monthly pay.')]),
     source('The lowest pay each ad offers. ', permit ? `${num(permit)} of ${num(rows.length)} also take workers from outside the EU, often filed for a work permit: read the pay as a floor, not as an offer. ` : '',
       link(ADS_URL, 'Labour office'), `, ${dayMonth(d.ads.day)}. Most firms advertise elsewhere.`)] });
 }
@@ -168,27 +172,40 @@ function filedCard(ic, d) {
   const last = f.months.length - 1, whole = new Date(Date.UTC(Number(f.last.slice(0, 4)), Number(f.last.slice(5, 7)), 0)).getUTCDate() === Number(f.last.slice(8));
   const list = f.months.map((m, i) => ({ month: MONTHS[Number(m.slice(5)) - 1], year: m.slice(0, 4), all: all[i], here: here[i], part: i === last && !whole }));
   const full = list.filter((x) => !x.part), total = all.reduce((n, x) => n + x, 0), mean = (xs) => Math.round(xs.reduce((n, x) => n + x.all, 0) / xs.length);
+  const span = (xs) => { const a = xs[0], b = xs[xs.length - 1]; return `${a.month}${a.year === b.year ? '' : ` ${a.year}`} to ${b.month} ${b.year}`; };
   const tell = (x) => `${x.month} ${x.year}${x.part ? `, to ${dayMonth(f.last)}` : ''}: ${ads(x.all)}${st.region === ALL ? '' : `, ${num(x.here)} here`}`;
   return card(ic, { kind: 'ads', title: 'New ads a month', kids: [
-    full.length >= 6 && mean(full.slice(0, 3)) >= FEW_ADS ? h('p', { class: 'pay-big' }, h('b', null, `${mean(full.slice(0, 3))} → ${mean(full.slice(-3))}`), ` a month, ${full[0].month} to ${full[2].month} against ${full[full.length - 3].month} to ${full[full.length - 1].month}`)
-      : h('p', { class: 'pay-big' }, h('b', null, ads(total)), ` since ${list[0].month}${total < FEW_ADS * list.length ? ', too few for a trend' : ''}`),
+    full.length >= 6 && mean(full.slice(0, 3)) >= FEW_ADS ? h('p', { class: 'pay-big' }, h('b', null, `${mean(full.slice(0, 3))} → ${mean(full.slice(-3))}`), ` a month, ${span(full.slice(0, 3))} against ${span(full.slice(-3))}`)
+      : h('p', { class: 'pay-big' }, h('b', null, ads(total)), ` since ${list[0].month} ${list[0].year}${total < FEW_ADS * list.length ? ', too few for a trend' : ''}`),
     ...bars(list, { label: (x) => x.month, tell, first: last }),
-    source(`Ads filed at the labour office. ${num(f.kept)} of ${num(f.days)} daily files were published, so a few ads are missing.`)] });
+    source('Ads filed at the ', link(ADS_URL, 'Labour office'), `, to ${dayMonth(f.last)}. ${num(f.kept)} of ${num(f.days)} daily files were published, so a few ads are missing.`)] });
 }
 
 // ------------------------------------------------------------ the scout's own picks
 
-/** The openings the nightly scout picked that say what they pay. */
-function findsCard(ic, p) {
-  const { rows, of } = p.finds;
+/** The surveyed middle pay to hold an opening against: its job in its region, else in the whole country; null when its
+ * title names no one job. @param {Summary} d  @param {Find} r */
+function market(d, r) {
+  const rows = d.survey.rows[r.role], own = rows?.[r.region]?.[d.survey.year], far = own && own[0] >= FEW ? r.region : ALL;
+  const row = rows?.[far]?.[d.survey.year];
+  return row ? { half: row[3], words: `${against(r.from, r.to, row[3])} of ${kc(row[3])}`, job: `${nameOf(d, r.role)}, ${d.regions[far][0]}` } : null;
+}
+
+/** The openings the nightly scout picked that say what they pay, each against the surveyed middle of its job. */
+function findsCard(ic, d, p, redraw) {
+  const { rows, of, last } = p.finds;
   if (!of) return null;
-  const hi = Math.max(1, ...rows.map((r) => r.to)) * 1.1, x = (v) => `${100 * v / hi}%`;
+  const list = rows.map((r) => ({ ...r, mid: market(d, r) })), any = list.some((r) => r.mid);
+  const hi = Math.max(1, ...list.flatMap((r) => [r.to, r.mid?.half || 0])) * 1.1, x = (v) => `${100 * v / hi}%`;
   return card(ic, { kind: 'finds', title: 'Picks that say their pay', kids: [
     h('p', { class: 'pay-big' }, h('b', null, `${num(rows.length)} of ${num(of)}`), ' openings picked for you state a monthly pay'),
-    h('div', { class: 'pay-rows' }, rows.slice(0, 8).map((r) => h(r.url ? 'a' : 'div', { class: `pay-row${r.state === 'closed' ? ' gone' : ''}`, ...(r.url ? { href: r.url, target: '_blank', rel: 'noopener' } : {}) },
-      h('span', { class: 'pay-name' }, h('b', null, r.title), h('small', null, [r.company, r.state === 'closed' ? 'ad closed' : `found ${dayMonth(r.date)}`].join(' · '))),
-      h('span', { class: 'pay-range' }, h('i', { style: `left:${x(r.from)};right:calc(100% - ${x(r.to)})` }), h('u', { style: `left:${x(r.from)}` }), r.to > r.from ? h('u', { style: `left:${x(r.to)}` }) : null),
-      h('strong', null, r.to > r.from ? `${short(r.from)} to ${short(r.to)}` : kc(r.from)))))] });
+    h('div', { class: 'pay-rows' }, list.slice(0, st.finds).map((r) => h(r.url ? 'a' : 'div', { class: `pay-row${r.state === 'closed' ? ' gone' : ''}`, ...(r.url ? { href: r.url, target: '_blank', rel: 'noopener' } : {}) },
+      h('span', { class: 'pay-name' }, h('b', null, r.title), h('small', null, [r.company, r.state === 'closed' ? 'ad closed' : `found ${dayMonth(r.date)}`].join(' · ')),
+        ...(r.mid ? [h('small', { class: 'pay-vs' }, r.mid.words), h('small', null, r.mid.job)] : [])),
+      h('span', { class: 'pay-range' }, r.mid ? h('em', { class: 'half', style: `left:${x(r.mid.half)}` }) : null, h('i', { style: `left:${x(r.from)};right:calc(100% - ${x(r.to)})` }), h('u', { style: `left:${x(r.from)}` }), r.to > r.from ? h('u', { style: `left:${x(r.to)}` }) : null),
+      h('strong', null, r.to > r.from ? `${short(r.from)} to ${short(r.to)}` : kc(r.from))))),
+    list.length > st.finds ? h('button', { type: 'button', class: 'lmore', 'data-k': 'pay:more', onclick: () => { st.finds += SHOWN * 2; redraw(); } }, `Show more (${list.length - st.finds} left)`) : null,
+    source(`Your scout's list, newest pick ${dayMonth(last)}.`, any ? [' The line is the middle of what people in that job earn, ', link(SURVEY_URL, `State pay survey ${d.survey.year}`), ', bonuses included; an opening without it names no single job.'] : '')] });
 }
 
 // ------------------------------------------------------------ the way in, a tile on the leads' overview
@@ -206,9 +223,10 @@ export function payTile({ ic, go }) {
     const last = years[years.length - 1], most = Math.max(...years.map(([, x]) => x[3])), from = Number(years[0][0]), span = Number(last[0]) - from;
     const path = years.map(([y, x], i) => `${i ? 'L' : 'M'}${100 * (Number(y) - from) / span} ${96 - 90 * x[3] / most}`).join('');
     tile.hidden = false;
+    const line = survey(`${years[0][0]} to ${last[0]}`, last[1], ` in ${last[0]}`);
     tile.replaceChildren(h('div', { class: 'thead' }, h('span', { class: 'lab' }, ic('chart'), 'What the work pays'), h('button', { type: 'button', class: 'btn sm', 'data-k': 'pay:open', onclick: go }, 'Open', ic('arrow'))),
       h('p', { class: 'pay-big' }, h('b', null, kc(last[1][3])), ` middle pay, ${name.toLowerCase()} ${inPlace(d, home)}, ${last[0]}`),
-      h('div', { class: 'pay-line', 'aria-hidden': 'true' }, s('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none' }, s('path', { d: path }))));
+      h('div', { class: 'pay-line', 'aria-hidden': 'true' }, s('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none' }, s('path', { d: path }))), source(line));
   };
   fill();
   if (!pay) loadPay().then(fill, () => null);  // a tile: the list stands without it
@@ -255,7 +273,7 @@ export function renderPay(v, { ic, tabs, changed }) {
         onclick: () => pick({ role: k, ask: 0 }) }, ic(ROLE_IC[k] || 'briefcase'), name))),
       scaleCard(ic, d, pay, redraw),
       h('div', { class: 'pay-grid' }, h('div', null, regionsCard(ic, d, pay, (k) => pick({ region: k })), filedCard(ic, d)), h('div', null, yearsCard(ic, d), adsCard(ic, d))),
-      findsCard(ic, pay) || '');
+      findsCard(ic, d, pay, redraw) || '');
   }
   draw();
   v.append(box);

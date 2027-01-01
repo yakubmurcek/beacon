@@ -1,5 +1,5 @@
 /* What the work pays (/outreach#pay, outreach-pay.js). Surveyed pay is the accent, advertised pay is violet: two kinds
-   of pay, two colours, never one chart. Colours, sizes and timings only from tokens.css. */
+   of pay, two colours; only the scout's picks show a line of the surveyed middle. Colours, sizes and timings only from tokens.css. */
 
 .pay-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); padding-bottom: var(--sp-8); }
 .pay-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); }
@@ -80,6 +80,8 @@ button.pay-row:hover, a.pay-row:hover { background: var(--hover); }
 .pay-range u.few { box-sizing: border-box; background: var(--panel); border: 2px solid var(--k); }
 .pay-range em { position: absolute; top: -10px; bottom: -10px; width: 1px; background: var(--muted); opacity: .6; }
 .finds .pay-row { grid-template-columns: 300px minmax(0, 1fr) 96px; }
+.finds .pay-range em.half { width: 2px; margin-left: -1px; top: 0; bottom: 0; background: var(--accent); opacity: 1; }
+.pay-name .pay-vs { color: var(--muted); }
 .pay-row.gone .pay-range { opacity: .45; }
 
 /* the years as a line; each year is a column to point at */

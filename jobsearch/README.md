@@ -140,7 +140,9 @@ night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, re
 
 `jobsearch/market.py` keeps the Czech state's open data every night, raw: every open vacancy in the country with its
 pay (one full file a day), what changed that day (files back to 2024-10-31) and the yearly pay survey by occupation
-and region. It catches up on change files it missed; a full file is gone once the next replaces it, so it retries. With `JOB_MARKET_DATA` set, the scout and the ad check also keep each
+and region. It catches up on change files it missed; a full file is gone once the next replaces it, so it retries, and the run
+fails when the night's full file is not there after 04:00 or no change file came for over 2 days (the source itself skips
+single days: noted, not failed). With `JOB_MARKET_DATA` set, the scout and the ad check also keep each
 board answer they read in `raw/boards/`, one file a run, since an ad's text and pay are gone once it closes. The folder
 must be outside this repo: the state's files name employers' contact people.
 
@@ -155,7 +157,8 @@ that job earn less. `jobsearch/pay.py` computes it into `market/summary.json` in
 end of its night. The summary holds counts and pay only, no employer and no ad text.
 
 - **Surveyed pay** is what people really earn (the state's pay survey, private sector, with bonuses). **Advertised pay** is
-  the lowest pay an ad at the labour office offers. They are never drawn in one chart.
+  the lowest pay an ad at the labour office offers. They are never averaged or drawn in one chart;
+  only the scout's picks carry a line for the surveyed middle of their job, when the title names one.
 - `[market]` in `profile.toml`: `region` (the one it opens on), `ask` (per job code), `roles` (other CZ-ISCO codes).
 
 ```

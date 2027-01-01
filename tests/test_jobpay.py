@@ -148,6 +148,8 @@ class View(unittest.TestCase):
         for text, want in {
             '55 000 Kč': (55000, 55000), '80-100 tis. Kč': (80000, 100000), '70 000 \u2013 90 000 Kč': (70000, 90000),
             '45 tis. Kč + bonus': (45000, 45000),
+            '55 000 - 65 000 Kč': (55000, 65000), '55 000 Kč - 65 000 Kč': (55000, 65000),
+            '55 tis. - 65 tis. Kč': (55000, 65000),
             'nad 200 000 Kč': None, '9\u201312 mil. Kč/měs (asi chyba)': None,
             '60\u2013100 tis. (za hodinu)': None, '6 000 Kč/MD': None, '': None,
         }.items():
@@ -169,6 +171,48 @@ class View(unittest.TestCase):
         self.assertEqual(got['of'], 2)
         self.assertEqual([(x['company'], x['from'], x['state']) for x in got['rows']], [('Acme', 55000, 'closed')])
 
+    def test_a_pay_range_with_a_spaced_hyphen_is_read_whole(self):
+        lines = {
+            '(Ostrava) 55 000 - 65 000 Kč - Fits': ('55 000 - 65 000 Kč', 'Fits'),
+            '(Ostrava) 55 000 Kč - 65 000 Kč - Fits - well': ('55 000 Kč - 65 000 Kč', 'Fits - well'),
+            '(Ostrava) 55 000 Kč - 3 days at home': ('55 000 Kč', '3 days at home'),
+            '(Ostrava) - 45 tis. Kč + bonus': ('', '45 tis. Kč + bonus'),
+        }
+        for line, want in lines.items():
+            with self.subTest(line), mock.patch.object(cards.Cards, 'read', return_value=f'- 4/5 Acme: Assistant {line}'):
+                self.assertEqual([(x['pay'], x['why']) for x in cards.Cards('.').scout()], [want])
+
+    def test_an_opening_is_compared_only_when_its_title_names_one_job(self):
+        for title, want in {
+            'Senior Software Engineer': '2512', 'Full-stack developer (React)': '2512', 'Front-end developer': '2513',
+            'Asistent/ka vedení společnosti': '3343', 'Finanční analytik': '2413', 'IT Support Specialist': '3512',
+            'Junior Project Manager': '', 'AI & Automatizace Specialista': '', 'Full-stack web developer': '',
+            'Head of software developers': '', 'Software Engineering Manager': '',
+        }.items():
+            with self.subTest(title):
+                self.assertEqual(pay.role_named(title), want)
+
+    def test_an_opening_is_compared_in_its_own_region(self):
+        for where, want in {'Ostrava-Zábřeh': '132', 'Praha, Česko | hybrid': '19', 'Ostrava / Praha': pay.ALL,
+                            'Remote': pay.ALL}.items():
+            with self.subTest(where):
+                self.assertEqual(pay.region_named(where), want)
+
+    def test_the_finds_say_how_fresh_they_are(self):
+        old = {'company': 'Acme', 'title': 'Assistant', 'url': 'u', 'date': '2026-12-02', 'pay': '', 'why': '', 'where': ''}
+        self.assertEqual(pay.finds([old, old | {'url': 'v', 'date': '2026-12-09'}], {})['last'], '2026-12-09')
+
+    def test_labs_names_the_survey_the_people_and_what_the_ads_median_covers(self):
+        summary = {
+            'roles': [['2512', 'Dev']], 'regions': {pay.ALL: ['Whole country', '']},
+            'survey': {'year': '2025', 'rows': {'2512': {pay.ALL: {'2025': [25500, 1, 2, 100000, 4, 5]}}}},
+            'ads': {'day': '2026-12-25', 'rows': {'2512': [[pay.ALL, 1, 50000, 0]] * 10 + [[pay.ALL, 1, 0, 0]] * 5}},
+        }
+        with mock.patch.object(pay, 'load', return_value=summary):
+            sub = pay.labs(EXAMPLE)['items'][0]['sub']
+        self.assertIn('state pay survey (ISPV) 2025, Whole country: half earn over 100,000 Kč a month, about 25,500 people', sub)
+        self.assertIn('15 vacancies at the labour office on 2026-12-25; of the 10 that state a full-time monthly pay, half offer', sub)
+
     def test_the_ask_is_for_him_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, 'profile.toml'), 'w') as f:
@@ -189,7 +233,7 @@ class View(unittest.TestCase):
     def test_labs_names_both_kinds_of_pay(self):
         got = Outreach(EXAMPLE, EXAMPLE).use_job_search(EXAMPLE).pay_rows()
         dev = next(x['sub'] for x in got['items'] if x['title'] == 'Software developer')
-        self.assertRegex(dev, r'surveyed 20\d\d, Moravia-Silesia: half earn over [\d,]+ Kč .* surveyed .*Whole country'
+        self.assertRegex(dev, r'state pay survey \(ISPV\) 20\d\d, Moravia-Silesia: half earn over [\d,]+ Kč .*Whole country'
                               r'.* vacancies at the labour office on 20\d\d-.*half offer at least')
         self.assertEqual(Outreach(EXAMPLE, EXAMPLE).pay_rows()['items'], [])
 
@@ -198,11 +242,12 @@ MATH = os.path.join(ROOT, 'web', 'pay-math.js')
 
 
 class Page(unittest.TestCase):
-    JS = '''const { earnLess, steps } = await import(process.argv[1]);
+    JS = '''const { against, earnLess, steps } = await import(process.argv[1]);
 const row = [900, 40000, 60000, 80000, 110000, 140000];
 console.log(JSON.stringify({ less: [30000, 40000, 50000, 80000, 110000, 150000].map((x) => earnLess(row, x).words),
   steps: steps([['132', 1, 25000, 0], ['19', 1, 29999, 0], ['19', 1, 300000, 0], ['19', 1, 0, 0]], '132')
-    .filter((x) => x.all) }));'''
+    .filter((x) => x.all), low: steps([['132', 1, 16000, 0]], '132')[0],
+  against: [[80000, 100000], [20000, 40000], [50000, 70000]].map(([a, b]) => against(a, b, 60000)) }));'''
 
     def test_where_a_pay_sits_and_the_steps_of_the_ads(self):
         out = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', self.JS, MATH],
@@ -213,6 +258,10 @@ console.log(JSON.stringify({ less: [30000, 40000, 50000, 80000, 110000, 150000].
                                        'About 75 of 100', 'More than 90 of 100'])
         self.assertEqual([(x['from'], x['all'], x['here'], x['last']) for x in got['steps']], [
             (20000, 2, 1, False), (140000, 1, 0, True)])
+        self.assertEqual([(x['words'], x['tick']) for x in got['steps']], [
+            ('Under 30,000 Kč', '<30k'), ('140,000 Kč or more', '140k+')])
+        self.assertEqual((got['low']['words'], got['low']['all']), ('Under 30,000 Kč', 1))  # 16,000 Kč is not "20,000 to 29,999"
+        self.assertEqual(got['against'], ['Above the middle', 'Below the middle', 'Around the middle'])
 
 
 if __name__ == '__main__':
