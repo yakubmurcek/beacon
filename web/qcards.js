@@ -298,7 +298,8 @@ export function quoteCopy(ctx) {
   for (const quote of ctx.querySelectorAll('blockquote')) {
     const chip = h('button', { class: 'quote-copy', type: 'button', onclick: async (ev) => {
       ev.stopPropagation();
-      const ok = await copyText([...quote.children].filter((x) => x !== chip).map((x) => x.textContent).join('\n\n').trim());
+      // biome-ignore lint/performance/useDomNodeTextContent: what he sees is what he copies, line breaks kept
+      const ok = await copyText([...quote.children].filter((x) => x !== chip).map((x) => x.innerText).join('\n\n').trim());
       chip.textContent = ok ? 'Copied' : 'Select it by hand';
       setTimeout(() => { chip.textContent = 'Copy text'; }, 1500);
     } }, 'Copy text');
