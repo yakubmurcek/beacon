@@ -732,7 +732,7 @@
   {
    "id": "decisions.next",
    "page": "decisions",
-   "label": "Next list (Newest / Waiting longest)",
+   "label": "Next list (Top / Newest / Oldest)",
    "kind": "list",
    "selector": ".qside2 .queue",
    "when": "#/"

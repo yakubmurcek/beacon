@@ -81,6 +81,18 @@ const PATHS = [
     await see(page.getByRole('article').getByRole('heading'));
     await gone(page.getByText(asked.question));
   }],
+  ['an urgent decision on top when he comes back', DESKTOP, async (page) => {
+    await open(page, `${HUB}/decisions`);  // the page keeps this list and paints it first next time
+    await see(page.getByRole('article').getByRole('heading'));
+    const fix = await send('/api/tasks', { title: 'Test backups run again', project: 'snow-game', priority: 1,
+      body: '## Goal\nx\n## Done-test\ny\n## Steps\n1. z' });
+    const asked = await ask('Plug the test disk back in?', ['Plugged in', 'Not now'], { blocking: true, task_id: fix.id });
+    await ask('Tidy the test shelf?', ['Tidy', 'Leave it'], { blocking: true });  // newer, and no task of it is urgent
+    await open(page, `${HUB}/decisions`);
+    await see(page.getByRole('article').getByRole('heading', { name: asked.question }));
+    await page.getByRole('article').getByRole('button', { name: 'Plugged in' }).click();
+    await answered(asked, 'Plugged in');
+  }],
   ['a mail he fixes on its card before it goes out', PHONE, async (page) => {
     const asked = await ask('Send the test mail to the guests?', ['Send', 'Skip'], { draft: 'Hi all,\nsee you on Monday.' });
     await open(page, `${HUB}/decisions#/q/${asked.id}`);

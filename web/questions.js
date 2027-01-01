@@ -265,6 +265,8 @@ const deck = { cur: null, filter: 'all', proj: null, sort: 'first', more: null, 
 const SEEN_KEY = 'hub.decisionsSeen';
 const seenId = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } };
 function markSeen(id) { if (id > seenId()) try { localStorage.setItem(SEEN_KEY, String(id)); } catch { /* blocked */ } }
+let touched = false;  // he tapped or typed since the page opened: the card in front of him stays
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { touched = true; }, { capture: true, once: true, passive: true });
 function noteFresh() {
   const top = Math.max(0, ...awake().map((q) => q.id));
   if (!deck.primed) {  // the page just opened: the deck starts on its first card, or on the one the pill named
@@ -273,6 +275,8 @@ function noteFresh() {
     if (want) { deck.cur = want; history.replaceState(null, '', location.pathname + location.hash); state.sig = null; }
     const only = new URLSearchParams(location.search).get('project');  // a link from Team, or a reload: one project's cards
     if (only && awake().some((q) => projKey(q) === only)) { deck.proj = only; state.sig = null; }
+    // the list kept from his last visit was painted first: its top card gives way to today's, unless he is on it already
+    else if (!touched && !halfTyped() && pile()[0]?.id !== deck.cur) { deck.cur = null; state.sig = null; }
     markSeen(top);
     return;
   }

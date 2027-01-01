@@ -25,6 +25,9 @@ function byNumbers(a, b) {
   return 0;
 }
 
+/** The minute of the day it is for; 0 without one. @param {Move} t */
+const minuteOf = (t) => Number(t.due?.slice(11, 13) || 0) * 60 + Number(t.due?.slice(14, 16) || 0);
+
 /** Its place among moves of one kind: today's, late, high priority, no day, planned ahead.
  * @param {number | null} late @param {number} prio @param {boolean} old */
 function place(late, prio, old) {
@@ -47,7 +50,7 @@ export function moveOrder(today) {
     const late = daysLate(t, today), prio = t.priority || PLAIN;
     const ahead = late !== null && late < 0, old = isLongLate(t, today);
     return [prio === URGENT && !ahead ? 0 : 1, Number(old), place(late, prio, old), ahead ? 0 : prio,
-      Math.abs(late ?? 0), -t.updated_at, t.id];
+      Math.abs(late ?? 0), minuteOf(t), -t.updated_at, t.id];
   };
   return (a, b) => byNumbers(key(a), key(b));
 }
