@@ -2,7 +2,7 @@
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
 import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, picture, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
-import { cardShape, dropTaskOf, projectName } from './qcards.js';
+import { cardShape, draftLeft, drafting, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
@@ -45,7 +45,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || flagging() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || flagging() || drafting() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -86,7 +86,7 @@ function oneCard(q) {
     const c = deckCard(q, {
       onAnswer: (text) => {
         const own = /** @type {HTMLInputElement | null} */ (c.querySelector('.own input'))?.value.trim();
-        void act(`/api/questions/${q.id}/answer`, { answer: text, note: own && own !== text ? own : null }, `Sent: ${text}`);
+        void act(`/api/questions/${q.id}/answer`, { answer: text, note: own && own !== text ? own : null, ...draftLeft(c) }, `Sent: ${text}`);
       },
       onGone: again,
       onDismiss: () => act(`/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' }, 'Removed: not needed'),
@@ -123,7 +123,7 @@ async function loadWeek() {
     const changed = JSON.stringify(week) !== JSON.stringify(state.week);
     state.week = week;
     snap.set('decisions.week', week);
-    if (changed && current().view === 'open' && !deck.busy && !deck.dragging && !flagging()) void render();
+    if (changed && current().view === 'open' && !deck.busy && !deck.dragging && !flagging() && !drafting()) void render();
   } catch { /* the foot just waits for the next try */ }
 }
 
@@ -426,7 +426,7 @@ const flagging = () => {
   return !!box && (box === document.activeElement || box.value.trim() !== '');
 };
 /** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
-const halfTyped = () => flagging() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
+const halfTyped = () => flagging() || drafting() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
@@ -473,7 +473,7 @@ function deckAnswer(q, text, el) {
   const next = nextAfter(q);
   deck.done += 1;
   typed.delete(q.id);
-  send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
+  send(q, `/api/questions/${q.id}/answer`, { answer: text, note, ...draftLeft(el) }, `Sent: ${text}`,
     () => { if (own) typed.set(q.id, own); deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
@@ -683,6 +683,8 @@ async function viewOne(id) {
       !gone && !q.applied_at && h('button', { class: 'skip', onclick: async () => {
         try { await api(`/api/questions/${q.id}/reopen`, {}); void render(); void load(); } catch (e) { showError(e); }
       } }, 'Change my answer'),
+      q.draft && !gone && h('details', { class: 'qmore' }, h('summary', {}, q.draft_final ? 'The text as you left it' : 'The draft (no text approved)'),
+        h('p', { class: 'qdraft-said' }, q.draft_final || q.draft)),
       q.context && h('details', { class: 'qmore' }, h('summary', {}, 'Details'), h('div', { class: 'md qcontext', html: markdown(q.context) }))),
     links];
 }

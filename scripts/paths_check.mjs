@@ -81,6 +81,16 @@ const PATHS = [
     await see(page.getByRole('article').getByRole('heading'));
     await gone(page.getByText(asked.question));
   }],
+  ['a mail he fixes on its card before it goes out', PHONE, async (page) => {
+    const asked = await ask('Send the test mail to the guests?', ['Send', 'Skip'], { draft: 'Hi all,\nsee you on Monday.' });
+    await open(page, `${HUB}/decisions#/q/${asked.id}`);
+    await page.getByRole('textbox', { name: 'The text that goes out' }).fill('Hi all,\nsee you on Tuesday.\n');
+    await page.getByRole('article').getByRole('button', { name: 'Send', exact: false }).first().click();
+    await see(page.getByText('The text as you left it'));
+    await answered(asked, 'Send');
+    const { draft_final } = await read(`/api/questions/${asked.id}`);
+    if (draft_final !== 'Hi all,\nsee you on Tuesday.\n') throw new Error(`the hub kept ${JSON.stringify(draft_final)}`);
+  }],
   ['an alarm that shows, and goes once it is fixed', PHONE, async (page) => {
     const alarm = { key: 'job:devbox:systemd:backup', title: '🔴 devbox: backup keeps failing' };
     await send('/api/notify', { ...alarm, level: 'urgent' });

@@ -169,6 +169,17 @@ class TalkTest(unittest.TestCase):
         self.assertEqual(self.qs.get(q['id'])['status'], 'open')
         self.assertNotIn('Send the mail', self.labs.open_decisions())
 
+    def test_a_spoken_yes_never_approves_a_text_he_was_not_shown(self):
+        q = self.qs.create({'question': 'Is the note to Anna fine?', 'options': ['Yes', 'No'], 'kind': 'naming', 'draft': 'Hi Anna'})
+        with self.assertRaises(talk.VoiceError):
+            self.talk.act({'do': 'answer', 'decision': q['id'], 'answer': 'Yes'})
+        self.assertEqual(self.qs.get(q['id'])['status'], 'open')
+        with self.store.connect() as con:  # one filed before drafts always waited: talk takes it, and approves no text
+            con.execute('UPDATE questions SET blocking = 0 WHERE id = ?', (q['id'],))
+        self.talk.act({'do': 'answer', 'decision': q['id'], 'answer': 'Yes'})
+        kept = self.qs.get(q['id'])
+        self.assertEqual((kept['answered_via'], kept['draft_final']), ('page', None))
+
     def test_the_voice_shows_as_one_job_on_ai(self):
         days = [self.store.today()]
         self.assertIsNone(self.talk.aijob(days))

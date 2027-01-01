@@ -184,6 +184,33 @@ def see_items(values):
     return out
 
 
+def read_draft(v):
+    """`--draft`: the text in a file, or on stdin for '-'."""
+    if v == '-':
+        return sys.stdin.read()
+    try:
+        with open(os.path.expanduser(v), encoding='utf-8') as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        sys.exit(f'tasks: --draft: {e}')
+
+
+def draft_said(q):
+    """What an agent is told about an answered card's draft (`tasks ask --draft`), '' when it had none. Every way an
+    answer reaches an agent says this (a live chat, a resumed session, a fresh run): the text he left is what goes out."""
+    if not q.get('draft'):
+        return ''
+    final = q.get('draft_final')
+    if not final:
+        return (f"The card carried a draft, but this answer came without its text (spoken, recorded by an agent, or he "
+                f"emptied the box), so he approved no text: send nothing. If he wants it out, ask again with `tasks ask … "
+                f"--draft <file>`, starting from this one:\n--- draft ---\n{q['draft']}\n--- end of draft ---")
+    return (f"{'He edited the draft on the card' if final != q['draft'] else 'He read the draft on the card and left it as it was'}. "
+            f"If his answer means it goes out, send exactly the text below, word for word, never an older copy from a file. "
+            f"If he asks for changes, start from it, then ask again with `tasks ask … --draft <file>`.\n"
+            f"--- his text ---\n{final}\n--- end of his text ---")
+
+
 URL_IN_TEXT = re.compile(r'https?://[^\s<>()\[\]"\'`]+[^\s<>()\[\]"\'`.,;:!?]')
 
 
@@ -1494,6 +1521,8 @@ def said(q):
     out = [f"?{q['id']} answered: {q['answer']}"]
     if q.get('answer_note'):
         out.append(f"note: {q['answer_note']}")
+    if q.get('draft'):
+        out.append(draft_said(q))
     if q.get('default_answer'):
         out.append('(your default)' if q.get('matched_default') else f"(not your default: you went on with {q['default_answer']!r}; change course)")
     if q.get('answered_via') == 'chat' and not answered_here(q):
@@ -4064,6 +4093,9 @@ def ask_parser(sub):
                          '(sign, pay, top up, turn on a setting, make a key, send a mail: then one "Firm :: mailto:…?subject=…&body=…" '
                          'step per recipient, and the mail text itself in -c): then ids, error codes and script names go '
                          'after a "---" line in -c, never in the question or the options')
+    ak.add_argument('--draft', metavar='FILE', help='a text that goes out in his name (a mail, a message): the card shows it '
+                    'in a box he edits, and his answer brings it back exactly as he left it. Only the text itself, no notes; '
+                    'always blocking: send nothing before his answer. - reads stdin')
     ak.add_argument('--no-see', metavar='WHY', help='a look-sounding question with truly nothing to see or open (no link exists), and why')
     ak.add_argument('--json', action='store_true')
     ak.set_defaults(run=cmd_ask)
@@ -4555,7 +4587,7 @@ def ask_words(a, opts):
 def refuse_unseen(a, opts):
     """A look-or-try decision without what to look at, or by-hand work without a checklist."""
     text, kind = ask_words(a, opts)
-    look = needs_look(text, kind)
+    look = None if a.draft else needs_look(text, kind)  # the text in the box is what he looks at
     if look and not a.see and not a.no_see:
         sys.exit(f'tasks: refused: "{look}" means he has to look at or try something to decide, and he decides on '
                  'his phone without opening Claude. Add what he looks at: --see <preview link> (http://<project> on '
@@ -4568,6 +4600,8 @@ def refuse_unseen(a, opts):
                  '(the picture stays as a preview). Nothing to open at all (a game in the editor, a sound)? '
                  '--no-see "why" (his 👎 four times on 2026-11-23..24: "nedal jsi mi zase link").')
     hands = needs_hands(text, kind)
+    if hands and a.draft and re.match(r'(send|po[sš]l|ode[sš]l)', hands, re.I):  # the agent sends it after his tap
+        hands = None
     if hands and not any(x.get('url') for x in step_items(a.step)):
         sys.exit(f'tasks: refused: "{hands}" means he has to do something by hand, on his phone, without opening '
                  'Claude. Give him a checklist: --step "Open Agreements :: <exact page link>" --step "Tap Accept on Paid '
@@ -4581,7 +4615,8 @@ def ask_body(a, opts):
             'blocking': a.blocking, 'project': a.project or current_project(), 'strict': True}
     steps = step_items(a.step)
     extra = (('see', see_items(a.see) if a.see else None), ('see_none', a.no_see), ('steps', steps),
-             ('default', a.default), ('context', read_text(a.context) if a.context else None), ('task_id', a.task))
+             ('default', a.default), ('context', read_text(a.context) if a.context else None), ('task_id', a.task),
+             ('draft', read_draft(a.draft) if a.draft else None))
     body.update({k: v for k, v in extra if v})
     sid = session_id()
     if sid:

@@ -5,7 +5,7 @@
 // agent wrote waits behind Details (cardShape in qcards.js), so an old card with a long body still shows all of it.
 import { ago, h, markdown, s } from './shared.js';
 import { initials, pname, projectColor } from './names.js';
-import { cardShape, dropEnd, dropShown, flagButton, lastAnswer, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
+import { cardShape, draftBox, dropEnd, dropShown, flagButton, lastAnswer, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
 
 // Line icons, 24 px grid, drawn in currentColor.
 const ICONS = {
@@ -113,6 +113,7 @@ export function deckCard(q, o) {
     h('h2', { class: `dq${shape.long ? ' long' : ''}`, title }, h('a', { href: `#/q/${q.id}` }, title)),
     why,
     mediaBlock(q, o.open && hasMore && detailsBox(q, shape)),
+    draftBox(q),
     opts.length > 0 && h('div', { class: 'dopts', style: `--n:${opts.length > 3 ? 2 : opts.length}` }, opts),
     shape.pickWhy && h('p', { class: 'bc' }, h('b', {}, 'Why: '), shape.pickWhy),
 

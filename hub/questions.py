@@ -88,7 +88,11 @@ COLUMNS = (('blocking_reason', 'TEXT'), ('asked_blocking', 'INTEGER NOT NULL DEF
            ('see', "TEXT NOT NULL DEFAULT '[]'"), ('see_none', 'TEXT'), ('harvested_at', 'REAL'),
            ('handoff_at', 'REAL'), ('handoff_reason', 'TEXT'), ('project_asked', 'INTEGER NOT NULL DEFAULT 0'),
            ('steps', "TEXT NOT NULL DEFAULT '[]'"), ('lint', "TEXT NOT NULL DEFAULT '[]'"),
-           ('flag', 'TEXT'), ('flagged_at', 'REAL'), ('later_until', 'REAL'))
+           ('flag', 'TEXT'), ('flagged_at', 'REAL'), ('later_until', 'REAL'),
+           # A text that goes out under his name (a mail, a cover note), edited on the card (2026-11-23: "maybe edit it
+           # myself, a few words"). draft: as it stands on the card. draft_final on an answered card: the text he left
+           # in the box, word for word, set only when his answer came with the box; empty = he approved no text.
+           ('draft', 'TEXT'), ('draft_final', 'TEXT'))
 # A card he can't answer without opening something (2026-11-22, four bare "Kdy to bude opravené?"): checked on every
 # ask by these words, logged with his own 👎 flags in one place (`bad()`, Labs "bad_questions"); `tasks ask` is
 # refused on them so the asking agent fixes the card before he ever sees it.
@@ -198,6 +202,22 @@ def his_answer(v, required=False):
     if chat_placeholder(v):
         raise ValueError('answer: that is the chat placeholder, not his answer; send the message he typed')
     return text(v, 'answer', TEXT_MAX, required=required)
+
+
+def left_text(q, fields, via):
+    """(draft, draft_final) after an answer. Only the card's own box approves a text: an answer with no `draft` field
+    (spoken, relayed, by a rule, from an older page) or with the box emptied approves none, and words he had edited
+    before an undo become the draft, so a redraft starts from them."""
+    if not q.get('draft'):
+        return None, None
+    final = fields.get('draft')
+    if final is not None and not isinstance(final, str):
+        raise ValueError('draft: expected text')
+    if final and len(final) > TEXT_MAX:
+        raise ValueError(f'draft: at most {TEXT_MAX} characters')
+    if via == 'page' and final and final.strip():
+        return q['draft'], final
+    return q.get('draft_final') or q['draft'], None
 
 
 def created_at(v):
@@ -397,7 +417,7 @@ class Questions:
         q['steps'] = json.loads(q.get('steps') or '[]')
         q['lint'] = json.loads(q.get('lint') or '[]')
         # A question he must look at or try, with nothing on the card to look at: the card says so.
-        q['needs_see'] = not q['see'] and not HAS_LINK.search(q['context'] or '') and not any(
+        q['needs_see'] = not q['see'] and not q.get('draft') and not HAS_LINK.search(q['context'] or '') and not any(
             x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
             '\n'.join([q['question'], q['kind'] or '', *[o['label'] + ' ' + (o.get('detail') or '') for o in q['options']]])))
         return q
@@ -682,6 +702,7 @@ class Questions:
             context=text(fields.get('context'), 'context', TEXT_MAX) or '',
             asked_by=str(fields.get('asked_by') or '')[:80],
             see_none=text(fields.get('see_none'), 'see_none', 300),
+            draft=(text(fields.get('draft'), 'draft', TEXT_MAX) or '').replace('\r\n', '\n') or None,
             note=text(fields.get('note'), 'note', TEXT_MAX),
             created_at=created_at(fields.get('created_at')),
         )
@@ -711,15 +732,18 @@ class Questions:
         # Layer 1 of the gate: the hub decides, by kind and words, whatever the agent said. In shadow
         # mode (the default, until he says "zapni") it only records what it would have decided.
         words = [ask['question'], ask['context'], default, *[o['label'] + ' ' + (o.get('detail') or '') for o in options]]
-        gate_blocking, why = gate.question_blocks(ask['kind'], words, bool(fields.get('blocking')), default)
+        # A draft always waits for him: going on with the pick ("Send") would send a text he has not read.
+        asked_blocking = bool(fields.get('blocking') or ask['draft'])
+        gate_blocking, why = gate.question_blocks(ask['kind'], words, asked_blocking, default)
         # With no default the agent has nothing to go on with: it is waiting, whatever it said.
-        blocking = gate_blocking if gate.rules.gate_mode() == 'enforce' else bool(fields.get('blocking')) or default is None
+        blocking = gate_blocking if gate.rules.gate_mode() == 'enforce' else asked_blocking or default is None
         now = time.time()
         cols = {
             'see': json.dumps(ask['see']),
             'steps': json.dumps(ask['steps']),
             'lint': json.dumps(lint),
             'see_none': ask['see_none'],
+            'draft': ask['draft'],
             'project': self.tasks.project(ask['project']) if self.tasks is not None else (ask['project'] or 'personal'),
             'question': ask['question'],
             'context': ask['context'],
@@ -729,7 +753,7 @@ class Questions:
             'blocking': int(blocking),
             'blocking_reason': why,
             'gate_blocking': int(gate_blocking),
-            'asked_blocking': int(bool(fields.get('blocking'))),
+            'asked_blocking': int(asked_blocking),
             'status': 'answered' if answer else 'open',
             'asked_by': ask['asked_by'] or str(author)[:80],
             'session_id': ask['session_id'],
@@ -847,6 +871,8 @@ class Questions:
         line = f"✅ He decided ?{q['id']} „{q['question'][:160]}“: {q['answer']}"
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
+        if q.get('draft_final'):
+            line += f"\nThe draft as he left it on the card:\n{q['draft_final']}"
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
         if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the work goes on there, not on this task
             self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
@@ -875,11 +901,13 @@ class Questions:
         asker = 'session_id' not in fields or caller == q['session_id'] or signed(caller) == q['asked_by']
         here = bool(fields.get('here')) and bool(caller) and not asker
         applied = now if via == 'chat' and (asker or here) else None
+        draft, final = left_text(q, fields, via)
         with self.store.connect() as con:
             cur = con.execute('UPDATE questions SET status = ?, answer = ?, answer_note = ?, standing = ?, answered_via = ?, '
-                        'answered_at = ?, applied_at = ?, taken_by = ?, updated_at = ? WHERE id = ? AND status = ?',
+                        'answered_at = ?, applied_at = ?, taken_by = ?, draft = ?, draft_final = ?, updated_at = ? '
+                        'WHERE id = ? AND status = ?',
                         ('answered', answer, text(fields.get('note'), 'note', TEXT_MAX), int(bool(fields.get('standing'))),
-                         via, now, applied, caller if applied and here else None, now, qid, 'open'))
+                         via, now, applied, caller if applied and here else None, draft, final, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
         q = self.get(qid) or q
@@ -909,7 +937,8 @@ class Questions:
     def reopen(self, qid, withdrawn=False):
         """Undo an answer the asker hasn't taken yet, or a withdrawal, with what it took along: the older cards that
         answer put behind the work, and the task the hub had filed only to hold this question.
-        `withdrawn`: only a withdrawal; a card he answered meanwhile (another device) keeps its answer."""
+        `withdrawn`: only a withdrawal; a card he answered meanwhile (another device) keeps its answer.
+        draft_final stays: the card's box opens with the words he left in it."""
         q = self.get(qid)
         if not q:
             return None
