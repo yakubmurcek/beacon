@@ -4354,7 +4354,8 @@ class AutoMergeTest(unittest.TestCase):
         url = 'https://github.com/bot/mine/pull/1'
         self.assertEqual(self.built_in_pass([{'name': 'unit tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}]),
                          ([url], [url]))
-        self.assertIn('one rule for all', self.policies[0])
+        for word in ('one rule for all', 'personal data someone new could see', 'a first launch to strangers'):
+            self.assertIn(word, self.policies[0].split("The repo's own line:")[1])
 
     def test_the_built_in_rule_holds_a_pr_no_test_checked(self):
         lint = {'name': 'lint', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}

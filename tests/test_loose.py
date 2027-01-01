@@ -122,6 +122,8 @@ class LooseTest(unittest.TestCase):
     def test_a_job_named_check_counts_only_when_the_prs_own_files_have_tests(self):
         check = [self.job('check')]
         self.assertEqual(self.paths([check, check, check], {1: ['src/a.test.ts'], 2: ['src/a.ts']}), ['gate', 'none', 'none'])
+        other = ['docs/product.spec.md', 'src/data.test.json', 'a.spec.yml', 'a.test.snap', 'a.test.ts.snap']
+        self.assertEqual(self.paths([check, check], {1: other, 2: [*other, 'e2e/a.spec.mjs']}), ['none', 'gate'])
 
     def held_task(self, title='Ship the strip'):
         t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})

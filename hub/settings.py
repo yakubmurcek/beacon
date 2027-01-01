@@ -83,10 +83,11 @@ def whose_repo(name: str) -> str:
     return 'client' if name in clients else 'own' if name in own else 'unsure'
 
 
-# A CI job whose name says it runs tests, and a file that is a test itself, not a fixture beside one: `x.test.ts`,
+# A CI job whose name says it runs tests, and a code file that is a test itself, not a fixture or a document: `x.test.ts`,
 # `test_x.py`, `x_test.go`, `XTests.swift`.
 TEST_JOB = re.compile(r'(?<![a-z])(unit|e2e|smoke|pytest|vitest|tests?)(?![a-z])', re.I)
-TEST_FILE = re.compile(r'(\.(test|spec)\.\w+|(^|/)test_[^/]+\.py|_test\.(py|go|dart)|Tests?\.(swift|java|kt|cs))$')
+TEST_FILE = re.compile(r'(\.(test|spec)\.([cm]?[jt]sx?|vue|svelte|dart|php|lua|luau)|(^|/)test_[^/]+\.py|_test\.(py|go|dart)|'
+                       r'Tests?\.(swift|java|kt|cs))$')
 
 
 def runs_tests(jobs: list[str], tree: Callable[[], Any]) -> bool:

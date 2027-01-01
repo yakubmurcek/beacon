@@ -3245,8 +3245,9 @@ def github_rule_repos(env):
 # deployment's to say (settings `agent.merge_default`, `settings.whose_repo`): a client's, and one in neither list,
 # is never covered and waits for his click.
 DEFAULT_WHY = ('one rule for all the owner\'s own projects: every kind of change merges without him, a big one too, but '
-               'money, writing to people, sign-in, secrets, deleting data, the database shape, permissions, rules and '
-               'checks wait for him; so does a site made for a client, if this turns out to be one.')
+               'money, writing to people, sign-in, secrets, personal data someone new could see, a first launch to '
+               'strangers, deleting data, the database shape, permissions, rules and checks wait for him; so '
+               'does a site made for a client, if this turns out to be one.')
 DEFAULT_RULES = os.path.join(os.path.dirname(HERE), 'docs', 'automerge.starter.json')
 
 
