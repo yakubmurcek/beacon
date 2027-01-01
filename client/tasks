@@ -63,8 +63,8 @@ def _hook_load_crashed(kind, err, tb):
     did not load."""
     sys.__excepthook__(kind, err, tb)
     if _crash_blocks():
-        why = ('🛑 Brána schválení se nenačetla a tahle akce může být nevratná: čeká na jeho ano '
-               '(`tasks ask --blocking`). Oprav instalaci `tasks`, neobcházej ji.')
+        why = ('🛑 The approval gate did not load and this step may be one that cannot be undone: it waits for his yes '
+               '(`tasks ask --blocking`). Repair the `tasks` install, do not work around it.')
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                                  'permissionDecisionReason': why}}, ensure_ascii=False), flush=True)
         os._exit(0)
@@ -674,7 +674,9 @@ def _rm_args(rest):
     flags, targets, plain = [], [], False
     try:
         import shlex
-        words = shlex.split(rest, posix=False)  # (quotes keep a name with a space whole; backslashes stay to be seen)
+        lex = shlex.shlex(rest, posix=True)  # ("$TMPDIR"/x is one word and a name with a space stays whole)
+        lex.whitespace_split, lex.escape, lex.commenters = True, '', ''  # (backslashes stay to be seen)
+        words = list(lex)
     except ValueError:
         words = rest.split()
     for t in words:
@@ -688,7 +690,7 @@ def _rm_args(rest):
     targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
                and not t.startswith(('>', '2>')) and (re.search(r'[\w~$*]', t) or re.fullmatch(r'[./]+', t))
                and not re.match(r'^[\d)(]+$', t)]
-    hidden = any(re.match(r'\$\'-|"?\$\{?\w+\[', t) for t in targets)  # $'-rf', "${flags[@]}"
+    hidden = any(re.match(r'\$\'?-|"?\$\{?\w+\[', t) for t in targets)  # $'-rf', "${flags[@]}"
     return hidden or any(f.startswith('--rec') or re.match(r'-\w*r', f) for f in flags), targets
 
 
@@ -1466,7 +1468,9 @@ def _mcp_reaches_nobody(name):
     if name.split('__')[1] in INTERNAL_MCP:
         return True  # his own agent sessions and notes
     tool = name.split('__', 2)[-1]
-    # a draft stays with him; sending one does not, and a deleted one may be his own words
+    # a draft stays with him, and so does throwing one away; sending one does not
+    if re.search(r'(^|_)(delete|discard|trash)_draft$', tool):
+        return True
     return 'draft' in tool and not re.search(r'(^|_)(send|submit|post|publish|delete|trash|remove|discard)(_|$)', tool)
 
 
@@ -1606,8 +1610,10 @@ FILLER = re.compile(r'^(ano|jo|jj|ok|okay|oki|yes|yep|yeah|sure|jasne|dobre|supe
 STATUS = re.compile(r'^(is|are|was|were|looks?|notes?|button|failed|fails|works?|worked|conflicts?|went|seems?|has|had|did|does|'
                     r'should|will|would|can|could|je|jsou|byl|byla|bylo|nefunguje|vypada|spadl|selhal|page|log|logs|script|'
                     r'key|time|date|status|error|errors|attention|help|lock|server|dev|up)$')
-# Czech forms that tell what was or will be done by the speaker, not an order: poslal, smažu, nasadím.
-NOT_ORDER = re.compile(r'(al|il|el|ol|ul|la|li|lo|ly|[^aeiou]u|ju|im|am|em|ime|ame|eme|ed|ing|s)$')
+DONE = re.compile(r'^(done|ok|okay|passed|succeeded|successful|finished|completed?|ready|running|broken?|hotov\w*|probehl\w*)$')
+# Forms that tell what was or will be done, or name it, not an order: poslal, smažu, nasadím, smazáno, deployment.
+NOT_ORDER = re.compile(r'(al|il|el|ol|ul|la|li|lo|ly|[^aeiou]u|ju|im|am|em|ime|ame|eme|ed|ing|s|'
+                       r'[ae]n[aeoiy]|ut[aeoiy]|ment|ion)$')
 GATE_NOUN = re.compile(r'\b(gate|bran[auy]|pojistk\w*|guard)(\s+(to|on|off|na|do|mode)\b|\s*$)')
 CZ_ORDER = re.compile(r'(posli|poslete|odesli|smaz|smazte|vymaz|nasad|nasadte|zaplat|kup|objednej|publikuj|zverejni|pust|vydej|'
                       r'napis|komentuj|odpovez|oslov|pozvi|uklid|odstran|mergni|vypni|zapni|prepni)$')
@@ -1617,7 +1623,8 @@ def _order(sentence, category, call=''):
     """Is this sentence of his an order to do this kind of thing? The verb opens it (after a yes or a please), or
     closes a short one the way Czech puts it ("tu složku smaž"); a report ("the deploy failed", "poslal jsem to")
     is no order. Deleting must name what goes right next to the verb, the gate's switch must name the gate."""
-    words = re.findall(r"[\w'/.-]+", sentence)
+    found = (x.rstrip("'/.-") for x in re.findall(r"[\w'/.-]+", sentence))  # ("deployed." is "deployed")
+    words = [w for w in found if w]
     while words and FILLER.match(words[0]):
         words = words[1:]
     rx = YES_WORDS.get(category)
@@ -1626,11 +1633,11 @@ def _order(sentence, category, call=''):
         return False  # (the verb closes a sentence only the Czech way: "tu složku smaž")
     if words[at] in ('prod', 'production', 'live', 'guard', 'gate'):
         return False  # a place, not an order
-    verb, after = words[at], [w for w in words[at + 1:at + 4] if STATUS.match(w)]
+    verb, after = words[at], [w for i, w in enumerate(words[at + 1:at + 4]) if STATUS.match(w) or (not i and DONE.match(w))]
     if (NOT_ORDER.search(verb) and verb not in ('mail', 'release', 'pust', 'publish', 'delete', 'remove', 'invite', 'merge',
                                                 'subscribe', 'purchase', 'wipe', 'live', 'enforce', 'disable', 'enable',
                                                 'address', 'post', 'pozvi', 'zverejni', 'posli', 'odesli', 'mergni',
-                                                'production', 'napis', 'zrus', 'reply')) or after:
+                                                'production', 'napis', 'zrus', 'reply', 'comment')) or after:
         return False
     if category == 'account':
         return bool(GATE_NOUN.search(sentence))
@@ -1838,7 +1845,7 @@ DENY = ('🛑 Brána schválení: tahle akce {cz} ({what}) a čeká na jeho ano.
         'a ukonči tah (až odpoví, dispatcher tuhle session vzbudí), nebo ať to napíše sám v chatu ("ano, {verb}"). '
         'Mezitím dělej zbytek; koncept/draft pro něj projde bez schválení.')
 # What an agent can do by itself instead of asking, per category.
-HINT = {'delete': ' Vlastní dočasné soubory dělej v /tmp: tam se brána neptá.'}
+HINT = {'delete': ' Make your own temporary files in /tmp: the gate does not ask there.'}
 VERB = {'send': 'pošli to', 'pay': 'zaplať', 'publish': 'zveřejni to', 'delete': 'smaž to', 'live': 'nasaď to',
         'people': 'pošli to', 'account': 'udělej to'}
 

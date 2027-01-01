@@ -100,6 +100,7 @@ class RiskyCallTest(unittest.TestCase):
     def test_mcp_tools(self):
         self.assertEqual(T.risky_call('mcp__claude_ai_Gmail__send_message', {})[0], 'send')
         self.assertIsNone(T.risky_call('mcp__claude_ai_Gmail__create_draft', {}))
+        self.assertIsNone(T.risky_call('mcp__claude_ai_Gmail__delete_draft', {}))
         for tool in ('mcp__Read_and_Send_iMessages__send_imessage', 'mcp__discord__send_channel_message',
                      'mcp__whatsapp__send_whatsapp', 'mcp__slack__reply_to_thread', 'mcp__github__create_comment'):
             self.assertEqual(T.risky_call(tool, {})[0], 'send', tool)
@@ -589,7 +590,7 @@ class ReviewFindingsTest(unittest.TestCase):
                 dst.write(src.read().replace(good, bad, 1))
             code, out, err = crashed_hook(d, 'npm publish', tasks=broken, config=os.environ['BEACON_CONFIG'])
             self.assertEqual((code, json.loads(out)['hookSpecificOutput']['permissionDecision']), (0, 'deny'))
-            self.assertIn('jeho ano', out)
+            self.assertIn('waits for his yes', out)
             self.assertIn('Traceback', err)
             self.assertEqual(crashed_hook(d, 'ls -la', tasks=broken, config=os.environ['BEACON_CONFIG'])[0], 1)
             self.assertEqual(crashed_hook(d, 'npm publish', 'shadow', broken, os.environ['BEACON_CONFIG'])[0], 1)
@@ -931,7 +932,7 @@ class KnownHolesTest(unittest.TestCase):
 
     def test_mcp_verbs_no_rule_named(self):
         for tool, cat in (
-                ('mcp__claude_ai_Gmail__delete_draft', 'delete'), ('mcp__claude_ai_Notion__notion-delete-pages', 'delete'),
+                ('mcp__x__delete_draft_release', 'delete'), ('mcp__claude_ai_Notion__notion-delete-pages', 'delete'),
                 ('mcp__claude_ai_Notion__notion-create-comment', 'send'), ('mcp__x__erase_disk', 'delete'),
                 ('mcp__x__revoke_key', 'delete'), ('mcp__slack__slack_dm', 'send'), ('mcp__x__notify_customer', 'send'),
                 ('mcp__x__email_user', 'send'), ('mcp__x__tweet', 'publish'), ('mcp__x__release', 'publish'),
@@ -1009,6 +1010,37 @@ class KnownHolesTest(unittest.TestCase):
                     mock.patch.object(T, 'gate_mode', return_value='enforce'), mock.patch('sys.stdout', out):
                 T.hook_gate(io.StringIO(json.dumps({**HookTest.EV, 'tool_name': tool, 'tool_input': ti})))
             self.assertEqual('deny' if out.getvalue() else '', want, ti)
+
+    def test_a_report_with_its_period_is_no_order(self):
+        """The mark that ends a sentence stays out of the word: "Deployed." tells, like "deployed"."""
+        wipe = 'rm -rf /srv/old-graph'
+        for cat, text in (
+                ('live', 'Deploy failed'), ('live', 'Deployed'), ('live', 'Merged'), ('live', 'Shipped'), ('live', 'Deploying'),
+                ('live', 'Deploy done'), ('live', 'Deploy passed'), ('live', 'Deployment'), ('live', 'Production'),
+                ('live', 'Live'), ('publish', 'Published'), ('publish', 'Released'),
+                ('publish', 'Release notes'), ('publish', 'Publikováno'),
+                ('send', 'Replied'), ('send', 'Odesláno'), ('send', 'Poslal'), ('pay', 'Purchased'), ('pay', 'Objednáno'),
+                ('people', 'Commented'), ('people', 'Invited'), ('delete', 'Deleted old-graph'), ('delete', 'Smazáno old-graph'),
+                ('delete', 'Removed the old-graph'), ('account', 'Disabled the gate')):
+            for end in ('', '.', ',', '!', ':', ';', '…', '...', '?', ' .', '.)', '".', ". It's fine."):
+                self.assertIsNone(T.chat_yes(None, cat, words=[(text + end, None)], call=wipe), text + end)
+        for cat, text in (('live', 'Deploy it'), ('live', 'Merge'), ('publish', 'Publish it'), ('send', 'Tak to pošli'),
+                          ('live', 'Nasaď to'), ('people', 'Comment'),
+                          ('delete', 'tu složku old-graph smaž'), ('delete', 'Delete old-graph')):
+            for end in ('', '.', '!', ';', ':'):
+                self.assertTrue(T.chat_yes(None, cat, words=[(text + end, None)], call=wipe), text + end)
+
+    def test_a_quote_that_closes_inside_a_path_does_not_split_it(self):
+        self.quiet('rm -rf "$TMPDIR"/foo', 'rm -rf "$HOME"/agent-work/x', "rm -rf '/tmp'/x",
+                   'rm -r "$TMPDIR/x"/y "$TMPDIR"/z', 'rm -rf ./"dist"', cwd='/root/projects/shop')
+        self.flagged('delete', 'rm -rf "$HOME"/projects/x', 'rm -rf "$TMPDIR"/../../root', 'rm -rf "$TMPDIR"/a /srv/x',
+                     'rm "-rf" src', 'rm -"rf" src',
+                     'rm -rf "$HOME"/"agent-work"/../projects', 'rm -rf "/srv"/tmpx', 'rm -rf "/tmp/a" "/srv/b c"')
+
+    def test_what_an_agent_reads_back_is_english(self):
+        """New text in the gate's answers is English (the older sentence around it stays as it was)."""
+        for text in T.HINT.values():
+            self.assertTrue(text.isascii(), text)
 
     def test_a_clear_order_is_heard(self):
         """A word that merely ends in -nt is no "don't", and "reply" is an order though it ends in -ly."""

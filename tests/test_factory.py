@@ -262,6 +262,28 @@ class FactoryTest(unittest.TestCase):
             self.assertEqual(lamp, self.parts()['risky']['lamp'], (box, mode))
         self.assertIn('on 1 of 2 machines', self.parts()['risky']['now'])
 
+    def test_a_narrowed_enforce_says_what_it_stops(self):
+        def now(**modes):
+            self.at('DELETE FROM gate_log')
+            for box, mode in modes.items():
+                self.at('INSERT INTO gate_log (ts, machine, mode, received_at) VALUES (?, ?, ?, ?)',
+                        self.now - HOUR, box, mode, self.now)
+            part = self.parts()['risky']
+            return part['lamp'], part['now']
+        self.assertEqual(('bad', 'Stops only delete, send; the rest is only watched: 1 risky step this week'),
+                         now(a='enforce delete send'))
+        self.assertEqual(('bad', 'Stops only chats nobody typed in; the rest is only watched: 1 risky step this week'),
+                         now(a='enforce alone'))
+        self.assertEqual(('bad', 'Stops only pay in chats nobody typed in; the rest is only watched: 1 risky step this week'),
+                         now(a='enforce alone pay'))
+        self.assertEqual(('bad', 'Stops only delete on 1 of 2 machines; the rest is only watched: 2 risky steps this week'),
+                         now(a='enforce', b='enforce delete'))
+        lamp, text = now(a='shadow', b='enforce delete', c='enforce')
+        self.assertEqual('bad', lamp)
+        self.assertIn('Only watches on 1 of 3 machines', text)
+        self.assertIn('stops only delete on 1 of 3 machines', text)
+        self.assertEqual(('ok', '2 risky steps this week'), now(a='enforce', b='enforce'))
+
     def test_how_answers_went_back_this_week(self):
         self.assertEqual('unknown', self.parts()['terminal']['lamp'])
         self.note(factory.DISPATCHER, '📨 His answer „go“ went into the chat')

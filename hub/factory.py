@@ -15,6 +15,7 @@ The second view, how the pages connect, is read from the pages' own code (`page_
 link to which page. What he tapped that did nothing (`dead_taps`, from hub/ux.py's events) is his use of Beacon, so
 the server adds it only for his login or the agents' token.
 """
+import collections
 import datetime
 import json
 import logging
@@ -70,6 +71,13 @@ def count(n: int, one: str, many: str | None = None) -> str:
 def used(n: int, words: str, none: str) -> Obj:
     """A way or an outcome: green when it happened lately, grey when nothing says whether it works."""
     return lamp('ok', words, n) if n else lamp('unknown', none, 0)
+
+
+def stops_only(mode: str) -> str:
+    """What a narrowed enforce stops, from the words after it: `enforce alone pay` is pay in chats nobody typed in."""
+    words = mode.split()[1:]
+    kinds = ', '.join(w for w in words if w != 'alone')
+    return ' in '.join(x for x in (kinds, 'chats nobody typed in' if 'alone' in words else '') if x)
 
 
 def not_yet(body: str, now: float) -> bool:
@@ -307,10 +315,16 @@ class Reads:
         with self.f.store.connect() as con:
             rows = con.execute('SELECT machine, mode FROM gate_log WHERE ts > ? ORDER BY ts', (self.now - WEEK,)).fetchall()
         n, mode = len(rows), {str(r['machine']): str(r['mode']) for r in rows}  # each machine's newest word
-        only = sum(not m.startswith('enforce') for m in mode.values())  # (`enforce alone` stops too)
-        if only:
-            where = '' if only == len(mode) else f' on {only} of {len(mode)} machines'
-            return lamp('bad', f'Only watches{where}, stops nothing: {count(n, "risky step")} this week', n)
+
+        def where(some: int) -> str:
+            return '' if some == len(mode) else f' on {some} of {len(mode)} machines'
+        only = sum(not m.startswith('enforce') for m in mode.values())
+        part = collections.Counter(stops_only(m) for m in mode.values() if m.startswith('enforce '))  # (`enforce delete alone`)
+        says = [f'Only watches{where(only)}, stops nothing'] if only else []
+        says += [f'Stops only {what}{where(some)}; the rest is only watched' for what, some in sorted(part.items())]
+        if says:
+            says[1:] = [x[0].lower() + x[1:] for x in says[1:]]
+            return lamp('bad', f'{"; ".join(says)}: {count(n, "risky step")} this week', n)
         return used(n, f'{count(n, "risky step")} this week', 'No risky step seen this week')
 
     # ------------------------------------------------------------ tasks
