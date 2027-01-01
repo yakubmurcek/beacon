@@ -9,8 +9,11 @@ so a deployment lists only what differs and a fresh clone runs on the example al
 import datetime
 import json
 import os
+import re
 import time
 import zoneinfo
+from collections.abc import Callable
+from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(ROOT, 'config.example.json')
@@ -78,6 +81,24 @@ def whose_repo(name: str) -> str:
     own, clients = merge_lists()
     name = name.rsplit('/', 1)[-1].lower()
     return 'client' if name in clients else 'own' if name in own else 'unsure'
+
+
+# A CI job whose name says it runs tests, and a file that is a test itself, not a fixture beside one: `x.test.ts`,
+# `test_x.py`, `x_test.go`, `XTests.swift`.
+TEST_JOB = re.compile(r'(?<![a-z])(unit|e2e|smoke|pytest|vitest|tests?)(?![a-z])', re.I)
+TEST_FILE = re.compile(r'(\.(test|spec)\.\w+|(^|/)test_[^/]+\.py|_test\.(py|go|dart)|Tests?\.(swift|java|kt|cs))$')
+
+
+def runs_tests(jobs: list[str], tree: Callable[[], Any]) -> bool:
+    """Does one of these CI jobs run the repo's tests: one named for them, or the repo standard's one `check` when the
+    files have tests? `tree` reads GitHub's file tree of the same commit, only when that decides. A linter, a secret
+    scan, a title check or a preview deploy is no test. One answer for the merge gate's built-in rule
+    (client/task-agent) and for the open PRs with no way to merge (hub/loose.py)."""
+    if any(TEST_JOB.search(job) for job in jobs):
+        return True
+    if 'check' not in [job.strip().lower() for job in jobs]:
+        return False
+    return any(f.get('type') == 'blob' and TEST_FILE.search(str(f.get('path'))) for f in (tree() or {}).get('tree') or [])
 
 
 def corpus_db():

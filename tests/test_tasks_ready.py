@@ -95,6 +95,17 @@ class Ready(unittest.TestCase):
         self.assertEqual(noted, [('/api/tasks/7/comments', {'text': f'🟢 Ready for the merge gate: {URL} at {HEAD}',
                                                             'author': 'Claude Code abcdef12'})])
 
+    def test_a_pr_in_a_repo_of_his_own_without_a_rules_file_is_handed_over_too(self):
+        """`snow-game` is in the example settings' `agent.merge_default.own`. The gate decides by its built-in rule; the
+        hand-off itself asks GitHub for no rules file."""
+        url = 'https://github.com/example-user/snow-game/pull/9'
+        ran, noted = self.ready(url, {'url': url, 'state': 'OPEN', 'isDraft': False, 'headRefOid': HEAD},
+                                task=dict(TASK, project='snow-game', comments=[{'text': f'👉 PR {url}: a level'}]))
+        self.assertEqual(ran[1:], [['gh', 'api', '-X', 'POST', 'repos/example-user/snow-game/issues/9/labels',
+                                    '-f', 'labels[]=agent-run']])
+        self.assertEqual(ran[0][:3], ['gh', 'pr', 'view'])
+        self.assertIn(f'🟢 Ready for the merge gate: {url} at {HEAD}', str(noted))
+
     def test_the_note_carries_githubs_own_spelling_of_the_pr(self):
         _, noted = self.ready(url='https://github.com/O/App/pull/4')  # typed in other case: GitHub's url is noted
         self.assertIn(URL, str(noted))

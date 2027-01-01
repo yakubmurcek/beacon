@@ -3278,20 +3278,11 @@ def default_repos(env):
     return out
 
 
-# A check whose name says it ran tests, or the one `check` of the repo standard in a repo that has test files. A linter,
-# a secret scan, a title check, a preview deploy is no test: a repo with only those keeps his click.
-TEST_CHECK = re.compile(r'(?<![a-z])(unit|e2e|smoke|pytest|vitest|tests?)(?![a-z])', re.I)
-
-
-def tests_ran(checks, slug, env):
-    """True when a GitHub Actions job that runs the repo's tests passed on this head."""
+def tests_ran(checks, slug, head, env):
+    """True when a GitHub Actions job that runs the repo's tests passed on this head (`settings.runs_tests`: its files
+    are the PR's own, so one that drops the tests is not tested)."""
     passed = [str(c.get('name') or '') for c in checks if c.get('conclusion') == 'SUCCESS' and c.get('workflowName')]
-    if any(TEST_CHECK.search(name) for name in passed):
-        return True
-    if 'check' not in [name.strip().lower() for name in passed]:
-        return False
-    tree = gh_json(['api', f'repos/{slug}/git/trees/HEAD?recursive=1'], env) or {}
-    return any(f.get('type') == 'blob' and TEST_FILE.search(str(f.get('path'))) for f in tree.get('tree') or [])
+    return settings.runs_tests(passed, lambda: gh_json(['api', f'repos/{slug}/git/trees/{head}?recursive=1'], env))
 
 
 def automerge_repos(env=None):
@@ -3313,8 +3304,6 @@ def automerge_repos(env=None):
     return list(slugs.values())
 
 
-# A file that is a test itself, not a fixture beside one: `x.test.ts`, `test_x.py`, `x_test.go`, `XTests.swift`.
-TEST_FILE = re.compile(r'(\.(test|spec)\.\w+|(^|/)test_[^/]+\.py|_test\.(py|go|dart)|Tests?\.(swift|java|kt|cs))$')
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
 # Added lines that switch a test off or narrow a run: `.skip(`, `.only(`, `xit(`, `xdescribe(`, `.todo(`.
 SILENCED = re.compile(r'^\+.*(\.(skip|skipIf|skipUnless|only|todo|fixme)\(|\bx(it|describe|test)\(|skipTest\(|expectedFailure'
@@ -3772,7 +3761,7 @@ def automerge_one(pr, rules, env, tried, waiting=None):
     checks = rollup(pr, env)
     green = all_green(checks, rules.get('min_checks', 1))
     why = rule_waits(pr, env) if green else 'its checks have not all passed'
-    if not why and rules.get('need_tests') and not tests_ran(checks, rules['repo'], env):
+    if not why and rules.get('need_tests') and not tests_ran(checks, rules['repo'], pr['headRefOid'], env):
         why = NO_TESTS
     if why:
         (waiting if waiting is not None else {})[pr['url']] = why
@@ -4187,7 +4176,7 @@ def automerge_dry(rules_file=None):
                 why.insert(0, f'no {AGENT_LABEL} label')
             elif head := head_problem(pr, rules, env):  # the real pass holds it too
                 why.insert(0, head)
-            if rules.get('need_tests') and not tests_ran(pr.get('statusCheckRollup') or [], slug, env):
+            if rules.get('need_tests') and not tests_ran(pr.get('statusCheckRollup') or [], slug, pr['headRefOid'], env):
                 why.append(NO_TESTS)
             print(f"{pr['url']}  {'held: ' + '; '.join(why) if why else 'eligible'}  ({pr['title'][:60]})")
     return 0

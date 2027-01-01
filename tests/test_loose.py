@@ -25,7 +25,8 @@ def node(repo, n, **kw):
     days, gate, checks = kw.get('days', 1), kw.get('gate', True), kw.get('checks', 'SUCCESS')
     created = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
     return {'number': n, 'title': f'{repo} change {n}', 'url': f'{GH}/{repo}/pull/{n}', 'createdAt': created,
-            'updatedAt': created, 'isDraft': False, 'headRefName': kw.get('branch', 'feature'), 'bodyText': kw.get('body', ''),
+            'updatedAt': created, 'isDraft': False, 'headRefOid': f'sha{n}',
+            'headRefName': kw.get('branch', 'feature'), 'bodyText': kw.get('body', ''),
             'repository': {'name': repo, 'automerge': {'id': 'x'} if gate else None, 'ci': {'id': 'y'} if gate else None},
             'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': checks} if checks else None}}]}}
 
@@ -33,8 +34,9 @@ def node(repo, n, **kw):
 class FakeGh:
     """gh api graphql in pages, gh pr view for one PR's state."""
 
-    def __init__(self, nodes, states=None, fail=False):
+    def __init__(self, nodes, states=None, fail=False, rest=None):
         self.nodes, self.states, self.fail, self.calls = nodes, states or {}, fail, []
+        self.rest = rest or {}  # REST path -> answer; any other path fails, as GitHub does
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
@@ -42,6 +44,9 @@ class FakeGh:
             raise OSError('gh down')
         if cmd[1:3] == ['pr', 'view']:
             return SimpleNamespace(returncode=0, stdout=self.states.get(cmd[3], 'OPEN') + '\n')
+        if cmd[1] == 'api' and cmd[2] != 'graphql':
+            path = cmd[2].split('?')[0]
+            return SimpleNamespace(returncode=0 if path in self.rest else 1, stdout=json.dumps(self.rest.get(path)))
         start = int(cmd[cmd.index('-F', 5) + 1].split('=', 1)[1]) if '-F' in cmd[5:] else 0
         page = self.nodes[start:start + 2]
         more = start + 2 < len(self.nodes)
@@ -86,14 +91,37 @@ class LooseTest(unittest.TestCase):
                                        'stalled': 0, 'waiting': 0})
         self.assertEqual(v['no_path_repos'], [('site', 2)])
 
-    def test_a_repo_of_his_own_without_a_rules_file_has_a_merge_path_once_it_has_ci(self):
-        """The example settings list `snow-game` as his own and `kovo-web` as a client's (`agent.merge_default`)."""
-        nodes = [node('snow-game', 1, gate=False), node('snow-game', 2, gate=False), node('kovo-web', 3, gate=False)]
-        for n in nodes[1:]:
-            n['repository']['ci'] = {'id': 'y'}
-        lo, _ = self.make(nodes)
+    def paths(self, runs, trees=None, repo='snow-game'):
+        """The merge path of one PR per entry of `runs` (its head's check runs, None = GitHub did not say), in a repo with
+        CI and no rules file. The example settings list `snow-game` as his own, `kovo-web` as a client's."""
+        nodes, rest = [], {}
+        for n, got in enumerate(runs, 1):
+            nodes.append(node(repo, n, gate=False))
+            nodes[-1]['repository']['ci'] = {'id': 'y'}
+            at = f'repos/example-user/{repo}'
+            if got is not None:
+                rest[f'{at}/commits/sha{n}/check-runs'] = {'check_runs': got}
+            if n in (trees or {}):
+                rest[f'{at}/git/trees/sha{n}'] = {'tree': [{'type': 'blob', 'path': p} for p in trees[n]]}
+        lo, _ = self.make(nodes, rest=rest)
         lo.refresh()
-        self.assertEqual({p['number']: p['path'] for p in lo.prs}, {1: 'none', 2: 'gate', 3: 'none'})
+        self.assertIsNone(lo.error)
+        return [p['path'] for p in sorted(lo.prs, key=lambda p: p['number'])]
+
+    @staticmethod
+    def job(name, conclusion='success', app='github-actions'):
+        return {'name': name, 'conclusion': conclusion, 'app': {'slug': app}}
+
+    def test_a_repo_of_his_own_without_a_rules_file_has_a_merge_path_only_when_a_job_runs_its_tests(self):
+        job = self.job
+        self.assertEqual(self.paths([[job('unit tests')], [job('tests', None)], [job('tests', 'failure')]]), ['gate'] * 3)
+        self.assertEqual(self.paths([[job('lint'), job('gitleaks'), job('deploy')], [], None, [job('tests', 'skipped')],
+                                     [job('tests', app='vercel')]]), ['none'] * 5)
+        self.assertEqual(self.paths([[job('unit tests')]], repo='kovo-web'), ['none'])
+
+    def test_a_job_named_check_counts_only_when_the_prs_own_files_have_tests(self):
+        check = [self.job('check')]
+        self.assertEqual(self.paths([check, check, check], {1: ['src/a.test.ts'], 2: ['src/a.ts']}), ['gate', 'none', 'none'])
 
     def held_task(self, title='Ship the strip'):
         t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})

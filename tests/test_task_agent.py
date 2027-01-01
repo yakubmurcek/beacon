@@ -4330,8 +4330,9 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.owner_repos = down
         self.assertEqual(self.agent.default_repos({}), {})
 
-    def built_in_pass(self, checks, tree=()):
-        """One gate pass over his repo `mine`, which has no rules file, with these checks on the PR's head."""
+    def built_in_pass(self, checks, tree=(), main=()):
+        """One gate pass over his repo `mine`, which has no rules file, with these checks on the PR's head
+        and these files there (`tree`) and on its default branch (`main`)."""
         self.own_repos(self.repo('mine'))
         self.agent.PROJECTS = os.path.join(self.dir.name, 'none')  # no checkout with a file: only the built-in rule
         self.prs = [dict(self.pr(1, 'feat: a page'), url='https://github.com/bot/mine/pull/1')]
@@ -4341,7 +4342,10 @@ class AutoMergeTest(unittest.TestCase):
                 return self.prs
             if args[:2] == ['pr', 'view']:
                 return {'statusCheckRollup': checks}
-            return {'tree': [{'type': 'blob', 'path': p} for p in tree]} if '/git/trees/' in args[1] else []
+            if '/git/trees/' not in args[1]:
+                return []
+            at_head = f"/git/trees/{self.prs[0]['headRefOid']}?" in args[1]
+            return {'tree': [{'type': 'blob', 'path': p} for p in (tree if at_head else main)]}
         self.agent.gh_json = gh_json
         self.agent.automerge()
         return self.merged, self.gates
@@ -4361,6 +4365,7 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.built_in_pass([]), ([], []))
         check = {'name': 'check', 'workflowName': 'check', 'conclusion': 'SUCCESS'}
         self.assertEqual(self.built_in_pass([check], ['src/latest.ts', 'tests/data.json']), ([], []))  # nothing to run
+        self.assertEqual(self.built_in_pass([check], ['src/a.ts'], main=['src/a.test.ts']), ([], []))  # it drops them
         self.assertEqual(len(self.built_in_pass([check], ['src/a.test.ts'])[0]), 1)
 
     def test_the_built_in_rule_keeps_the_dangerous_areas_his(self):

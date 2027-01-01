@@ -630,7 +630,8 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.github/workflows` and either `.agent/automerge.json` or a place
-  in the settings' `agent.merge_default.own` (the gate's built-in rule), else `none`.
+  in the settings' `agent.merge_default.own` and a job that runs its tests on the PR's head (the gate's built-in rule,
+  `settings.runs_tests`), else `none`, also when GitHub did not say.
 - A PR's task: `/#/task/N` or `Task #N` in its body, `task-N` in its branch, or a task note that links its URL.
 - **Done means merged**: `Tasks.update` asks `Loose.held(task)`; a task whose PR is still open stays doing with tag
   `awaiting-merge` and a note. The next read closes it once GitHub shows the PR merged, or puts it back on his list
@@ -1003,7 +1004,7 @@ Loose ends, every run, quietly (a task note, no push):
   is in the settings' `agent.merge_default.own`. A name in `agent.merge_default.clients` (client sites: his click), in both
   lists or in neither is not covered, and with the lists missing or unreadable, or GitHub not answering, no repo is. It
   asks for one thing more than a rules file: on the PR's head a GitHub Actions job named for tests (`tests`, `unit`,
-  `e2e` …) passed, or the standard's one `check` in a repo that has test files; linters, scans and preview deploys alone
+  `e2e` …) passed, or the standard's one `check` with test files among the PR's own; linters, scans and preview deploys alone
   leave the PR to him. A repo's own file always wins, also a broken one (then nothing merges there). To give a repo its
   own rules, copy the starter to `.agent/automerge.json`: with no `repo` it is the rules of the repo it sits in, with
   no `authors` only the owner's own PRs count; a product with outside users sets `base` to `dev`. A PR qualifies only with the `agent-run`
