@@ -60,6 +60,52 @@ class QuestionsStoreTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.qs.create({'question': 'Q?', 'steps': bad})
 
+    def draft_card(self, **more):
+        t = self.tasks.create({'title': 'Write to Anna'})
+        return self.qs.create({'question': 'Send the mail to Anna?', 'options': ['Send', 'Skip'], 'task_id': t['id'],
+                               'draft': 'Hi Anna,\nsee you on Monday.\n', **more})
+
+    def test_a_draft_comes_back_exactly_as_he_left_it(self):
+        q = self.draft_card()
+        self.assertEqual((q['draft'], q['draft_final'], q['blocking']), ('Hi Anna,\nsee you on Monday.', None, True))
+        left = '  Hi Anna,\nsee you on Tuesday.\n\n'
+        self.assertEqual(self.qs.answer(q['id'], {'answer': 'Send', 'draft': left})['draft_final'], left)
+        self.qs.applied(q['id'])
+        self.assertIn(left.rstrip(), self.tasks.get(q['task_id'])['comments'][-1]['text'])
+        q = self.draft_card()
+        self.assertEqual(self.qs.answer(q['id'], {'answer': 'Send', 'draft': q['draft']})['draft_final'], q['draft'])
+        for bad in (['x'], 'x' * 20001):
+            with self.assertRaises(ValueError):
+                self.qs.answer(self.draft_card()['id'], {'answer': 'Send', 'draft': bad})
+
+    def test_an_answer_without_the_box_approves_no_text(self):
+        for fields, via in (({}, 'page'), ({'draft': ' \n'}, 'page'), ({'draft': 'Not his words'}, 'cli'), ({}, 'task')):
+            q = self.qs.answer(self.draft_card()['id'], {'answer': 'Send', **fields}, via=via)
+            self.assertIsNone(q['draft_final'], (fields, via))
+
+    def test_his_edit_from_before_an_undo_is_not_called_approved_by_a_later_answer(self):
+        q = self.draft_card()
+        self.qs.answer(q['id'], {'answer': 'Send', 'draft': 'Hi Anna, his edit.'})
+        self.assertEqual(self.qs.reopen(q['id'])['draft_final'], 'Hi Anna, his edit.')  # the box opens with his words
+        a = self.qs.answer(q['id'], {'answer': 'Skip'}, via='cli')
+        self.assertEqual((a['draft'], a['draft_final']), ('Hi Anna, his edit.', None))  # kept for a redraft, not approved
+        self.qs.applied(q['id'])
+        note = self.tasks.get(q['task_id'])['comments'][-1]['text']
+        self.assertIn('Skip', note)
+        self.assertIn('send nothing', note)
+        self.assertNotIn('his edit', note)
+
+    def test_a_note_on_the_task_approves_no_text_and_the_task_says_so(self):
+        q = self.draft_card()
+        self.qs.answer(q['id'], {'answer': 'Send'}, via='task')
+        self.qs.applied(q['id'])
+        self.assertIn('send nothing', self.tasks.get(q['task_id'])['comments'][-1]['text'])
+
+    def test_a_card_without_a_draft_ignores_a_stray_one(self):
+        q = self.qs.create({'question': 'Call the helper fold?', 'options': ['Yes'], 'kind': 'naming'})
+        a = self.qs.answer(q['id'], {'answer': 'Yes', 'draft': 'stray'})
+        self.assertEqual((q['blocking'], a['draft'], a['draft_final']), (False, None, None))
+
     def test_the_first_option_is_the_agents_default(self):
         q = self.qs.create({'question': 'Squash or merge?', 'options': ['Squash', {'label': 'Merge', 'detail': 'keeps history'}],
                             'kind': 'Merge Style', 'project': 'budget'})
@@ -559,6 +605,27 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         finally:
             sys.stdin = saved
         return out.getvalue()
+
+    def test_ask_with_a_draft_then_the_waiting_agent_gets_his_text(self):
+        path = os.path.join(self.tmp.name, 'mail.txt')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('Hi Anna,\nsee you on Monday.\n')
+        # "send it" and "look" are about the text in the box: no checklist for his hands, no --see
+        self.run_cli('ask', 'Send it, or change how it looks?', '-o', 'Send', '-o', 'Skip', '--draft', path)
+        q = self.server.Handler.questions.get(1)
+        self.assertEqual((q['draft'], q['blocking'], q['needs_see']), ('Hi Anna,\nsee you on Monday.', True, False))
+        self.server.Handler.questions.answer(1, {'answer': 'Send', 'draft': 'Hi Anna,\nsee you on Tuesday.'})
+        out = self.run_cli('wait', '1', '--every', '0.05')
+        self.assertIn('\nHi Anna,\nsee you on Tuesday.\n', out)
+        self.assertNotIn('Monday', out)
+        self.run_cli('ask', 'Send the second one?', '-o', 'Send', '--draft', '-', stdin='From stdin')
+        self.assertEqual(self.server.Handler.questions.get(2)['draft'], 'From stdin')
+        with self.assertRaises(SystemExit):
+            self.run_cli('ask', 'Send the third one?', '-o', 'Send', '--draft', path + '.missing')
+        for empty in ('', ' \n'):  # no text, no box: the card would not wait for him
+            with self.assertRaises(SystemExit):
+                self.run_cli('ask', 'Send the fourth one?', '-o', 'Send', '--draft', '-', stdin=empty)
+        self.assertIsNone(self.server.Handler.questions.get(3))
 
     def test_ask_then_wait_until_he_answers(self):
         out = self.run_cli('ask', 'Monthly or yearly?', '-o', 'Monthly :: cheaper start', '-o', 'Yearly', '-k', 'tech-choice', '-p', 'budget')
@@ -1240,6 +1307,39 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.run_cli('hook-prompt', stdin=json.dumps({'session_id': 'sb', 'prompt': 'keep 8', 'cwd': '/nonexistent'}))
         q = self.server.Handler.questions.get(q['id'])
         self.assertEqual((q['status'], q['answer'], q['answered_via']), ('answered', 'Keep 8', 'chat'))
+
+    def test_a_draft_card_shown_in_the_box_brings_its_text_or_says_to_send_nothing(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        for answered, want in ((True, '\nSee you Tuesday.\n'), (False, 'send nothing')):
+            sid = f'sd-{answered}'
+            q = self.server.Handler.questions.create({'question': f'Mail {sid}?', 'options': ['Send', 'Skip'],
+                                                      'draft': 'See you Monday.', 'session_id': f'Claude Code:{sid}'})
+            self.run_cli('hook-ask', stdin=json.dumps({
+                'session_id': sid, 'tool_use_id': 'tu-1', 'tool_name': 'mcp__ccd_turn__wrap_up',
+                'tool_input': {'ask': q['question'], 'actions': [{'label': 'Send'}, {'label': 'Skip'}]}}))
+            if answered:
+                self.server.Handler.questions.answer(q['id'], {'answer': 'Send', 'draft': 'See you Tuesday.'})
+            out = self.run_cli('hook-prompt', stdin=json.dumps({'session_id': sid, 'prompt': 'Send', 'cwd': '/nonexistent'}))
+            self.assertIn(want, json.loads(out)['hookSpecificOutput']['additionalContext'])
+
+    def test_a_draft_card_tapped_in_a_dialog_or_recorded_by_hand_says_to_send_nothing(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        q = self.server.Handler.questions.create({'question': 'Mail Anna?', 'options': ['Send', 'Skip'], 'draft': 'Hi',
+                                                  'session_id': 'Claude Code:sq'})
+        out = self.run_cli('hook-ask', stdin=json.dumps({
+            'session_id': 'sq', 'tool_use_id': 'tu-1', 'cwd': '/nonexistent', 'tool_name': 'AskUserQuestion',
+            'hook_event_name': 'PostToolUse', 'tool_response': {'answers': {'Mail Anna?': 'Send'}},
+            'tool_input': {'questions': [{'question': 'Mail Anna?', 'options': [{'label': 'Send'}, {'label': 'Skip'}]}]}}))
+        self.assertIn('send nothing', out)
+        self.assertEqual(self.server.Handler.questions.get(q['id'])['status'], 'answered')
+        self.run_cli('ask', 'Mail Bob?', '-o', 'Send', '--draft', '-', stdin='Hi')
+        self.assertIn('send nothing', self.run_cli('answer', '2', 'Send'))
+
+    def test_a_draft_card_still_needs_steps_for_other_work_by_hand(self):
+        for question in ('Send it and pay the deposit?', 'Send it, then sign the agreement?'):
+            with self.assertRaises(SystemExit) as no:
+                self.run_cli('ask', question, '-o', 'Send', '--draft', '-', stdin='Hi')
+            self.assertIn('by hand', str(no.exception))
 
     def test_a_box_answered_on_the_page_is_told_to_the_session(self):
         os.environ['HOME'] = tempfile.mkdtemp()

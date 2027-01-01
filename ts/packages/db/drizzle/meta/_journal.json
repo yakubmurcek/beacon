@@ -64,6 +64,13 @@
       "when": 1798724180057,
       "tag": "0008_amused_spirit",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798763956020,
+      "tag": "0009_rapid_carnage",
+      "breakpoints": true
     }
   ]
 }

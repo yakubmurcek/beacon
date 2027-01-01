@@ -3014,6 +3014,22 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()  # taken: never a second run
         self.assertEqual(self.started, [q['id']])
 
+    def test_the_run_gets_the_text_he_left_or_is_told_to_send_nothing(self):
+        t = self.tasks.create({'title': 'Write to Anna', 'project': 'web', 'body': '## Goal\nA date.'})
+        q = self.qs.create({'question': 'Send it to Anna?', 'options': ['Send', 'Skip'], 'task_id': t['id'], 'project': 'web',
+                            'draft': 'See you on Monday.'})
+        os.environ.update(STUB_MODE='progress', STUB_TASK=str(t['id']))
+        self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Send', 'draft': 'See you on Tuesday.'}, self.me())
+        self.d.tick()
+        with open(self.seen) as f:
+            argv = json.load(f)['argv']
+        self.assertIn('\nSee you on Tuesday.\n', argv[argv.index('-p') + 1])
+        q = self.qs.get(q['id'])
+        self.assertIn('\nSee you on Tuesday.\n', self.d.answer_prompt(q))
+        spoken = self.d.answer_prompt(dict(q, draft_final=None))  # via the page too, but no box came with it
+        self.assertIn('send nothing', spoken)
+        self.assertNotIn('Tuesday', spoken)
+
     def test_an_answer_resumes_the_session_that_asked(self):
         # task 1884: sessions end their turn after asking; the answer brings that same session back
         home = os.path.join(self.dir.name, 'claude-home')

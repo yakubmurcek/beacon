@@ -600,6 +600,8 @@ def message(q: J) -> str:
             note += f"\nYou already went on with {q['default_answer']!r}; switch it now, yourself (nobody else will)."
         if q.get('standing'):
             note += '\nIt is marked as a standing rule: also write it as a one-line rule where it belongs.'
+        if q.get('draft'):
+            note += f"\n{cli.draft_said(q)}"
         text = f"{who} to your question „{q.get('question') or ''}“: {q['answer']}{note}\nCarry on with it."
     return text.replace('</channel', '</ channel')  # his text can't close the channel tag early
 
