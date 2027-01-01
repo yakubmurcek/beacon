@@ -1383,7 +1383,9 @@ def put_off(task, run, claimed, sid):
         why = f'it put the task off {LATER_TRIES + 1} times in a row'
         remember(task, f'given back: {why}', run['out'])
         drop_wait(now)
-        return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), None, claimed)
+        why += f" ({run['left']})" if run['left'] else ''
+        now = cli.call(f'/api/tasks/{tid}', auth=False)
+        return 1 if result_stands(now, why, claimed) else hand_back(task, now, why, phone(run['out']))
     if now['status'] == 'doing':  # only the body says when: back in the queue, which holds it till then
         cli.call(f'/api/tasks/{tid}', {'status': 'todo'})
     if run['err'] and LIMIT_HIT.search(run['err']):  # the limit still holds every run
@@ -2329,6 +2331,17 @@ def result_stands(now, why, since):
     return False
 
 
+def hand_back(task, now, why, words='', failed=0):
+    """Off the agent's queue and on his list, with the reason. `failed`: the failed runs in a row behind it, this one
+    included; 0 when what brings it back is no failed run."""
+    cli.call(f"/api/tasks/{now['id']}", {'status': 'todo', 'tags': [t for t in now['tags'] if t != TAG]})
+    note(now['id'], f'⚠️ The agent stopped without finishing: {why}.' + (f'\n\nIts last words: {words}' if words else '')
+         + f'\n\n{BACK}' + (f' after {failed} failed runs in a row' if failed > 1 else '')
+         + ': a reply with more detail hands it back to the agent.')
+    tell(task, f'The agent stopped short: {why}.', 'Tell me a little more and it tries again, or say mine.')
+    return 1
+
+
 def give_back(task, why, words='', conf=None, since=None, cz=None):
     """Back on his list with the reason. A task that is closed, or in progress with a PR noted since `since`, keeps its
     result: only the report after it broke. One he answered or took since then stays as his word left it."""
@@ -2336,15 +2349,9 @@ def give_back(task, why, words='', conf=None, since=None, cz=None):
     now = cli.call(f'/api/tasks/{tid}', auth=False)  # not as the queue read it: the run may have taken an hour
     if result_stands(now, why, since):
         return 1
-    tags = [t for t in now['tags'] if t != TAG]
-    failed = len(failed_runs(now['comments'])) + 1
-    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
     if not conf:
-        note(tid, f'⚠️ The agent stopped without finishing: {why}.' + (f'\n\nIts last words: {words}' if words else '')
-             + f'\n\n{BACK}' + (f' after {failed} failed runs in a row' if failed > 1 else '')
-             + ': a reply with more detail hands it back to the agent.')
-        tell(task, f'The agent stopped short: {why}.', 'Tell me a little more and it tries again, or say mine.')
-        return 1
+        return hand_back(task, now, why, words, len(failed_runs(now['comments'])) + 1)
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [t for t in now['tags'] if t != TAG]})
     # A repo's own run: in Czech, with what it changed in Studio before it stopped, so nothing is silent.
     with contextlib.suppress(Exception):
         if why != 'could not start':  # Studio busy all day is not the agent failing
@@ -4676,7 +4683,7 @@ def may_start(ready):
 
 def with_open_pr(ready):
     """The tasks whose own PR is open now, by the hub (hub/loose.py `own_pr`, which the pages count by too); none while
-    GitHub is unread."""
+    GitHub is unread (null)."""
     if all(tapped(t) for t in ready):
         return ready
     own = cli.call('/api/loose', auth=False).get('own_pr') or []
@@ -4865,7 +4872,7 @@ def hand_over_broken(runs):
     for t in queue():
         n = len(broken_starts(t['id']))
         if n > len(AGAIN) and RUN_UNIT.format(id=t['id']) not in runs and not busy(t['id']):
-            give_back(t, f'{n} runs broke off before they began')
+            hand_back(t, t, f'{n} runs broke off before they began')
             forget_starts(t['id'])
 
 

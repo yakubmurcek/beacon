@@ -131,8 +131,9 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(self.page().board()['queue'], 2)
         self.assertEqual(self.page().board()['held'], 0)
         with mock.patch.object(journey.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
-            board = self.page().board()  # no task of theirs has a PR open
-            self.assertEqual((board['queue'], board['held']), (0, 2))
+            for own, queue, held in (([], 0, 2), (None, None, None)):  # no task of theirs has a PR open; GitHub not read
+                board = self.page().use_loose(mock.Mock(own_pr=lambda own=own: own)).board()
+                self.assertEqual((board['queue'], board['held']), (queue, held))
 
     def test_a_run_shows_what_it_used_of_its_limits(self):
         may = {'minutes': 80, 'usd': 40}

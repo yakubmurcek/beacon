@@ -719,7 +719,7 @@ class FeatureMap:
             import safety  # here, not on top: it reads the worker units through this module
             setup = os.path.dirname(os.path.dirname(self.units())) if self.units() else ''
             for j in out['jobs']:  # its queue, repeats, retries and hard limits, read from its own files now
-                j['safety'] = safety.view(j['name'], setup, self.store)
+                j['safety'] = safety.view(j['name'], setup, self.store, self.loose)
         except Exception as e:  # a hand edit in the registry must not take the page down
             print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
