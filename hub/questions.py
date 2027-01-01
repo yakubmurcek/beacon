@@ -1161,7 +1161,7 @@ class Questions:
             con.execute('INSERT INTO gate_log (ts, machine, session, tool, category, what, input, cwd, mode, approved, error, '
                         'received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         (float(rec.get('ts') or time.time()), cut('machine', 64), cut('session', 200), cut('tool', 120),
-                         cut('category', 20), cut('what', 200), cut('input', 600), cut('cwd', 300), cut('mode', 10),
+                         cut('category', 20), cut('what', 200), cut('input', 600), cut('cwd', 300), cut('mode', 60),
                          cut('approved', 300), cut('error', 300) or cut('hub_error', 100), time.time()))
         return {'ok': True}
 
