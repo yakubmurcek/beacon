@@ -52,7 +52,7 @@ export function toolBoard(tools, niches, onPick) {
   const by = (k) => all.reduce((n, x) => n + (x.t.tool === k ? x.c.open : 0), 0);
   const small = (x) => h('button', { type: 'button', class: 'mk-nb', 'data-k': `tool:${x.id}`, title: kindName(tools, x.t.tool), onclick: () => onPick(x.id) }, ic(KIND_ICON[x.t.tool]), x.n.label, h('b', null, num(x.c.open)));
   return h('div', { class: 'mk-toolview' },
-    h('header', null, h('h3', null, `${plural(total, 'firm')} can pay and could use more than a website`), h('p', { class: 'mk-small' }, `${num(asks)} of them make people write in for a price. None of them showed the tool named for their trade on the pages we saved: look again before you say so.`)),
+    h('header', null, h('h3', null, `${plural(total, 'firm')} can pay and may want more than a website`), h('p', { class: 'mk-small' }, `Picked by what their own pages say, so read the site before you write. None showed the tool named for their trade on the pages we saved. ${num(asks)} of them offer a quote or a price by writing in.`)),
     tools.verdict.length ? h('ul', { class: 'mk-verdicts' }, tools.verdict.map((x) => h('li', null, ic(x.icon), h('span', null, x.says)))) : null,
     h('div', { class: 'mk-toolgrid' }, all.slice(0, CARDS).map((x, i) => card(x, tools, i, onPick))),
     all.length > CARDS ? h('section', null, h('h3', null, 'It fits these too'), h('div', { class: 'mk-smalls' }, all.slice(CARDS).map(small))) : null,
@@ -73,7 +73,7 @@ export function tradeView(id, tools, niches, { onClose }) {
     h('header', null, h('button', { type: 'button', class: 'mk-back', 'data-k': 'tool:close', onclick: onClose }, ic('back'), 'All trades'), h('h3', null, n.label), h('b', { class: 'mk-leads' }, plural(c.open, 'firm'))),
     h('div', { class: 'mk-trade' }, t.shot ? h('a', { class: 'mk-site', href: t.examples[0]?.url, target: '_blank', rel: 'noopener noreferrer' }, picture({ src: toolShot(id), alt: `The tool of ${t.examples[0]?.firm}` })) : null,
       h('div', null, h('p', { class: 'mk-tool-k' }, ic(KIND_ICON[t.tool]), h('b', null, k.label), t.second ? `or ${low(kindName(tools, t.second))}` : ''), h('p', null, t.why), have(c),
-        c.asks ? h('p', { class: 'mk-small' }, `${num(c.asks)} of the ${num(c.open)} make people write in for a price`) : null)),
+        c.asks ? h('p', { class: 'mk-small' }, `${num(c.asks)} of the ${num(c.open)} offer a quote or a price by writing in`) : null)),
     t.ask ? h('section', { class: 'mk-ev' }, h('h3', null, 'Ask them first'), h('ul', null, h('li', null, t.ask))) : null,
     t.show ? h('section', { class: 'mk-ev' }, h('h3', null, 'Show the owner first'), h('ul', null, h('li', null, t.show))) : null,
     t.examples.length ? h('section', null, h('h3', null, 'Who has one'), examples(t.examples)) : null, h('div', { class: 'mk-kindgrid' }, kindBox([t.tool, k], 0)));
@@ -92,6 +92,6 @@ export function toolLine(f, tools) {
   if (!site.offer || !t) return null;
   const e = t.examples[0], price = tools.kinds[site.offer].price;
   return h('section', { class: 'mk-offer' }, t.shot ? h('a', { class: 'mk-site', href: e.url, target: '_blank', rel: 'noopener noreferrer' }, picture({ src: toolShot(f.niche), alt: `The tool of ${e.firm}`, loading: 'lazy' })) : ic(KIND_ICON[site.offer]),
-    h('div', null, h('h3', null, `Offer them: ${low(kindName(tools, site.offer))}`), h('p', null, t.why), site.asks ? h('p', null, ic('mail'), 'Their site makes people write in for a price') : null,
+    h('div', null, h('h3', null, `Offer them: ${low(kindName(tools, site.offer))}`), h('p', null, t.why), site.asks ? h('p', null, ic('mail'), 'Their site offers a quote or a price by writing in') : null,
       price ? h('p', null, ic('coins'), price) : null, h('p', { class: 'mk-small' }, `None seen on ${plural(site.pages, 'page')} of their site. `, own.length ? `They do have: ${own.map((x) => low(kindName(tools, x.kind))).join(', ')}. ` : null, e ? outLink(e.url, 'out', `Like ${e.firm}`) : null)));
 }

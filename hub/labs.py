@@ -466,7 +466,8 @@ class Labs:
                               '1-10 for finding clients and for finding a job, by who is in the room; good = 6+, worth going',
                               lambda s, d: s.networking_events()),
         'market': ('who in one city could want a new website: the firms to approach first (count = all of them), '
-                   'how many sites are AI-built, and the best niches with money and need 0-100; `tools` = what each trade could buy besides a website; the whole map is on /market',
+                   'how many sites are AI-built, and the best niches with money and need 0-100; '
+                   '`tools` = what each trade could buy besides a website; the whole map is on /market',
                    lambda s, d: s.market_map()),
         'job_market': ('what work like his pays: one row per role with the surveyed median pay (what people really earn) in '
                        'his home region and the whole country, and the vacancies at the labour office with their advertised '

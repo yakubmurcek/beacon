@@ -1394,7 +1394,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 | `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
 | `_places.json` | where to sell next: `{made, countries, cities, next, head_to_head, warn}`, each fact with its own source and year. The whole format is in the docstring of `hub/places.py`; only the names are needed |
 | `_tools.json` | what more than a website each trade could buy (a calculator, a configurator, live 3D …): kinds with price and proof, trades best first, what else people customise, what to leave. The whole format is in the docstring of `hub/sitetools.py` |
-| `<city>.tools.json` | which of those tools was seen on the saved pages of each site: `{host: {pages, has, asks}}` |
+| `<city>.tools.json` | which of those tools was seen on the saved pages of each site: `{host: {pages, has, asks, does}}` |
 | `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice; `tool-<niche>.jpg` is a working tool of that trade |
 
 - `GET /api/market` (every firm as a short row under `cols`, and `refused`: the firms that said no to calls), `/api/market/firm?id=`,
@@ -1410,7 +1410,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   what is against it; a tap opens whether a firm that never asked may be written to or called, do they answer, do they
   speak English, prices, firms, rivals, paying on time, each against the other places and with its source and year. An
   uncertain answer says so (a fact's `note`), one not found is never filled in; only the three doubts in `warn` stand under them all. The file's `score` only sorts and never reaches the page.
-- Tools (`hub/sitetools.py`, `web/market-tools.js`): a firm gets a tool to offer when its trade wants one, it can pay, its site
+- Tools (`hub/sitetools.py`, `web/market-tools.js`): a firm gets a tool to offer when its trade wants one, its own pages say it does that job (`needs` in the trade), it can pay, its site
   works and was read, and it neither shows a tool of the kind (or second kind) the trade wants nor links to one. A good website is no obstacle, so the "Sell them a tool" filter looks through
   every kind of firm. "N of M sites have one" counts only that kind, on the firm's own domain. "None seen" is never said as "has none",
   and the letter's task is told to look again and never to promise more enquiries.
