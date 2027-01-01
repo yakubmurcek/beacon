@@ -38,8 +38,11 @@ export async function signedIn(hub, key = token()) {
     if (!(req.headers.cookie || '').split('; ').includes(`${COOKIE}=${pass}`)) { no(403, 'only for the page check'); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { no(403, 'the page check only reads'); return; }
     const { cookie: _, ...headers } = req.headers;
-    const up = http.request({ ...home, path: req.url, method: req.method, agent, headers: { ...headers, host: `${home.host}:${home.port}`, ...auth } }, (got) => {
-      res.writeHead(got.statusCode || 502, got.headers);
+    const sent = { ...headers, host: `${home.host}:${home.port}`, ...auth };
+    // NOSONAR(S5144, S5146, S6109) on the two lines below: passing on is the job. The host and port are fixed above, only the
+    // run's own browser gets this far, and what comes back is the hub's own answer, headers and all.
+    const up = http.request({ ...home, path: req.url, method: req.method, agent, headers: sent }, (got) => {  // NOSONAR
+      res.writeHead(got.statusCode || 502, got.headers);  // NOSONAR
       got.on('error', () => res.destroy());
       got.pipe(res);
     });
