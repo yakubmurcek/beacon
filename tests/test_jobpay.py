@@ -12,13 +12,14 @@ import unittest
 import zipfile
 from unittest import mock
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
-sys.path[:0] = [ROOT, os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'jobsearch')]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_tasks import ROOT
 
-from outreach import Outreach  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, 'hub'))
+sys.path.insert(0, ROOT)
+from outreach import Outreach
 
-from jobsearch import cards, pay  # noqa: E402
+from jobsearch import cards, pay
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
 DEV = {'2512': 'Software developer'}
