@@ -144,12 +144,16 @@ HANDS_RE = re.compile(r'\b(sign(s|ed|ing)? (it|the|up|in)|agreements?|top (it )?
                       r'settings?|toggle|podepi\w*|zaplat\w*|dobij\w*|zapni|vypni|přihlas\w*|ověř\w*|nastaven\w*|klíč\w*)\b', re.I)
 
 
-def needs_hands(text, kind=None):
-    """The word that makes it a do-it-by-hand ask, else None."""
+SENDING = re.compile(r'(send|po[sš]l|ode[sš]l)', re.I)
+
+
+def needs_hands(text, kind=None, agent_sends=False):
+    """The word that makes it a do-it-by-hand ask, else None. `agent_sends`: the card carries the text (`--draft`) and
+    the agent sends it after his tap, so the words for sending are no work of his; any other still is."""
     if kind and (kind in HANDS_KINDS or kind.split('-')[-1] in HANDS_KINDS):
         return kind
-    m = HANDS_RE.search(str(text or ''))
-    return m.group(0) if m else None
+    found = (m.group(0) for m in HANDS_RE.finditer(str(text or '')))
+    return next((w for w in found if not (agent_sends and SENDING.match(w))), None)
 
 
 def step_items(values):
@@ -198,7 +202,7 @@ def read_draft(v):
 def draft_said(q):
     """What an agent is told about an answered card's draft (`tasks ask --draft`), '' when it had none. Every way an
     answer reaches an agent says this (a live chat, a resumed session, a fresh run): the text he left is what goes out."""
-    if not q.get('draft'):
+    if not q or not q.get('draft'):
         return ''
     final = q.get('draft_final')
     if not final:
@@ -1380,6 +1384,8 @@ def qline(q):
         bits.append('blocking' if q['blocking'] else f"going on with: {q['default_answer']}")
     else:
         bits.append(f"{q['status']}: {q['answer']}" if q['answer'] else q['status'])
+        if q.get('draft') and q['status'] == 'answered':
+            bits.append('(his text: draft_final in --json)' if q.get('draft_final') else '(no text approved: send nothing)')
     return '  '.join(bits)
 
 
@@ -1788,16 +1794,20 @@ def box_answer(sid, prompt):
                     + ": check its result there, do not repeat it.")
         note = f" (note: {q['answer_note']})" if q.get('answer_note') else ''
         where = 'in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else 'on the decisions page'
-        return f"He answered the next-step box question ?{q['id']} {where}: {q['answer']}{note}. Act on that."
+        return f"He answered the next-step box question ?{q['id']} {where}: {q['answer']}{note}. Act on that." + _with_draft(q)
     if q['status'] != 'open':
         return None
     pick = next((x for x in box.get('labels') or [] if x.casefold() == prompt.strip().casefold()), None)
     if pick:
-        quick(f"/api/questions/{box['id']}/answer", in_chat(sid, pick), timeout=2)
-        return None
+        return draft_said(quick(f"/api/questions/{box['id']}/answer", in_chat(sid, pick), timeout=2)) or None
     return (f"Your next-step box question ?{q['id']} ({q['question']}) is still open on the decisions page. If this "
             f"prompt answers it, log it: `tasks answer {q['id']} \"<his words>\" --chat`; if it makes it moot: "
             f"`tasks withdraw {q['id']} -m \"<why>\"`; otherwise leave it.")
+
+
+def _with_draft(q):
+    said_ = draft_said(q)
+    return f'\n{said_}' if said_ else ''
 
 
 def chat_claimer(sid):
@@ -2089,8 +2099,7 @@ def tap_after_web(q, sid, tapped, answer_if_undone=True):
                     return (f"?{q['id']} ({q['question'][:80]}): he took back his answer on "
                             f"http://beacon/decisions; the question is open again there.")
                 if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
-                    quick(f"/api/questions/{q['id']}/answer", in_chat(sid, tapped), timeout=5)
-                    return None
+                    return draft_said(quick(f"/api/questions/{q['id']}/answer", in_chat(sid, tapped), timeout=5)) or None
         except Exception:  # the hub slow or away: the dispatcher may still start a copy, so say what is known
             return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions "
                     f"({q['answer']!r}) before he tapped the dialog here. Another run may be carrying that out: check "
@@ -2098,12 +2107,14 @@ def tap_after_web(q, sid, tapped, answer_if_undone=True):
     web = f"{q['answer']!r}" + (f" (his note: {q['answer_note']})" if q.get('answer_note') else '')
     same = label_key(q['answer']) == label_key(tapped)
     if mine:  # this chat carries it on; nothing else will
+        if same and q.get('draft'):
+            return f"?{q['id']}: he gave the same answer on http://beacon/decisions: {web}.{_with_draft(q)}"
         if same:
             return f"?{q['id']}: with the same answer on http://beacon/decisions he left a note: {q['answer_note']}" \
                 if q.get('answer_note') else None
         return (f"?{q['id']} ({q['question'][:80]}): on http://beacon/decisions he had picked {web} before he tapped "
                 f"{tapped!r} here. Nothing acted on the web pick. Go on with what he tapped here, and tell him in one "
-                f"line that it replaces his web pick.")
+                f"line that it replaces his web pick." + _with_draft(q))
     _mark_told(sid, q['id'])
     where = f" (its result is a note on task #{q['task_id']})" if q.get('task_id') else ''
     differs = '' if same else (f" What he tapped here ({tapped!r}) differs: don't act on it, ask him in one line "
@@ -2362,7 +2373,8 @@ def settle_answers(ev, only=None, post=None, chat=True, so_far=None):
             if _typed_sentinel(answers[text]):  # no words of his to store: the card leaves his deck, never "He decided"
                 quick(f"/api/questions/{card['id']}/withdraw", {'note': answers[text]}, timeout=5)
             else:
-                quick(f"/api/questions/{card['id']}/answer", dict(in_chat(sid, answers[text]), note=note), timeout=5)
+                news.append(draft_said(quick(f"/api/questions/{card['id']}/answer",
+                                             dict(in_chat(sid, answers[text]), note=note), timeout=5)))
             done.append(text)
             return
         web = web_answered(sid, ev, i, text) if sid else None
@@ -4599,9 +4611,7 @@ def refuse_unseen(a, opts):
                  'the thing itself, so add its link too: --see "Open :: <link to the page, artifact, PR or preview>" '
                  '(the picture stays as a preview). Nothing to open at all (a game in the editor, a sound)? '
                  '--no-see "why" (his 👎 four times on 2026-11-23..24: "nedal jsi mi zase link").')
-    hands = needs_hands(text, kind)
-    if hands and a.draft and re.match(r'(send|po[sš]l|ode[sš]l)', hands, re.I):  # the agent sends it after his tap
-        hands = None
+    hands = needs_hands(text, kind, agent_sends=bool(a.draft))
     if hands and not any(x.get('url') for x in step_items(a.step)):
         sys.exit(f'tasks: refused: "{hands}" means he has to do something by hand, on his phone, without opening '
                  'Claude. Give him a checklist: --step "Open Agreements :: <exact page link>" --step "Tap Accept on Paid '
@@ -4899,7 +4909,7 @@ def cmd_answer(a):
     if a.note:
         body['note'] = a.note
     q = call(f'/api/questions/{a.id}/answer', body)
-    print(qline(q))
+    print(qline(q) + _with_draft(q))
     if not own and not q.get('applied_at'):
         print('Another session asked this, so his answer goes to it (or to a fresh run when it is gone) within minutes. '
               "Don't carry it out here: it would be done twice. If you already did part of it, say what in a "

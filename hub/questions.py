@@ -125,6 +125,7 @@ NOT_AN_ANSWER = ('↔️ His note above is not taken as an answer: {} questions 
                  'not say which one it answers. Each still waits for his answer on its own card.')
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
+NO_TEXT = 'His answer came without the draft from the card, so he approved no text: send nothing.'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
 REASK_SEC = 120  # a `⏳` note this soon after its author's `tasks ask` may ask the same (all seen: under 30 s)
 NOTE_SOURCE = 'task-note:'  # the card a `⏳` note on a task became
@@ -866,14 +867,18 @@ class Questions:
 
     def note_answer(self, q):
         """His answer, also a note on its task once it is taken: the task's history says what he decided."""
-        if self.tasks is None or not q.get('task_id') or q['answered_via'] == 'task':
-            return  # an answer given on the task is already its note
+        if self.tasks is None or not q.get('task_id'):
+            return
+        if q['answered_via'] == 'task':  # an answer given on the task is already its note
+            if q.get('draft'):
+                self.tasks.comment(q['task_id'], f"?{q['id']}: {NO_TEXT}", ANSWER_AUTHOR)
+            return
         line = f"✅ He decided ?{q['id']} „{q['question'][:160]}“: {q['answer']}"
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
         if q.get('draft'):  # the task agent reads his answer here, so the note also says when no text is approved
             line += (f"\nThe draft as he left it on the card:\n{q['draft_final']}" if q.get('draft_final') else
-                     '\nHis answer came without the draft from the card, so he approved no text: send nothing.')
+                     f'\n{NO_TEXT}')
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
         if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the work goes on there, not on this task
             self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)

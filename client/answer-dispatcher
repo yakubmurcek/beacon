@@ -249,7 +249,8 @@ def answer_prompt(q, rest=None):
         parts.append(cli.draft_said(q))
     for x in rest or []:
         parts.append(f"In the same dialog he also answered ?{x['id']} „{x['question']}“ -> „{x['answer']}“."
-                     + (f" His note: {x['answer_note']}" if x.get('answer_note') else ''))
+                     + (f" His note: {x['answer_note']}" if x.get('answer_note') else '')
+                     + (f" {cli.draft_said(x)}" if x.get('draft') else ''))
     if rest is not None:
         parts.append("You asked it as a dialog with buttons and the chat still shows that dialog: he answered on the "
                      "page instead, so the dialog has no result in your history. Treat the answer above as its result. "
