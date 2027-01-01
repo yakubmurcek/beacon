@@ -176,7 +176,6 @@ TAPPED = re.compile(r'^Beacon move: \S+$', re.M)
 # so a tap never waits behind, or depends on, the scoped game agent.
 # Until the open PRs are finished (task 2828, step 3): only a task whose own PR is still open starts, or a move he tapped.
 FINISH_ONLY = os.environ.get('TASK_AGENT_FINISH_ONLY') == '1'
-OWN_PR = re.compile(r'(?:👉 PR|Ready for the merge gate:) (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)')
 TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
 # Parallel runs (his call 2026-12-13, "i dont want any cap like this": no fixed number of workers). `task-agent launch`
 # starts each run in a unit of its own with this launcher's settings, TASK_AGENT_SLOT=1 and the unit's name: such a run
@@ -1927,7 +1926,7 @@ def checked(task, conf, claimed, proof, round_no, base):
     if halted():
         return dict(gone, why='agent byl zastaven')
     if not one_more_call():
-        return dict(gone, why='dnešní rozpočet agenta na kontrolu nestačí')
+        return dict(gone, why="today's budget has no room for a check")
     if not lock_ok(conf):
         return dict(gone, why='v testovací kopii celou dobu editoval někdo jiný (Team Create), kontrola neběžela')
     after, note_line = None, ''
@@ -4676,19 +4675,12 @@ def may_start(ready):
 
 
 def with_open_pr(ready):
-    """The tasks whose own PR is open now, by the hub's list of open PRs (hub/loose.py): the PR's body or branch names the
-    task, or a note on the task hands the PR in. A PR it only mentions is another task's. List unread: none."""
+    """The tasks whose own PR is open now, by the hub (hub/loose.py `own_pr`, which the pages count by too); none while
+    GitHub is unread."""
     if all(tapped(t) for t in ready):
         return ready
-    got = cli.call('/api/loose', auth=False)
-    prs = [] if got.get('error') or not got.get('read_at') else got['prs']
-    def own(t):
-        named = {p['url'] for p in prs if t['id'] in p['tasks']}
-        if any(t['id'] in p['marked'] for p in prs):
-            return True
-        notes = cli.call(f"/api/tasks/{t['id']}", auth=False)['comments'] if named else []
-        return any(u in named for c in notes for u in OWN_PR.findall(c['text']))
-    return [t for t in ready if tapped(t) or own(t)]
+    own = cli.call('/api/loose', auth=False).get('own_pr') or []
+    return [t for t in ready if tapped(t) or t['id'] in own]
 
 
 # ------------------------------------------------------------------ the launcher

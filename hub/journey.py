@@ -30,6 +30,7 @@ import guards
 import limits
 import safety
 from featuremap import units_dir
+from loose import held_tasks
 from settings import OWNER_ID, OWNER_NAME, TIMEZONE
 from tasks import IDEA_TAG, PICKUP
 
@@ -163,6 +164,12 @@ class Journey:
                  units: Callable[[], str] = units_dir):
         self.store, self.tasks, self.questions, self.machines = store, tasks, questions, machines
         self.github, self.units = github or GitHub(), units
+        self.loose: Any = None
+
+    def use_loose(self, loose: Any) -> 'Journey':
+        """The open PRs (hub/loose.py), so the page knows which tasks the agent holds on purpose."""
+        self.loose = loose
+        return self
 
     # ------------------------------------------------------------ one task
 
@@ -259,7 +266,8 @@ class Journey:
         running = self.running()
         waits = self.waiting_tasks({r['id'] for r in running})
         first = [*[r['id'] for r in running[-1:]], *[w['id'] for w in waits], *done, *picked]
-        return {'now': now, 'running': running, 'queue': self.queued(),
+        ready, held = self.queued()
+        return {'now': now, 'running': running, 'queue': ready, 'held': held,
                 'waiting': {**self.questions.on_him(), 'team': len(self.waiting(picked))},
                 'waits': waits[:WAITS], 'waits_all': len(waits), 'days': self.days(now), 'recent': recent,
                 'open': next(iter(first), None),
@@ -328,12 +336,14 @@ class Journey:
                     break
         return sorted(out, key=lambda r: r['since'])
 
-    def queued(self) -> int:
-        """Tasks handed to the agent that a run may take now: not the ones held for a later day or minute."""
+    def queued(self) -> tuple[int, int]:
+        """Tasks handed to the agent: those a run may take now (not the ones for a later day or minute), and those held on
+        purpose until the open PRs are finished (hub/loose.py `held_tasks`)."""
         waits = {'parked', 'needs-spec'}
-        bodies = [str(t['body'] or '') for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
-                  if 'claude' in t['tags'] and not waits & set(t['tags'])]
-        return len(bodies) - safety.for_later(bodies)
+        rows = [t for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
+                if 'claude' in t['tags'] and not waits & set(t['tags']) and not safety.for_later([str(t['body'] or '')])]
+        held = held_tasks(rows, self.loose.own_pr() if self.loose else [])
+        return len(rows) - len(held), len(held)
 
     def days(self, now: float) -> list[Obj]:
         """Agent tasks finished on each of the last 30 local days, today last."""

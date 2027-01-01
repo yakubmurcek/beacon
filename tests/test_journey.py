@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT  # sets the example settings, never the box's own
@@ -128,6 +129,10 @@ class JourneyTest(unittest.TestCase):
             t = self.tasks.create({'title': body, 'project': 'demo', 'body': body})
             self.tasks.update(t['id'], {'tags': ['claude']})
         self.assertEqual(self.page().board()['queue'], 2)
+        self.assertEqual(self.page().board()['held'], 0)
+        with mock.patch.object(journey.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
+            board = self.page().board()  # no task of theirs has a PR open
+            self.assertEqual((board['queue'], board['held']), (0, 2))
 
     def test_a_run_shows_what_it_used_of_its_limits(self):
         may = {'minutes': 80, 'usd': 40}

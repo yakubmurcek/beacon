@@ -139,6 +139,10 @@ def tasks_once(_job: Job) -> str:
     return 'A task is taken once, by one run'
 
 
+def ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 < n % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def tasks_again(_job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
     proof(text, 'again = (died == 0', "    tags = [t for t in now['tags'] if t != TAG]\n",
@@ -146,7 +150,7 @@ def tasks_again(_job: Job) -> str:
     pauses = limits.tries(text)
     last = len(pauses) + 1
     when = ' and '.join(filter(None, (', '.join(map(str, pauses[:-1])), str(pauses[-1]))))
-    return (f"Failed: again after {when} min, the {last}{'rd' if last == 3 else 'th'} is yours. Cut off: once more. "
+    return (f"Failed: again after {when} min, the {ordinal(last)} is yours. Cut off: once more. "
             f"Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day")
 
 

@@ -898,8 +898,9 @@ want any cap like this", 2026-12-13).
 - **What holds it**: the pause, the kill switch, the breaker, the plan's limit and the day's caps hold the launcher, and each
   run asks again right before it starts.
 - **Only open PRs** (`TASK_AGENT_FINISH_ONLY=1` in the unit, until the pile is finished, task 2828): only a task whose own PR
-  is open starts, by the hub's list (`/api/loose`: the PR names the task, or a `👉 PR` or `tasks ready` note names the PR), and
-  a move he tapped. The rest keep their tag and wait. List unread: nothing starts. It shows on the Jobs tab.
+  is open starts, by the hub (`own_pr` in `/api/loose`: the PR names the task, or a `👉 PR` or `tasks ready` note names the
+  PR), and a move he tapped. The rest keep their tag and wait; Factory and Journeys count them as held, not stuck. GitHub
+  unread: nothing starts. The switch shows on the Jobs tab.
 - **The day's money**: a run's cost is known only when it ends, so each sets its whole ceiling (`TASK_AGENT_RUN_USD`, 40)
   aside when it claims its task (`reserved.json`), and another starts only while spent, set aside and its own ceiling stay
   within `TASK_AGENT_DAILY_USD`: with 100 a day and 40 a run, two at once, and none once more than 60 is gone. A launched

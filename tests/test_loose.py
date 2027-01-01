@@ -86,6 +86,20 @@ class LooseTest(unittest.TestCase):
                                        'stalled': 0, 'waiting': 0})
         self.assertEqual(v['no_path_repos'], [('site', 2)])
 
+    def test_a_tasks_own_open_pr_is_the_one_that_names_it_or_that_it_hands_in(self):
+        ids = [self.tasks.create({'title': f'T{n}', 'project': 'site'})['id'] for n in range(5)]
+        self.tasks.comment(ids[1], f'👉 PR {GH}/site/pull/2 (a → main): x')
+        self.tasks.comment(ids[1], 'his answer: go on')
+        self.tasks.comment(ids[2], f"like {GH}/site/pull/3, which is another task's")
+        self.tasks.comment(ids[3], f'👉 PR {GH}/site/pull/9 (a → main): merged long ago')
+        self.tasks.comment(ids[4], f'🟢 Ready for the merge gate: {GH}/site/pull/3 at {"c" * 40}')
+        lo, gh = self.make([node('site', 1, body=f'http://beacon/#/task/{ids[0]}'), node('site', 2), node('site', 3)])
+        lo.refresh()
+        self.assertEqual(lo.view()['own_pr'], [ids[0], ids[1], ids[4]])
+        gh.fail, lo.read_at = True, 0
+        lo.refresh()
+        self.assertEqual(lo.view()['own_pr'], [])  # an old list says nothing about now
+
     def held_task(self, title='Ship the strip'):
         t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})
         url = f'{GH}/beacon/pull/7'

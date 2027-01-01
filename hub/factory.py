@@ -30,7 +30,7 @@ import guards
 import limits
 from featuremap import REPORTED, unit_env
 from journey import AGENT, ROUTER, RUN_NOTE, short_id
-from loose import STALL_HOURS
+from loose import STALL_HOURS, held_tasks
 from settings import CONFIG, TIMEZONE
 from tasks import PICKUP
 
@@ -55,7 +55,7 @@ HEART = {'chats': 'your-chats', 'tasks': 'for-agent', 'agents': 'workers', 'merg
          'decisions': 'deck', 'answers': 'dispatcher'}
 DEAD_DAYS = 14
 RUN_MODEL = r"^MODEL = .*'([\w-]+)'\)"  # client/agentrun.py: what every run starts with unless its unit says otherwise
-QUEUED = """SELECT body, updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
+QUEUED = """SELECT id, body, updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
              AND tags NOT LIKE '%"parked"%' AND tags NOT LIKE '%"needs-spec"%'"""
 
 
@@ -333,13 +333,16 @@ class Reads:
             return None
         with self.f.store.connect() as con:
             rows = con.execute(QUEUED).fetchall()
-        since = [float(r['updated_at']) for r in rows if not not_yet(str(r['body'] or ''), self.now)]
+        rows = [r for r in rows if not not_yet(str(r['body'] or ''), self.now)]
+        held = held_tasks(rows, (self.loose or {}).get('own_pr') or [])
+        since = [float(r['updated_at']) for r in rows if int(r['id']) not in held]
         n, old = len(since), sum(at < self.now - NOT_PICKED for at in since)
         if old and self.running is None:
             return None
         if old and not self.running and self.now - (self.f.tasks.last_pickup() or 0) > NOT_PICKED:
             return lamp('bad', f'{count(old, "task")} waiting, and no agent picks them up', old)
-        return lamp('ok', f'{n} waiting for a run' if n else 'Nothing waits', n)
+        words = [f'{n} waiting for a run'] * bool(n) + [f'{len(held)} held until the open PRs are finished'] * bool(held)
+        return lamp('ok', ', '.join(words) or 'Nothing waits', n)
 
     p_for_agent = p_queue
 

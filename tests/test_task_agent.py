@@ -741,21 +741,21 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(sorted(started), sorted([*site, *game]))
 
     def test_the_launcher_starts_nothing_blind_stopped_or_paused(self):
-        self.tagged(1)
-        started = self.launcher()
-        self.agent.live_runs = lambda: None
+        ids, started = self.tagged(1), self.launcher()
+        systemd, self.agent.live_runs = self.agent.live_runs, lambda: None
         self.assertEqual(self.agent.main(['launch']), 1)  # systemd unreadable is a failed unit, so it alarms
-        started += self.launcher()
+        self.assertEqual(started, [], 'blind')
+        self.agent.live_runs = systemd
         self.agent.pause('pause')
         self.agent.main(['launch'])
+        self.assertEqual(started, [], 'paused')
         self.agent.pause('resume')
         self.agent.stop_agent('test')
         self.agent.main(['launch'])
-        self.assertEqual(started, [])
+        self.assertEqual(started, [], 'stopped')
         self.agent.start_agent()
-        started = self.launcher()
         self.agent.main(['launch'])
-        self.assertEqual(len(started), 1)
+        self.assertEqual(started, ids)  # only those three held it
 
     def test_the_launcher_starts_no_more_runs_than_the_day_has_left(self):
         self.tagged(4)
@@ -880,28 +880,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertTrue(os.path.exists(self.agent.claim_file(tid)))
 
     def test_finish_only_starts_just_the_tasks_whose_pr_is_open(self):
-        ids = self.tagged(5)
-        url = 'https://github.com/o/app/pull/'
-        self.tasks.comment(ids[1], f'👉 PR {url}2 (a → main): x', 'Claude Code abcdef12')
-        self.tasks.comment(ids[1], 'his answer: go on', 'owner')
-        self.tasks.comment(ids[2], f'like {url}3, which is another task\'s', 'Claude Code abcdef12')
-        self.tasks.comment(ids[3], f'👉 PR {url}4 (a → main): merged long ago', 'Claude Code abcdef12')
-        prs = [{'url': f'{url}1', 'marked': [ids[0]], 'tasks': [ids[0]]}, {'url': f'{url}2', 'marked': [], 'tasks': [ids[1]]},
-               {'url': f'{url}3', 'marked': [], 'tasks': [ids[2]]}]
-        answer, real = {'error': None, 'read_at': 1.0, 'prs': prs}, self.agent.cli.call
+        """Whose own PR is open is the hub's answer (hub/loose.py own_pr); [] also when GitHub was not read."""
+        ids = self.tagged(3)
+        answer, real = {'own_pr': ids[:2]}, self.agent.cli.call
         self.agent.cli.call = lambda path, *a, **k: answer if path == '/api/loose' else real(path, *a, **k)
         self.addCleanup(setattr, self.agent.cli, 'call', real)
         self.agent.FINISH_ONLY = True
-        self.assertEqual({t['id'] for t in self.agent.may_start(self.agent.queue())}, set(ids[:2]))
         started = self.launcher()
         self.agent.main(['launch'])
         self.assertEqual(set(started), set(ids[:2]))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.agent.main(['launch', '--dry-run'])
         self.assertIn('only tasks with an open PR', out.getvalue())
-        for unread in ({'error': 'GitHub not read'}, {'read_at': None}):
-            answer.update({'error': None, 'read_at': 1.0, **unread})
-            self.assertEqual(self.agent.may_start(self.agent.queue()), [])
+        answer['own_pr'] = []
+        self.assertEqual(self.agent.may_start(self.agent.queue()), [])
 
     def test_one_retry_rule_in_the_code_the_docs_and_on_the_pages(self):
         first, then = (s // 60 for s in self.agent.AGAIN)
@@ -922,7 +914,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertTrue(self.agent.one_more_call())  # its own share is not in its way
         self.agent.spend(7, 'checker', 's', 1, 5)
         self.assertFalse(self.agent.one_more_call())
-        self.assertIn('rozpočet', self.agent.checked({'id': 7}, {}, 0, None, 1, None)['why'])
+        self.assertEqual(self.agent.checked({'id': 7}, {}, 0, None, 1, None)['why'], "today's budget has no room for a check")
         self.assertIsNone(self.agent.refix({'id': 7}, {}, 0))
 
     def fails(self, tid, ago, text='⚠️ The agent stopped without finishing: stopped after 80 min.'):

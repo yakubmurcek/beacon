@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT  # sets the example settings, never the box's own
@@ -48,11 +49,11 @@ class Jobs:
 
 class Loose:
     def __init__(self, error=None, **counts):
-        self.error = error
+        self.error, self.own_pr = error, []
         self.counts = {'stalled': 0, 'unmerged': 0, 'red': 0, 'no_path': 0, **counts}
 
     def view(self):
-        return {'counts': self.counts, 'error': self.error}
+        return {'counts': self.counts, 'error': self.error, 'own_pr': self.own_pr}
 
 
 class Endings:
@@ -252,6 +253,20 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual('ok', self.parts(journey=Journey(running=1))['queue']['lamp'], 'the workers are only busy')
         self.at("UPDATE tasks SET body = 'Not before 2999-01-01' WHERE id = ?", tid)
         self.assertEqual((0, 'ok'), (self.parts()['queue']['n'], self.parts()['queue']['lamp']))
+
+    def test_a_task_held_until_the_open_prs_are_finished_is_not_stuck(self):
+        ids = [self.task(tags=['claude']) for _ in range(3)]
+        ids.append(self.task(tags=['claude'], body='Beacon move: draft:1'))
+        self.at("UPDATE tasks SET status = 'todo', updated_at = ?", self.now)
+        self.at('UPDATE tasks SET updated_at = ? WHERE id IN (?, ?)', self.now - HOUR, *ids[:2])
+        loose = Loose()
+        loose.own_pr = [ids[2]]
+        with mock.patch.object(factory.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
+            part = self.parts(loose=loose)['queue']
+            self.assertEqual(('ok', 2), (part['lamp'], part['n']))
+            self.assertEqual('2 waiting for a run, 2 held until the open PRs are finished', part['now'])
+            loose.own_pr = ids[:1]  # this one may start, and nobody takes it
+            self.assertEqual('bad', self.parts(loose=loose)['queue']['lamp'])
 
     def test_a_risky_step_check_that_only_watches_is_red(self):
         self.assertEqual('unknown', self.parts()['risky']['lamp'])

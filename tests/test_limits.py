@@ -94,6 +94,10 @@ class Limits(unittest.TestCase):
         with mock.patch.object(limits, 'source_text', return_value=other):
             self.assertEqual(guards.tries_words(), '4 tries, then it is yours')
             self.assertIn('Failed: again after 1, 10 and 30 min, the 4th is yours', safety.tasks_again(None))
+        with mock.patch.object(limits, 'source_text', return_value=text.replace('(5 * 60, 20 * 60)', '(5 * 60,)')):
+            self.assertIn('Failed: again after 5 min, the 2nd is yours', safety.tasks_again(None))
+        self.assertEqual([safety.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111)],
+                         ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '103rd', '111th'])
 
     def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):
         self.assertIn('Its caps are not known here · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])

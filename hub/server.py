@@ -2080,7 +2080,7 @@ def main():
     Handler.week, Handler.meetings, Handler.journey, Handler.today, Handler.market = (
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
         Meetings(Handler.store, Handler.tasks),
-        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
+        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines).use_loose(Handler.loose),
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)),
         MarketMap(Handler.outreach.brain, Handler.outreach))
     Handler.factory, Handler.project = (

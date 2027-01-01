@@ -213,6 +213,11 @@ def tries(text: str) -> list[int]:
     return [math.prod(int(n) for n in part.split('*')) // 60 for part in m.group(1).split(',') if part.strip()]
 
 
+def finish_only() -> bool:
+    """The agent's unit lets only tasks whose own PR is open start (client/task-agent FINISH_ONLY)."""
+    return any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
+
+
 def worker_caps(text: str) -> str:
     """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
     defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the
@@ -263,8 +268,7 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
     week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
-    finishing = any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
-    only = 'Only finishes open PRs, new tasks wait · ' if finishing else ''
+    only = 'Only finishes open PRs, new tasks wait · ' if finish_only() else ''
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
