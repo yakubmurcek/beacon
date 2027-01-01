@@ -151,7 +151,7 @@ function adsCard(ic, d) {
   const paid = rows.filter((x) => x[2]), permit = rows.filter((x) => x[3]).length;
   const people = rows.reduce((n, x) => n + x[1], 0), local = mine.filter((x) => x[2]).map((x) => x[2]);
   const where = st.region === ALL ? '' : ` ${!mine.length ? 'None' : num(mine.length)} ${inPlace(d, st.region)}${local.length >= FEW_ADS ? `, half from ${kc(middle(local))} up` : mine.length ? ', too few to compare' : ''}.`;
-  const list = steps(rows, st.region), top = list.indexOf(list.reduce((a, b) => (b.all > a.all ? b : a)));
+  const list = steps(rows, st.region), most = Math.max(...list.map((x) => x.all)), top = list.findIndex((x) => x.all === most);
   const tell = (x) => `From ${num(x.from)}${x.last ? ' Kč up' : ` to ${num(x.from + 9999)} Kč`}: ${ads(x.all)}${st.region === ALL ? '' : `, ${num(x.here)} here`}`;
   return card(ic, { kind: 'ads', title: 'Open now', kids: [
     h('p', { class: 'pay-big' }, h('b', null, ads(rows.length)), ` for ${num(people)} people${paid.length >= FEW_ADS ? `, half offer ${kc(middle(paid.map((x) => x[2])))} or more` : ''}.${where}`),
