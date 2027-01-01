@@ -25,13 +25,14 @@
   };
   const words = (s, max) => (s || '').replace(/\s+/g, ' ').trim().slice(0, max);
   function describe(el) {
-    if (!el || el.nodeType !== 1) return '';
+    if (el?.nodeType !== 1) return '';
     const tag = el.tagName.toLowerCase();
     const cls = [...el.classList].filter((c) => !/^(is-|on$|active$)/.test(c)).slice(0, 3).map((c) => '.' + c).join('');
     return tag + (el.id ? '#' + el.id : '') + cls;
   }
   function label(el) {
     const hit = el.closest('a,button,[role="button"],[role="tab"],input,select,textarea,label,summary,[data-id]') || el;
+    // biome-ignore lint/performance/useDomNodeTextContent: the words as he sees them, hidden ones left out
     const said = hit.getAttribute('aria-label') || hit.getAttribute('title') || hit.value || hit.innerText;
     return describe(hit) + (words(said, 60) ? ' “' + words(said, 60) + '”' : '');
   }
@@ -262,7 +263,9 @@
           if (!el) continue;
           const box = el.closest('[class*="card"],article,section,li,tr,header,nav') || el;
           const head = /** @type {HTMLElement | null} */ (box.querySelector && box.querySelector('h1,h2,h3,h4,.title,[class*="title"]'));
+          // biome-ignore lint/performance/useDomNodeTextContent: the title as he sees it, hidden words left out
           out.push({ what: label(el) + (box !== el ? ' in ' + describe(box) : '') + (head && head !== el ? ` (titled “${words(head.innerText, 60)}”)` : ''),
+            // biome-ignore lint/performance/useDomNodeTextContent: the words as he sees them, lines kept apart
             text: words(el.innerText || el.textContent, 160),
             box: [Math.round(Math.min(...xs)), Math.round(Math.min(...ys)), Math.round(Math.max(...xs)), Math.round(Math.max(...ys))] });
         }

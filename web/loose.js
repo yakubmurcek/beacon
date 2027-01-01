@@ -52,7 +52,7 @@ function row(a) {
 
 function render() {
   const box = $('loose');
-  if (!box || !data || !data.asks) return;
+  if (!box || !data?.asks) return;
   box.hidden = false;
   const asks = data.asks;
   const count = (k) => (k === 'all' ? asks.length : asks.filter((a) => STATE[a.state][2] === k).length);

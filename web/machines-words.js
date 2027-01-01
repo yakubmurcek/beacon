@@ -35,13 +35,13 @@ export const needsWords = (n) => (n === 1 ? '1 needs a look' : `${n} need a look
 /** How a box reaches the hub, in words: "direct to cloud", "through relay Frankfurt"; null for the hub itself. */
 export function routeWords(m, hub) {
   const ts = m.tailscale;
-  if (!ts || !ts.online || m.machine === hub) return null;
+  if (!ts?.online || m.machine === hub) return null;
   return ts.direct ? `direct to ${hub}` : ts.relay ? `through relay ${ts.relay}` : 'through a relay';
 }
 
 /** "key expired 3 d ago" / "key expires in 5 d" when its tailnet key ends within `warn` seconds, else null. */
 export function keyWords(ts, now, warn) {
-  if (!ts || !ts.key_expiry || ts.key_expiry - now >= warn) return null;
+  if (!ts?.key_expiry || ts.key_expiry - now >= warn) return null;
   return ts.key_expiry < now ? `key expired ${span(now - ts.key_expiry)} ago` : `key expires in ${span(ts.key_expiry - now)}`;
 }
 

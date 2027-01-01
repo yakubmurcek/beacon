@@ -447,7 +447,7 @@ function startPlaces(g, prev, saved) {  // every dot starts where it was: this v
 
 function graphReady(g) {  // false (and says why on the canvas) when there is nothing to draw yet
   const wait = graphBox().querySelector('.kn-graph-wait');
-  if (!g || !g.nodes) { wait.textContent = g && g.error ? `The graph is not reachable: ${g.error}` : 'Drawing the brain…'; return false; }
+  if (!g?.nodes) { wait.textContent = g?.error ? `The graph is not reachable: ${g.error}` : 'Drawing the brain…'; return false; }
   if (typeof ForceGraph === 'undefined' || typeof d3 === 'undefined') { wait.textContent = 'The graph script did not load.'; return false; }
   return true;
 }
@@ -645,7 +645,7 @@ function howFold() {
 
 function overviewView() {
   const top = [h('section', { class: 'kn-hero' }, h('h1', {}, 'Second brain'), h('a', { class: 'kn-btn', href: '/notes-only' }, icon('screen'), 'Share view')), askedRow()];
-  if (!overview || !overview.brain) return [...top, h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
+  if (!overview?.brain) return [...top, h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
   const by = Object.fromEntries((overview.sources || []).map((x) => [x.source, x]));
   const total = overview.notes + (overview.sources || []).reduce((n, x) => n + x.items, 0);
   const parts = [['brain', overview.notes], ...ORDER.filter((k) => by[k]).map((k) => [k, by[k].items])].sort((a, b) => b[1] - a[1]);

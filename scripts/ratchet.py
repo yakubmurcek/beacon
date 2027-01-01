@@ -29,8 +29,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "quality-baseline.json"
 # Pinned in requirements-dev.txt / package-lock.json: another version finds other things, and the baseline would drift.
-RUFF_VERSION = "0.17.7"
-BIOME_VERSION = "2.2.4"
+RUFF_VERSION = "0.17.8"
+BIOME_VERSION = "2.6.12"
 # Biome's GitHub reporter prints one finding per line: ::error title=lint/x/y,file=web/a.js,line=3,...
 # Size rules (too complex, too many branches, statements, arguments) say "(34 > 15)": they count the excess,
 # so a giant function that grows fails too, not only a new one.
