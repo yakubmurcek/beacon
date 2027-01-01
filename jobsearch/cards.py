@@ -27,9 +27,17 @@ LABEL = 'Job search'
 FEEDS = [  # the jobs that keep the cards fresh, by their names on /machines
     {'job': 'job-scout', 'what': 'Every night: finds new roles on the boards, Claude rates the fit, the best go to the phone'},
     {'job': 'job-ad-check', 'what': 'Every morning: opens every ad here, marks closed ones, reads when each was posted'},
+    {'job': 'job-market', 'what': "Every night: keeps the state's open data on vacancies and pay, computes the Pay tab"},
 ]
 FILES = ['applications.md', 'scout/found.md', 'ads-live.json', 'ai-levels.json', 'companies.json', 'drafts', 'profile.toml']
 
+# one pick in scout/found.md: "- 4/5 Firm: Title (Place) pay - why link". The pay only when the ad states it, and only
+# text with an amount of money is one: "(m/f) Senior (Ostrava)" is still the title. A hyphen between two amounts
+# ("55 000 - 65 000 Kč") does not end it.
+MONEY = r'(?:\d[\d .,\u00a0\u2013-]*(?:k\b|tis|mil|Kč|CZK|EUR|USD|€|\$)|(?:CZK|EUR|USD|€|\$)\s?\d)'
+PICK = re.compile(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+'
+                  rf'(?:((?!-)(?:(?!\s-\s)[^|(])*?{MONEY}\.?(?:\s+-\s+{MONEY})?(?:(?!\s-\s)[^|])*?)\s+)?'
+                  r'-\s+(.*?)\s*(https?://\S+)?\s*$')
 AI_RANK = ['native', 'daily', 'mentioned', 'none']
 AI_WORD = {'native': 'AI-native', 'daily': 'AI daily', 'mentioned': 'AI mentioned', 'none': 'No AI'}
 FIRM_STATUS = {  # a firm list's status -> (lead status, next step)
@@ -125,24 +133,24 @@ class Cards:
         return out
 
     def scout(self):
-        """The nightly scout's picks: '- 4/5 Company: Title (where)  - why https://...' under '## date'."""
+        """The nightly scout's picks: '- 4/5 Company: Title (where) pay - why https://...' under '## date'."""
         out, date = [], ''
         for line in self.read('scout/found.md').splitlines():
             d = re.match(r'##\s*(\d{4}-\d{2}-\d{2})', line)
             if d:
                 date = d.group(1)
                 continue
-            m = re.match(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+-\s+(.*?)\s*(https?://\S+)?\s*$', line)
+            m = PICK.match(line)
             if m:
                 out.append(
                     {
                         'company': m.group(2).strip(),
                         'title': m.group(3).strip(),
                         'where': m.group(4).strip(' |'),
-                        'pay': '',
+                        'pay': m.group(5) or '',
                         'score': int(m.group(1)),
-                        'why': m.group(5).strip(),
-                        'url': m.group(6) or '',
+                        'why': m.group(6).strip(),
+                        'url': m.group(7) or '',
                         'date': date,
                         'source': 'Nightly scout',
                         'facts': [],

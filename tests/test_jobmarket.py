@@ -4,9 +4,11 @@ import gzip
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,9 +40,11 @@ class Market(unittest.TestCase):
             market.CHANGES + 'volna-mista-prirustek-2026-12-24.json.gz': packed(0),
         }
         self.asked = []
+        self.clock = datetime(2026, 12, 25, 14, 20, tzinfo=UTC)
         for p in (
             mock.patch.object(market, 'request', self.request),
             mock.patch.object(market, 'PAUSE', 0),
+            mock.patch.object(market, 'now', lambda: self.clock),
             mock.patch.object(market, 'WAITS', ()),
             mock.patch.object(data, 'MIN_FREE', 0),
             mock.patch.object(sys, 'argv', ['market.py']),
@@ -92,6 +96,35 @@ class Market(unittest.TestCase):
         with mock.patch.object(market, 'request', flaky), mock.patch.object(market, 'WAITS', (0, 0)):
             self.assertEqual(market.main(), 0)
         self.assertEqual(len(self.files()), 3)
+
+    def last_run(self):
+        with open(os.path.join(self.base, 'last-run.json'), encoding='utf8') as f:
+            return json.load(f)
+
+    def test_a_vacancy_file_the_source_did_not_renew_fails_the_run(self):
+        self.assertEqual(market.main(), 0)
+        self.clock += timedelta(days=1)  # the source still serves the old file, so there is nothing to fetch
+        self.assertEqual(market.main(), 1)
+        self.assertIn('volna-mista-2026-12-26.json.gz', ' '.join(self.last_run()['errors']))
+
+    def test_before_the_source_had_time_to_publish_nothing_is_missing(self):
+        self.assertEqual(market.main(), 0)
+        self.clock = self.clock.replace(hour=2) + timedelta(days=1)
+        self.assertEqual(market.main(), 0)
+
+    def test_a_change_file_the_source_offers_but_the_disk_lacks_fails_the_run(self):
+        self.site[market.CHANGES + 'volna-mista-prirustek-2026-12-24.json.gz'] = b'broken'
+        self.assertEqual(market.main(), 1)
+
+    def test_a_day_the_source_skipped_is_noted_and_only_a_long_silence_fails_the_run(self):
+        name = 'volna-mista-prirustek-2026-12-{}.json.gz'
+        for day, want in ((23, 0), (22, 0), (21, 1)):  # the newest change file; yesterday was the 24th
+            with self.subTest(day):
+                self.site[market.CHANGES] = f'<a href="{name.format(day)}"></a>'.encode()
+                self.site[market.CHANGES + name.format(day)] = packed(0)
+                shutil.rmtree(os.path.join(self.base, 'raw'), ignore_errors=True)
+                self.assertEqual(market.main(), want)
+                self.assertEqual(self.last_run()['gap'], 24 - day)
 
     def test_a_nearly_full_disk_stops_the_run(self):
         with mock.patch.object(data, 'MIN_FREE', 1 << 62):

@@ -37,6 +37,7 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 TRIPS = os.path.join(ROOT, 'hub', 'trips.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
+MARKET = os.path.join(ROOT, 'jobsearch', 'market.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 SALES = os.path.join(ROOT, 'hub', 'sales.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
@@ -63,6 +64,7 @@ COVERS: dict[str, set[str]] = {
     'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'}, 'sales.py': {'friday_notice'},
     'trips.py': {'DAILY', 'worth', 'there'},  # worth, there: the hour a train leaves or arrives, not when a job may act
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
+    'market.py': {'missing'},
 }
 
 
@@ -297,6 +299,15 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
 
 
+def job_market(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly market archive (jobsearch/market.py): from which hour a missing file is an alarm."""
+    c = constants(MARKET)
+    return [{'id': 'job-market', 'icon': '📈', 'title': 'Job market archive',
+             'rule': f"Alarms when the night's vacancy file is not here by {hhmm(need(c.get('PUBLISHED'), 'the hour'))} · "
+                     f'or when no change file came for over {need(c.get("GAP"), "days")} days',
+             'state': 'info', 'now': '', 'source': 'jobsearch/market.py'}]
+
+
 def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
     """The nightly job that pays for search by meaning: its cap a run, from the script the box runs."""
     if not os.path.exists(BRAIN_EMBED):  # a deployment without that index
@@ -336,6 +347,7 @@ BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
+    ('job-market', 'Job market archive', job_market),
     ('sales-week', 'Sales week notice', sales_notice),
     ('event-rides', 'Event rides', event_rides),
     ('brain-embed', 'Brain search by meaning', brain_embed),

@@ -1639,6 +1639,8 @@ def _get_team(h, path, q):
 
 def _get_outreach(h, path, q):
     """Every lead and research report; the session working a lead says what it does only to him or the token."""
+    if q.get('part') == 'pay':
+        return h.send_json(200, h.outreach.pay(him=h.task_writer()))
     view = getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))()
     if not h.task_writer() and 'leads' in view:
         view = {**view, 'leads': [h.without_agent_words(x) for x in view.get('leads') or []]}
@@ -2089,7 +2091,7 @@ def main():
         Factory(Handler.store, Handler.tasks, Handler.questions,
                 Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines)),
         Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes))
-    for name in ('today', 'market', 'eventscout', 'factory', 'project'):  # each is also a Labs source
+    for name in ('today', 'market', 'eventscout', 'factory', 'project', 'outreach'):  # each is also a Labs source
         setattr(Handler.labs, name, getattr(Handler, name))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
