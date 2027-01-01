@@ -3860,6 +3860,8 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.repo_slug = lambda d: 'o/app'
         self.rule_repos = self.agent.github_rule_repos  # its own test below; the rest see the checkouts only
         self.agent.github_rule_repos = lambda env: []
+        # the built-in rule is off but in its own tests (`own_repos`)
+        self.lists(None)
         self.gh_rules = {'o/app': self.RULES}  # the rules on each repo's default branch on GitHub
         self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
         self.pr_commits = []
@@ -4681,6 +4683,136 @@ class AutoMergeTest(unittest.TestCase):
         named = dict(starter, repo='o/web')  # a copy that names another repo stays that repo's
         fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(named), '')
         self.assertIsNone(fresh.github_rules('o/new', {}))
+
+    def lists(self, lists):
+        """The settings' `agent.merge_default`, for this test only."""
+        config = self.agent.settings.CONFIG
+        patch = unittest.mock.patch.dict(config, {'agent': dict(config['agent'], merge_default=lists)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def own_repos(self, *nodes, own=('mine',), clients=('shop',)):
+        """The deployment's lists, and GitHub's answer about the owner's repos."""
+        self.lists({'own': list(own), 'clients': list(clients)})
+        self.agent.GITHUB = 'bot'
+        self.agent.owner_repos = lambda env: list(nodes)
+
+    @staticmethod
+    def repo(name, **kw):
+        return dict({'nameWithOwner': f'bot/{name}', 'defaultBranchRef': {'name': 'main'}, 'agent': None,
+                     'claude': None}, **kw)
+
+    def test_the_built_in_rule_covers_only_his_own_listed_repos_without_a_file(self):
+        self.own_repos(self.repo('Mine', defaultBranchRef={'name': 'dev'}), self.repo('shop'), self.repo('unknown'),
+                       self.repo('filed', agent={'id': 'x'}), self.repo('old', claude={'id': 'x'}),
+                       self.repo('empty', defaultBranchRef=None),
+                       {'nameWithOwner': 'bot/silent', 'defaultBranchRef': {'name': 'main'}},
+                       dict(self.repo('x'), nameWithOwner='stranger/theirs'), self.repo('both'),
+                       own=['mine', 'filed', 'old', 'empty', 'silent', 'theirs', 'both'], clients=['shop', 'both'])
+        got = self.agent.default_repos({})
+        self.assertEqual(list(got), ['bot/Mine'])  # not a client's, unlisted, in both lists, with a file, unread or another's
+        self.assertEqual([got['bot/Mine'][k] for k in ('repo', 'base', 'authors', 'need_tests')],
+                         ['bot/mine', 'dev', ['bot'], True])
+
+    def test_unsure_lists_or_a_failed_read_cover_nothing(self):
+        for lists in (None, {}, {'own': ['mine']}, {'own': 'mine', 'clients': []}, {'own': ['mine'], 'clients': [1]},
+                      {'own': ['mine'], 'clients': None}):
+            self.own_repos(self.repo('mine'))
+            self.lists(lists)
+            self.assertEqual(self.agent.default_repos({}), {}, lists)
+        self.own_repos(self.repo('mine'))
+        def down(env):
+            raise RuntimeError('HTTP 502')
+        self.agent.owner_repos = down
+        self.assertEqual(self.agent.default_repos({}), {})
+
+    def built_in_pass(self, checks, tree=(), main=()):
+        """One gate pass over his repo `mine`, which has no rules file, with these checks on the PR's head
+        and these files there (`tree`) and on its default branch (`main`)."""
+        self.own_repos(self.repo('mine'))
+        self.agent.PROJECTS = os.path.join(self.dir.name, 'none')  # no checkout with a file: only the built-in rule
+        self.prs = [dict(self.pr(1, 'feat: a page'), url='https://github.com/bot/mine/pull/1')]
+        self.agent.main_red = lambda rules, env: ''
+        def gh_json(args, env):
+            if args[:2] == ['pr', 'list']:
+                return self.prs
+            if args[:2] == ['pr', 'view']:
+                return {'statusCheckRollup': checks}
+            if '/git/trees/' not in args[1]:
+                return []
+            at_head = f"/git/trees/{self.prs[0]['headRefOid']}?" in args[1]
+            return {'tree': [{'type': 'blob', 'path': p} for p in (tree if at_head else main)]}
+        self.agent.gh_json = gh_json
+        self.agent.automerge()
+        return self.merged, self.gates
+
+    def test_the_built_in_rule_merges_after_green_tests_and_a_fresh_review(self):
+        url = 'https://github.com/bot/mine/pull/1'
+        tests = {'name': 'unit tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        self.assertEqual(self.built_in_pass([tests]), ([], []))  # a name alone: the PR has no test file
+        self.assertEqual(self.built_in_pass([tests], ['tests/test_a.py']), ([url], [url]))
+        for word in ('one rule for all', 'personal data someone new could see', 'a first launch to strangers'):
+            self.assertIn(word, self.policies[0].split("The repo's own line:")[1])
+
+    def test_the_built_in_rule_holds_a_pr_no_test_checked(self):
+        lint = {'name': 'lint', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        leaks = {'name': 'gitleaks', 'workflowName': 'gitleaks', 'conclusion': 'SUCCESS'}
+        deploy = {'context': 'tests preview', 'state': 'SUCCESS'}  # a status anyone can post, not a job
+        skipped = {'name': 'tests', 'workflowName': 'CI', 'conclusion': 'SKIPPED'}
+        self.assertEqual(self.built_in_pass([lint, leaks, deploy, skipped], ['tests/test_a.py']), ([], []))
+        self.assertEqual(self.built_in_pass([]), ([], []))
+        check = {'name': 'check', 'workflowName': 'check', 'conclusion': 'SUCCESS'}
+        self.assertEqual(self.built_in_pass([check], ['src/latest.ts', 'tests/data.json']), ([], []))  # nothing to run
+        self.assertEqual(self.built_in_pass([check], ['src/a.ts'], main=['src/a.test.ts']), ([], []))  # it drops them
+        self.assertEqual(len(self.built_in_pass([check], ['src/a.test.ts'])[0]), 1)
+
+    def test_a_dependabot_pr_never_merges_under_the_built_in_rule(self):
+        tests = {'name': 'tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        patch = self.deps_pr(1)
+        self.pr = lambda *a, **k: patch  # the same patch merges in a repo whose own file turns it on (the test below)
+        self.pr_commits = [self.bot_commit()]
+        self.assertEqual(self.built_in_pass([tests], ['tests/test_a.py']), ([], []))
+        self.assertNotIn('dependabot', self.agent.default_rules('bot/mine', 'main'))
+        rules = self.agent.default_rules('bot/mine', 'main')
+        self.assertIn('are off in this repo', self.agent.dependabot_problem(patch, [], [], rules))
+
+    def test_the_built_in_rule_holds_every_delete_but_one_in_memory(self):
+        rules = self.agent.default_rules('bot/mine', 'main')
+        def why(line):
+            return self.agent.files_problem([self.file('lib/x.ts', patch=f'+{line}')], rules)
+        for line in ('db.delete(users).where(eq(users.id, id))', '  .delete(users)', 'await tx.delete(users)',
+                     'q.delete(users);', 'getDb().delete(users)', 'repo.delete(id)', 'api.delete<User>(url)',
+                     "db.from('x').delete({ count: 'exact' })", 'session.delete(row)',
+                     'session.execute(delete(User))', 'dataset.delete(id)', 'db?.delete(users)'):
+            self.assertIn('adds', why(line), line)
+        for line in ('usersMap.delete(id)', 'map.delete(id)', 'openSet.delete(x)', 'this.cache.delete(key)',
+                     'seen.delete(x)',
+                     "url.searchParams.delete('q')", 'params.delete(k)', 'if (set.delete(k)) n--;'):
+            self.assertEqual(why(line), '', line)
+
+    def test_the_built_in_rule_keeps_the_dangerous_areas_his(self):
+        rules = self.agent.default_rules('bot/mine', 'main')
+        for path in ('lib/mailer.ts', 'jobs/newsletter.py', 'app/login/page.tsx', 'lib/permissions.ts', 'lib/token.ts',
+                     'app/roles.ts', '.github/workflows/check.yml', '.agent/automerge.json', 'lib/billing.ts',
+                     'db/1.sql', 'lib/secrets.ts', 'scripts/check', 'ios/App/Info.plist'):
+            self.assertIn('touches', self.agent.files_problem([self.file(path)], rules), path)
+        for line in ('await resend.emails.send(x)', 'smtplib.SMTP(host)', "db.from('x').delete()", 'prisma.user.deleteMany({})',
+                     'fs.rm(dir)', 'DROP TABLE users', 'KEEP_DAYS = 3', 'claude --permission-mode x', 'price_cents: 5'):
+            self.assertIn('adds', self.agent.files_problem([self.file('lib/x.ts', patch=f'+{line}')], rules), line)
+        for path, line in (('web/tokens.css', '--gap: 4px;'), ('lib/x.ts', 'cache.delete(key)'),
+                           ('app/page.tsx', '<h1>Hi</h1>')):
+            self.assertEqual(self.agent.files_problem([self.file(path, 900, patch=f'+{line}')], rules), '', line)
+
+    def test_the_dry_run_names_the_built_in_rule_and_the_missing_test(self):
+        self.own_repos(self.repo('mine'))
+        self.agent.PROJECTS = os.path.join(self.dir.name, 'none')
+        lint = {'name': 'lint', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        self.prs = [self.pr(1, 'feat: a page', statusCheckRollup=[lint])]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.agent.automerge_dry()
+        self.assertIn('bot/mine: the built-in rule (no rules file), base main', out.getvalue())
+        self.assertIn('no check ran its tests', out.getvalue())
+        self.assertEqual((self.merged, self.gates), ([], []))
 
     def test_only_prs_an_unattended_run_labelled_qualify(self):
         self.assertEqual(self.agent.below_line(self.pr(1, 'fix: a'), self.RULES), '')

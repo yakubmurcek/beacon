@@ -5430,7 +5430,8 @@ def cmd_ready(a):
     """Hand a finished PR to Beacon's merge gate (`task-agent sync-prs`): the label it looks for and a note naming the
     exact head this session checked. Sessions never merge their own PRs (his call 2026-12-12): the gate merges when
     every check is green on that head, nothing denied is touched and a fresh reviewer passes it; a later push needs
-    `tasks ready` again. Repos without an automerge.json on GitHub, or without CI, stay his."""
+    `tasks ready` again. A repo of his own with no automerge.json on GitHub goes by the gate's built-in rule; a client's
+    site, a repo the settings don't list (`agent.merge_default`) or one with no check that ran its tests stays his."""
     m = READY_PR.match(a.url.strip())
     if not m:
         sys.exit('tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>')

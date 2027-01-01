@@ -7,7 +7,9 @@ ended on "another session's test is broken". This module reads the truth from Gi
 what a session said:
 
 - unmerged: every open PR in his repos (one GitHub search), each marked with
-  - its merge path: `gate` when its repo has `.agent/automerge.json` and CI (Beacon's merge gate can land it), else
+  - its merge path: `gate` when its repo has CI and `.agent/automerge.json`, or is listed as the owner's own and a job
+    runs its tests on this PR (the gate's built-in rule, settings `agent.merge_default`), so Beacon's merge gate can
+    land it, else
     `none` (it waits for a person forever: the pile that grows),
   - its task: a task id in its body or branch, or a task note that links it,
   - red: its checks fail.
@@ -40,7 +42,7 @@ from zoneinfo import ZoneInfo
 
 import limits
 from safety import for_later
-from settings import OWNER, PROJECT_NAMES, TIMEZONE
+from settings import OWNER, PROJECT_NAMES, TIMEZONE, runs_tests, whose_repo
 from tasks import HOLD_TAG
 
 log = logging.getLogger('beacon.loose')
@@ -70,7 +72,7 @@ QUERY = """query($q: String!, $after: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number title url createdAt updatedAt isDraft headRefName bodyText
+      number title url createdAt updatedAt isDraft headRefName headRefOid bodyText
       repository { name
         automerge: object(expression: "HEAD:.agent/automerge.json") { id }
         ci: object(expression: "HEAD:.github/workflows") { id } }
@@ -150,7 +152,30 @@ def tasks_in(node: dict[str, Any]) -> set[int]:
     return ids
 
 
-def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
+def can_merge(node: dict[str, Any], run: Run = subprocess.run) -> bool:
+    """Can the merge gate ever land this PR: CI, and a rules file, or the built-in rule, which wants a job that runs the
+    repo's tests on it (running or failed counts, skipped never will). Unread = no: a stuck PR shows, never hides."""
+    repo: dict[str, Any] = node['repository']
+    if not repo.get('ci') or repo.get('automerge'):
+        return bool(repo.get('ci'))
+    if whose_repo(str(repo['name'])) != 'own':
+        return False
+    at = 'repos/' + str(node['url']).split('github.com/', 1)[1].split('/pull/')[0]
+    head = str(node['headRefOid'])
+
+    def read(path: str) -> Any:
+        return json.loads(run(['gh', 'api', f'{at}/{path}'], capture_output=True, text=True, timeout=60, check=True).stdout)
+    try:
+        jobs: list[Any] = read(f'commits/{head}/check-runs?per_page=100')['check_runs']
+        names = [str(j['name']) for j in jobs
+                 if j['app']['slug'] == 'github-actions' and j['conclusion'] not in ('skipped', 'neutral')]
+        return runs_tests(names, lambda: read(f'git/trees/{head}?recursive=1'))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning('loose ends: checks of %s not read: %s', node['url'], e)
+        return False
+
+
+def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float, run: Run = subprocess.run) -> PR:
     """One open PR, in the words the page shows."""
     repo: dict[str, Any] = node['repository']
     commits: Any = node.get('commits') or {}
@@ -163,7 +188,7 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
     url = str(node['url'])
     return {'repo': str(repo['name']), 'number': int(node['number']), 'title': str(node['title']), 'url': url,
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
-            'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
+            'path': 'gate' if can_merge(node, run) else 'none',
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
 
 
@@ -235,7 +260,7 @@ class Loose:
             nodes = search(self.owner, self.run)
             now = time.time()
             linked = self.linked()
-            self.prs = sorted((shape(n, linked, now) for n in nodes), key=lambda p: -p['age_days'])
+            self.prs = sorted((shape(n, linked, now, self.run) for n in nodes), key=lambda p: -p['age_days'])
             self.read_at, self.error = now, None
         except Exception as e:  # GitHub down or a bad token: keep the last read, say so on the page
             log.warning('loose ends: GitHub read failed: %s', e)

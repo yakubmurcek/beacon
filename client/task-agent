@@ -3261,28 +3261,79 @@ RULE_REPOS = """query($owner: String!, $after: String) {
     repositories(first: 100, after: $after, isArchived: false, isFork: false, ownerAffiliations: OWNER) {
       pageInfo { hasNextPage endCursor }
       nodes { nameWithOwner
+        defaultBranchRef { name }
         agent: object(expression: "HEAD:.agent/automerge.json") { id }
         claude: object(expression: "HEAD:.claude/agent/automerge.json") { id } } } } }"""
 RULE_REPO_PAGES = 10
 
 
-def github_rule_repos(env):
-    """`owner/name` of every unarchived repo of GITHUB with a rules file on its default branch. Raises on a failed
-    read (the caller keeps the checkouts' list)."""
-    slugs, after = [], None
+def owner_repos(env):
+    """Every unarchived, non-fork repo of GITHUB, as GitHub's nodes. Raises on a failed read."""
+    found, after = [], None
     for _ in range(RULE_REPO_PAGES):
         cmd = ['api', 'graphql', '-F', f'owner={GITHUB}', '-f', f'query={RULE_REPOS}']
         page = gh_json(cmd + (['-F', f'after={after}'] if after else []), env)
         repos = (((page or {}).get('data') or {}).get('repositoryOwner') or {}).get('repositories')
         if not isinstance(repos, dict):
             raise RuntimeError(f'no repositories in the answer: {str(page)[:200]}')
-        slugs += [n['nameWithOwner'] for n in repos.get('nodes') or []
-                  if n and n.get('nameWithOwner') and (n.get('agent') or n.get('claude'))]
+        found += [n for n in repos.get('nodes') or [] if n and n.get('nameWithOwner')]
         info = repos.get('pageInfo') or {}
         if not (info.get('hasNextPage') and info.get('endCursor')):
             break
         after = info['endCursor']
-    return slugs
+    return found
+
+
+def github_rule_repos(env):
+    """`owner/name` of every repo of the owner with a rules file on its default branch. Raises on a failed read (the
+    caller keeps the checkouts' list)."""
+    return [n['nameWithOwner'] for n in owner_repos(env) if n.get('agent') or n.get('claude')]
+
+
+# One rule for all his own projects (his yes 2026-12-27, task 2828): a repo of his with no rules file merges under the
+# starter as it is, so no repo needs its own copy. Which repos are his own and which are a client's site is the
+# deployment's to say (settings `agent.merge_default`, `settings.whose_repo`): a client's, and one in neither list,
+# is never covered and waits for his click.
+DEFAULT_WHY = ('one rule for all the owner\'s own projects: every kind of change merges without him, a big one too, but '
+               'money, writing to people, sign-in, secrets, personal data someone new could see, a first launch to '
+               'strangers, deleting data, the database shape, permissions, rules and checks wait for him; so '
+               'does a site made for a client, if this turns out to be one.')
+DEFAULT_RULES = os.path.join(os.path.dirname(HERE), 'docs', 'automerge.starter.json')
+
+
+def default_rules(slug, base):
+    """The built-in rule for one repo. `need_tests`: a check that ran its tests must have passed."""
+    with open(DEFAULT_RULES, encoding='utf-8') as f:
+        rules = json.load(f)
+    return {**rules, 'repo': slug.lower(), 'base': base, 'authors': [GITHUB], 'need_tests': True, 'why': DEFAULT_WHY}
+
+
+def default_repos(env):
+    """{slug: rules} of the repos the built-in rule covers: the owner's (GitHub's own list: no fork, not archived), listed
+    as his own, and with no rules file on the default branch in GitHub's answer. A failed read covers none: a file
+    nobody could read may say no. A file that is there but broken or for another base keeps the repo out too."""
+    if not settings.merge_lists()[0]:
+        return {}
+    try:
+        nodes = owner_repos(env)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f'task-agent: built-in merge rule off this pass, repos not read: {str(e)[:200]}', file=sys.stderr)
+        return {}
+    out = {}
+    for n in nodes:
+        slug, base = n['nameWithOwner'], (n.get('defaultBranchRef') or {}).get('name')
+        told = all(k in n for k in ('agent', 'claude'))  # an answer that leaves the files out says nothing about them
+        if (told and not n['agent'] and not n['claude'] and base and slug.split('/')[0].lower() == str(GITHUB).lower()
+                and settings.whose_repo(slug) == 'own'):
+            out[slug] = default_rules(slug, base)
+    return out
+
+
+def tests_ran(checks, slug, head, env):
+    """True when a GitHub Actions job that runs the repo's tests passed on this head (`settings.runs_tests`: its files
+    are the PR's own, so one that drops the tests is not tested)."""
+    passed = [str(c.get('name') or '') for c in checks if c.get('conclusion') == 'SUCCESS' and c.get('workflowName')]
+    return settings.runs_tests(passed, lambda: gh_json(['api', f'repos/{slug}/git/trees/{head}?recursive=1'], env))
 
 
 def automerge_repos(env=None):
@@ -3741,6 +3792,7 @@ def up_to_date(pr, repo, env):
     return False
 
 
+NO_TESTS = 'no check ran its tests: the built-in rule merges only what a test checked'
 RULE_WAITS = {'BLOCKED': 'an open review comment or another branch rule blocks it',
               'UNKNOWN': 'GitHub has not worked out yet whether it can merge'}
 
@@ -3757,8 +3809,12 @@ def automerge_one(pr, rules, env, tried, waiting=None):
     exactly the head that was checked and reviewed. `waiting` gets the reason when a branch rule holds it."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
-    green = all_green(rollup(pr, env), rules.get('min_checks', 1))
-    if why := rule_waits(pr, env) if green else 'its checks have not all passed':
+    checks = rollup(pr, env)
+    green = all_green(checks, rules.get('min_checks', 1))
+    why = rule_waits(pr, env) if green else 'its checks have not all passed'
+    if not why and rules.get('need_tests') and not tests_ran(checks, rules['repo'], pr['headRefOid'], env):
+        why = NO_TESTS
+    if why:
         (waiting if waiting is not None else {})[pr['url']] = why
         return False  # running, failed, or too few passed (a skipped one never counts): never read as green
     task = task_of(pr['url'])
@@ -3854,15 +3910,19 @@ def breaker_tripped(rules, log, env):
 
 
 def automerge():
-    """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
-    to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
+    """Every repo with an automerge.json on its GitHub default branch, then his own repos with none (`default_repos`):
+    its open PRs below the line, oldest first, up to `per_day` merges a day, in its merge hours, and never again after
+    one of its merges was reverted (the breaker)."""
     env = gh_env()
     for slug in automerge_repos(env):
         step(f'auto-merge {slug}', automerge_repo, slug, env)  # one repo's failure never stops the next
+    for slug, rules in default_repos(env).items():
+        step(f'auto-merge {slug}', automerge_repo, slug, env, rules)
 
 
-def automerge_repo(slug, env):
-    rules = github_rules(slug, env)
+def automerge_repo(slug, env, rules=None):
+    """One pass over one repo, under its own rules file or the built-in rule it is handed."""
+    rules = rules or github_rules(slug, env)
     if not rules:
         return
     path, log, today = merged_today(rules)
@@ -4145,11 +4205,15 @@ def automerge_dry(rules_file=None):
     slugs = automerge_repos(env)
     if local and local['repo'] not in slugs:
         slugs.append(local['repo'])
-    for slug in slugs:
-        rules = local if local and local['repo'].lower() == slug.lower() else github_rules(slug, env)
+    built_in = default_repos(env)
+    for slug in dict.fromkeys([*slugs, *built_in]):
+        mine = local and local['repo'].lower() == slug.lower()
+        rules = local if mine else built_in.get(slug) or github_rules(slug, env)
         if not rules:
             print(f'{slug}: no rules on its default branch')
             continue
+        if rules is built_in.get(slug):
+            print(f"{slug}: the built-in rule (no rules file), base {rules['base']}")
         for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '100', '--json', PR_FIELDS],
                                  env) or [], key=lambda p: p['createdAt']):
             if is_dependabot(pr):
@@ -4163,6 +4227,8 @@ def automerge_dry(rules_file=None):
                 why.insert(0, f'no {AGENT_LABEL} label')
             elif head := head_problem(pr, rules, env):  # the real pass holds it too
                 why.insert(0, head)
+            if rules.get('need_tests') and not tests_ran(pr.get('statusCheckRollup') or [], slug, pr['headRefOid'], env):
+                why.append(NO_TESTS)
             print(f"{pr['url']}  {'held: ' + '; '.join(why) if why else 'eligible'}  ({pr['title'][:60]})")
     return 0
 

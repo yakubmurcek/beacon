@@ -41,6 +41,21 @@ class Limits(unittest.TestCase):
         self.assertEqual(by_id(at(hi))['merge-gate']['now'],
                          f'Outside merge hours · again at {lo}:00 · its switches not reported')
 
+    def test_the_built_in_merge_rule_has_its_own_line(self):
+        with open(limits.MERGE_DEFAULT, encoding='utf-8') as f:
+            rules = json.load(f)
+        lo, hi = rules['hours']
+        line = by_id(at(lo))['merge-default']
+        self.assertIn('1 project listed as yours', line['rule'])  # the example settings' lists
+        self.assertIn(f"at most {rules['per_day']} a day in each", line['rule'])
+        self.assertIn(f'Merges {lo}:00 to {hi}:00, every day', line['rule'])
+        self.assertIn('client sites (1)', line['rule'])
+        self.assertEqual((line['state'], by_id(at(hi))['merge-default']['state']), ('open', 'closed'))
+        off = next(x for x in limits.view(at(lo), {'stopped': 'x', 'repos': {}}, at(lo)) if x['id'] == 'merge-default')
+        self.assertEqual(off['state'], 'broken')
+        with mock.patch.dict(limits.CONFIG, {'agent': {}}):
+            self.assertNotIn('merge-default', by_id(at(lo)))
+
     def test_the_gate_defaults_are_the_gates_own(self):
         with open(limits.TASK_AGENT, encoding='utf-8') as f:
             hours, cap = limits.gate_defaults(f.read())
