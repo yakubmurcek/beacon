@@ -114,10 +114,18 @@ class LooseTest(unittest.TestCase):
 
     def test_a_repo_of_his_own_without_a_rules_file_has_a_merge_path_only_when_a_job_runs_its_tests(self):
         job = self.job
-        self.assertEqual(self.paths([[job('unit tests')], [job('tests', None)], [job('tests', 'failure')]]), ['gate'] * 3)
-        self.assertEqual(self.paths([[job('lint'), job('gitleaks'), job('deploy')], [], None, [job('tests', 'skipped')],
-                                     [job('tests', app='vercel')]]), ['none'] * 5)
-        self.assertEqual(self.paths([[job('unit tests')]], repo='kovo-web'), ['none'])
+        def path(*names, files=('a.test.ts',), repo='snow-game', **how):
+            return self.paths([[job(n, **how) for n in names]], {1: files}, repo)[0]
+        for name in ('unit tests', 'tests', 'unit', 'unit (3.12)', 'CI / e2e', 'build and test', 'check', 'pytest'):
+            self.assertEqual(path(name), 'gate', name)
+            self.assertEqual(path(name, files=['src/a.ts']), 'none', f'{name}: the PR has no test file')
+        self.assertEqual((path('tests', conclusion=None), path('tests', conclusion='failure')), ('gate', 'gate'))
+        for name in ('deploy to test', 'check systemd unit', 'lint tests', 'test secrets scan', 'smoke the preview', 'gitleaks'):
+            self.assertEqual(path(name), 'none', name)
+        self.assertEqual(path('tests', conclusion='skipped'), 'none')
+        self.assertEqual(path('tests', app='vercel'), 'none')
+        self.assertEqual(path('unit tests', repo='kovo-web'), 'none')
+        self.assertEqual(self.paths([[], None]), ['none'] * 2)
 
     def test_a_job_named_check_counts_only_when_the_prs_own_files_have_tests(self):
         check = [self.job('check')]

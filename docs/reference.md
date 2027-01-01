@@ -1004,7 +1004,8 @@ Loose ends, every run, quietly (a task note, no push):
   is in the settings' `agent.merge_default.own`. A name in `agent.merge_default.clients` (client sites: his click), in both
   lists or in neither is not covered, and with the lists missing or unreadable, or GitHub not answering, no repo is. It
   asks for one thing more than a rules file: on the PR's head a GitHub Actions job named for tests (`tests`, `unit`,
-  `e2e` …) passed, or the standard's one `check` with test files among the PR's own; linters, scans and preview deploys alone
+  `e2e` …, or the standard's one `check`) passed, and that head has test files; a name that also says deploy, lint or scan
+  does not count, and linters, scans and preview deploys alone
   leave the PR to him. A repo's own file always wins, also a broken one (then nothing merges there). To give a repo its
   own rules, copy the starter to `.agent/automerge.json`: with no `repo` it is the rules of the repo it sits in, with
   no `authors` only the owner's own PRs count; a product with outside users sets `base` to `dev`. A PR qualifies only with the `agent-run`

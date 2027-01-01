@@ -4352,8 +4352,9 @@ class AutoMergeTest(unittest.TestCase):
 
     def test_the_built_in_rule_merges_after_green_tests_and_a_fresh_review(self):
         url = 'https://github.com/bot/mine/pull/1'
-        self.assertEqual(self.built_in_pass([{'name': 'unit tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}]),
-                         ([url], [url]))
+        tests = {'name': 'unit tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        self.assertEqual(self.built_in_pass([tests]), ([], []))  # a name alone: the PR has no test file
+        self.assertEqual(self.built_in_pass([tests], ['tests/test_a.py']), ([url], [url]))
         for word in ('one rule for all', 'personal data someone new could see', 'a first launch to strangers'):
             self.assertIn(word, self.policies[0].split("The repo's own line:")[1])
 
@@ -4368,6 +4369,30 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.built_in_pass([check], ['src/latest.ts', 'tests/data.json']), ([], []))  # nothing to run
         self.assertEqual(self.built_in_pass([check], ['src/a.ts'], main=['src/a.test.ts']), ([], []))  # it drops them
         self.assertEqual(len(self.built_in_pass([check], ['src/a.test.ts'])[0]), 1)
+
+    def test_a_dependabot_pr_never_merges_under_the_built_in_rule(self):
+        tests = {'name': 'tests', 'workflowName': 'CI', 'conclusion': 'SUCCESS'}
+        patch = self.deps_pr(1)
+        self.pr = lambda *a, **k: patch  # the same patch merges in a repo whose own file turns it on (the test below)
+        self.pr_commits = [self.bot_commit()]
+        self.assertEqual(self.built_in_pass([tests], ['tests/test_a.py']), ([], []))
+        self.assertNotIn('dependabot', self.agent.default_rules('bot/mine', 'main'))
+        rules = self.agent.default_rules('bot/mine', 'main')
+        self.assertIn('are off in this repo', self.agent.dependabot_problem(patch, [], [], rules))
+
+    def test_the_built_in_rule_holds_every_delete_but_one_in_memory(self):
+        rules = self.agent.default_rules('bot/mine', 'main')
+        def why(line):
+            return self.agent.files_problem([self.file('lib/x.ts', patch=f'+{line}')], rules)
+        for line in ('db.delete(users).where(eq(users.id, id))', '  .delete(users)', 'await tx.delete(users)',
+                     'q.delete(users);', 'getDb().delete(users)', 'repo.delete(id)', 'api.delete<User>(url)',
+                     "db.from('x').delete({ count: 'exact' })", 'session.delete(row)',
+                     'session.execute(delete(User))', 'dataset.delete(id)', 'db?.delete(users)'):
+            self.assertIn('adds', why(line), line)
+        for line in ('usersMap.delete(id)', 'map.delete(id)', 'openSet.delete(x)', 'this.cache.delete(key)',
+                     'seen.delete(x)',
+                     "url.searchParams.delete('q')", 'params.delete(k)', 'if (set.delete(k)) n--;'):
+            self.assertEqual(why(line), '', line)
 
     def test_the_built_in_rule_keeps_the_dangerous_areas_his(self):
         rules = self.agent.default_rules('bot/mine', 'main')
