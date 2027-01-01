@@ -7,7 +7,8 @@ ended on "another session's test is broken". This module reads the truth from Gi
 what a session said:
 
 - unmerged: every open PR in his repos (one GitHub search), each marked with
-  - its merge path: `gate` when its repo has `.agent/automerge.json` and CI (Beacon's merge gate can land it), else
+  - its merge path: `gate` when its repo has CI and `.agent/automerge.json`, or is listed as the owner's own (the gate's
+    built-in rule, settings `agent.merge_default`), so Beacon's merge gate can land it, else
     `none` (it waits for a person forever: the pile that grows),
   - its task: a task id in its body or branch, or a task note that links it,
   - red: its checks fail.
@@ -39,7 +40,7 @@ from typing import Any, TypedDict
 from zoneinfo import ZoneInfo
 
 from safety import for_later
-from settings import OWNER, PROJECT_NAMES, TIMEZONE
+from settings import OWNER, PROJECT_NAMES, TIMEZONE, whose_repo
 from tasks import HOLD_TAG
 
 log = logging.getLogger('beacon.loose')
@@ -159,7 +160,7 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
     url = str(node['url'])
     return {'repo': str(repo['name']), 'number': int(node['number']), 'title': str(node['title']), 'url': url,
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
-            'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
+            'path': 'gate' if repo.get('ci') and (repo.get('automerge') or whose_repo(str(repo['name'])) == 'own') else 'none',
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
 
 

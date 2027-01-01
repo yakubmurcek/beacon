@@ -12,8 +12,9 @@ GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "st
 Workflows shows its hard limits too (hub/safety.py). The merge gate's switches (the kill switch, a reverted merge, the merges
 of the last 24 h) live in its state on its own box: that box's collector sends them with every push
 (collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
-without one it says "inside merge hours" and that the switches are not reported. Only
-this checkout's rules file (main, as deployed); a repo of another checkout with its own automerge.json is not shown.
+without one it says "inside merge hours" and that the switches are not reported. This checkout's rules file (main, as
+deployed) and the built-in rule of his projects that have none (docs/automerge.starter.json) are shown; a repo of another
+checkout with its own automerge.json is not.
 `tests/test_limits.py` fails when a new hour comparison or daily cap appears in the hub or the task agent inside a
 function or constant not listed here (COVERS); a new one inside a listed function is for the review to catch.
 """
@@ -28,10 +29,11 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from featuremap import WORKER, unit_env, units_dir
-from settings import CONFIG, TIMEZONE
+from settings import CONFIG, TIMEZONE, merge_lists
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
+MERGE_DEFAULT = os.path.join(ROOT, 'docs', 'automerge.starter.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
@@ -163,6 +165,28 @@ def gate_now(inside: bool, lo: int, hi: int, cap: int, repo: str, ctx: Ctx) -> t
     if not inside:
         return 'closed', f'Outside merge hours · again at {hhmm(lo)}'
     return 'open', f'Merging · until {hhmm(hi)} · {done} of {cap} in 24 h'
+
+
+def merge_default(hour: int, ctx: Ctx) -> list[Limit]:
+    """The gate's built-in rule (client/task-agent `default_repos`): which of his projects it covers and when. No line
+    where the settings list no project: it is off there."""
+    own, clients = merge_lists()
+    own = [n for n in own if n not in clients]
+    if not own:
+        return []
+    with open(MERGE_DEFAULT, encoding='utf-8') as f:
+        rules = cast(dict[str, Any], json.load(f))
+    lo, hi = need(rules.get('hours'), 'merge hours')
+    state, now = now_words(merge_open(lo, hi, hour), 'Inside merge hours', 'Outside merge hours', hi, lo)
+    gate = ctx.get('gate')
+    if isinstance(gate, dict) and cast(dict[str, Any], gate).get('stopped'):
+        state, now = 'broken', 'Switched off · nothing merges until it is started again'
+    many = f"{len(own)} project{'' if len(own) == 1 else 's'} listed as yours, each unless it has its own rules"
+    return [{'id': 'merge-default', 'icon': '🧩', 'title': 'One merge rule for your other projects',
+            'rule': f"Covers {many} · {hhmm(lo)} to {hhmm(hi)}, every day · at most {need(rules.get('per_day'), 'merges a day')} "
+                    'a day in each · only when its tests ran green · money, messages to people, sign-in, deleting and '
+                    f"access wait for you · so do client sites ({len(clients)}) and any project not listed",
+            'state': state, 'now': now, 'source': os.path.relpath(MERGE_DEFAULT, ROOT)}]
 
 
 def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
@@ -333,7 +357,8 @@ def sales_notice(_hour: int, _ctx: Ctx) -> list[Limit]:
 
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
-    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('merge-gate', 'Merge gate', merge_gate), ('merge-default', 'Merge rule', merge_default),
+    ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
     ('sales-week', 'Sales week notice', sales_notice),

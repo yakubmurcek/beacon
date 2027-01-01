@@ -59,6 +59,27 @@ def p(key):
     return os.path.expanduser(CONFIG['paths'][key])
 
 
+def merge_lists() -> tuple[list[str], list[str]]:
+    """(his own repos, client repos) from settings `agent.merge_default`, lowercase names without the owner. Both empty
+    when either list is missing or is no list of names: then nobody knows whose a repo is."""
+    lists = (CONFIG.get('agent') or {}).get('merge_default')
+    out: list[list[str]] = []
+    for key in ('own', 'clients'):
+        names = lists.get(key) if isinstance(lists, dict) else None
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            return [], []
+        out.append([str(n).rsplit('/', 1)[-1].lower() for n in names])
+    return out[0], out[1]
+
+
+def whose_repo(name: str) -> str:
+    """'own', 'client' or 'unsure': may the merge gate's built-in rule cover this repo? The client list wins, and a repo
+    in neither list is unsure: not covered."""
+    own, clients = merge_lists()
+    name = name.rsplit('/', 1)[-1].lower()
+    return 'client' if name in clients else 'own' if name in own else 'unsure'
+
+
 def corpus_db():
     """The ai-corpus SQLite (read-only): CORPUS_DB, else settings `week.corpus_db`, else corpus.db in `paths.corpus`."""
     explicit = os.environ.get('CORPUS_DB') or (CONFIG.get('week') or {}).get('corpus_db')

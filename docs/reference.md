@@ -629,7 +629,8 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
-- Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.
+- Merge path: `gate` when the repo's default branch has `.github/workflows` and either `.agent/automerge.json` or a place
+  in the settings' `agent.merge_default.own` (the gate's built-in rule), else `none`.
 - A PR's task: `/#/task/N` or `Task #N` in its body, `task-N` in its branch, or a task note that links its URL.
 - **Done means merged**: `Tasks.update` asks `Loose.held(task)`; a task whose PR is still open stays doing with tag
   `awaiting-merge` and a note. The next read closes it once GitHub shows the PR merged, or puts it back on his list
@@ -996,8 +997,15 @@ Loose ends, every run, quietly (a task note, no push):
   the repo's default branch on GitHub, and only when its `base` branch holds the same copy. Which repos have one is
   read from GitHub too (one GraphQL query over the owner's unarchived repos, plus the checkouts under the projects
   folder), so a repo needs no checkout on the gate's box, and a worktree or another session's branch with looser
-  rules changes nothing. A new repo gets a merge path by copying `docs/automerge.starter.json` unchanged to
-  `.agent/automerge.json` in the same commit as its CI: with no `repo` it is the rules of the repo it sits in, with
+  rules changes nothing. **A repo of his own needs no file** (one rule for all his projects, his yes 2026-12-27, task
+  2828): with none on GitHub, `docs/automerge.starter.json` is its rule as it stands, into its default branch
+  (`default_repos` in `client/task-agent`). That covers only a repo GitHub lists as his (no fork, not archived) whose name
+  is in the settings' `agent.merge_default.own`. A name in `agent.merge_default.clients` (client sites: his click), in both
+  lists or in neither is not covered, and with the lists missing or unreadable, or GitHub not answering, no repo is. It
+  asks for one thing more than a rules file: on the PR's head a GitHub Actions job named for tests (`tests`, `unit`,
+  `e2e` …) passed, or the standard's one `check` in a repo that has test files; linters, scans and preview deploys alone
+  leave the PR to him. A repo's own file always wins, also a broken one (then nothing merges there). To give a repo its
+  own rules, copy the starter to `.agent/automerge.json`: with no `repo` it is the rules of the repo it sits in, with
   no `authors` only the owner's own PRs count; a product with outside users sets `base` to `dev`. A PR qualifies only with the `agent-run`
   label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
   opened after the claim or labelled by an earlier run, still open) and records the head it left (`agent-labelled.json`
@@ -1627,7 +1635,8 @@ acts only in some hours or stops after a daily cap says so on the Jobs tab, in t
 act"), with its state right now ("Not merging now · again at 9:00"), so a quiet night or a held merge reads as the rule
 working. `hub/limits.py` reads every number live from the file the job itself reads, never a copy: the merge gate's
 hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own fallbacks in `client/task-agent` when
-the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
+the file leaves one out), the built-in rule of his projects with no file from `docs/automerge.starter.json` and the
+settings' `agent.merge_default` (its own line), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
 cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (narration, team view, session names,
 decision rewording, 👎 lessons) from their modules and the hub's env. The nightly brain index's token cap comes from its
 installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from

@@ -1,11 +1,11 @@
 {
-  "why": "Starter merge-gate rules: copy as is to .agent/automerge.json in a new repo, in the same first commit as its CI. With no \"repo\" the gate reads it as the rules of the repo it sits in, and with no \"authors\" only the owner's own PRs count. The agents' PRs (agent-run label: an unattended run's, or a session's `tasks ready`) merge into `base` when every check is green on current base and a fresh reviewer passes them against their task, at most `per_day` a day in `hours`; never one touching the paths below (checks and their config, CI, agent rules, dependencies, auth, secrets, money, the database shape, prompts), adding the lines below, weakening a test, carrying Quality-exception: or BREAKING CHANGE. One reverted merge stops the repo. A product with outside users sets base to dev. Changing this file always needs a session's or the owner's merge.",
+  "why": "Starter merge-gate rules, and the built-in rule of every repo the settings list as the owner's own (`agent.merge_default.own`) that has no rules file: that repo needs no copy. Copy it to .agent/automerge.json only to set a repo's own rules, which always win. With no \"repo\" the gate reads it as the rules of the repo it sits in, and with no \"authors\" only the owner's own PRs count. The agents' PRs (agent-run label: an unattended run's, or a session's `tasks ready`) merge into `base` when every check is green on current base and a fresh reviewer passes them against their task, at most `per_day` a day in `hours`; never one touching the paths below (checks and their config, CI, agent rules, permissions, dependencies, sign-in, secrets, money, writing to people, the database shape, prompts), adding the lines below (deleting data and money too), weakening a test, carrying Quality-exception: or BREAKING CHANGE. One reverted merge stops the repo. A product with outside users sets base to dev. Size is the owner's word of 2026-12-31: he merges by hand only what is really dangerous, so a big change does not wait for being big. Changing this file always needs the owner's merge.",
   "types": [
     "*"
   ],
-  "per_day": 3,
-  "max_lines": 400,
-  "max_files": 30,
+  "per_day": 100,
+  "max_lines": 3000,
+  "max_files": 60,
   "hours": [
     9,
     21
@@ -94,7 +94,11 @@
     "sudoers",
     "(^|/)known_hosts$",
     "\\.(service|timer|socket)$",
-    "(^|/)(setup|bootstrap|install)\\.sh$"
+    "(^|/)(setup|bootstrap|install)\\.sh$",
+    "mail|smtp|sms|twilio|telegram|whatsapp|newsletter|outreach|campaign|broadcast|notif",
+    "log-?in|sign-?(in|up)|password|passwd|credential|token(?!s\\.s?css$)",
+    "permission|(^|/)(acl|rbac|roles?|polic(y|ies))\\b|sudo|(^|/)settings[^/]*\\.json$|\\.entitlements$|(^|/)Info\\.plist$|\\.pbxproj$",
+    "(^|/)(Dockerfile|wrangler\\.(toml|jsonc?)|\\.node-version)|(^|/)next\\.config\\."
   ],
   "deny_patch": [
     "ALTER\\s+TABLE",
@@ -114,7 +118,12 @@
     "(?-i:\\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\\b)",
     "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore",
     "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b",
-    "ssh-(ed25519|rsa|dss|ecdsa)"
+    "ssh-(ed25519|rsa|dss|ecdsa)",
+    "\\b(sendMail|send_mail|sendEmail|send_email|send_message|sendMessage|smtplib|nodemailer|resend|postmark|sendgrid|mailgun|twilio)\\b|api\\.telegram\\.org|hooks\\.slack\\.com",
+    "\\.delete\\(\\s*[){]|\\.(deleteMany|deleteAll|delete_many|delete_all|destroy_all|drop_table|drop_all)\\(|\\b(unlink|unlinkSync|rmSync|rmdirSync)\\(|\\bfs(\\.promises)?\\.rm\\(|removeItem\\(at",
+    "\\b(zfs|zpool)\\s+destroy\\b|rsync\\b.*--delete|(?-i:\\b[A-Z_]*(RETENTION|RETAIN|PRUNE|PURGE|KEEP_DAYS)[A-Z_]*)\\s*=",
+    "max-budget-usd|\\b(RUN|DAILY|WEEKLY|MONTHLY)_USD\\b|\\b(price|amount)_(cents|czk|usd|eur)\\b",
+    "bypassPermissions|--(allowed-?tools|permission-mode|dangerously[\\w-]*)\\b|sudoers|NOPASSWD|\\bchmod\\b.*\\b0?777\\b"
   ],
   "deny_removed": [
     "compare_digest",

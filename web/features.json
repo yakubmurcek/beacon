@@ -92,7 +92,7 @@
   {"id": "merge-gate", "area": "work", "title": "Agent PRs merge by themselves",
    "what": "A PR from an agent merges in daytime, a few a day, only in repos that allow it.",
    "parts": ["machines.job-limits"],
-   "code": [".agent/automerge.json", "hub/limits.py"], "jobs": []},
+   "code": [".agent/automerge.json", "docs/automerge.starter.json", "hub/limits.py"], "jobs": []},
   {"id": "approval-gate", "area": "work", "title": "Risky steps wait for your OK",
    "what": "Agents ask before money, deletes, auth or anything that reaches people; your repeated answers become rules.",
    "parts": ["decisions.decided-for-you", "decisions.rule"],

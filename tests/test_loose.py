@@ -86,6 +86,15 @@ class LooseTest(unittest.TestCase):
                                        'stalled': 0, 'waiting': 0})
         self.assertEqual(v['no_path_repos'], [('site', 2)])
 
+    def test_a_repo_of_his_own_without_a_rules_file_has_a_merge_path_once_it_has_ci(self):
+        """The example settings list `snow-game` as his own and `kovo-web` as a client's (`agent.merge_default`)."""
+        nodes = [node('snow-game', 1, gate=False), node('snow-game', 2, gate=False), node('kovo-web', 3, gate=False)]
+        for n in nodes[1:]:
+            n['repository']['ci'] = {'id': 'y'}
+        lo, _ = self.make(nodes)
+        lo.refresh()
+        self.assertEqual({p['number']: p['path'] for p in lo.prs}, {1: 'none', 2: 'gate', 3: 'none'})
+
     def held_task(self, title='Ship the strip'):
         t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})
         url = f'{GH}/beacon/pull/7'
