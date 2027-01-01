@@ -189,14 +189,18 @@ def see_items(values):
 
 
 def read_draft(v):
-    """`--draft`: the text in a file, or on stdin for '-'."""
-    if v == '-':
-        return sys.stdin.read()
+    """`--draft`: the text in a file, or on stdin for '-'. Empty is refused: the card would carry no box and not wait."""
     try:
-        with open(os.path.expanduser(v), encoding='utf-8') as f:
-            return f.read()
+        if v == '-':
+            found = sys.stdin.read()
+        else:
+            with open(os.path.expanduser(v), encoding='utf-8') as f:
+                found = f.read()
     except (OSError, UnicodeDecodeError) as e:
         sys.exit(f'tasks: --draft: {e}')
+    if not found.strip():
+        sys.exit('tasks: --draft is empty: write the text he should see, or ask without --draft')
+    return found
 
 
 def draft_said(q):
@@ -4626,7 +4630,7 @@ def ask_body(a, opts):
     steps = step_items(a.step)
     extra = (('see', see_items(a.see) if a.see else None), ('see_none', a.no_see), ('steps', steps),
              ('default', a.default), ('context', read_text(a.context) if a.context else None), ('task_id', a.task),
-             ('draft', read_draft(a.draft) if a.draft else None))
+             ('draft', read_draft(a.draft) if a.draft is not None else None))
     body.update({k: v for k, v in extra if v})
     sid = session_id()
     if sid:

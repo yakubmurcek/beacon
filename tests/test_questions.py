@@ -622,6 +622,10 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.server.Handler.questions.get(2)['draft'], 'From stdin')
         with self.assertRaises(SystemExit):
             self.run_cli('ask', 'Send the third one?', '-o', 'Send', '--draft', path + '.missing')
+        for empty in ('', ' \n'):  # no text, no box: the card would not wait for him
+            with self.assertRaises(SystemExit):
+                self.run_cli('ask', 'Send the fourth one?', '-o', 'Send', '--draft', '-', stdin=empty)
+        self.assertIsNone(self.server.Handler.questions.get(3))
 
     def test_ask_then_wait_until_he_answers(self):
         out = self.run_cli('ask', 'Monthly or yearly?', '-o', 'Monthly :: cheaper start', '-o', 'Yearly', '-k', 'tech-choice', '-p', 'budget')
