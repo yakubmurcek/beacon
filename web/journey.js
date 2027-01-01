@@ -87,18 +87,18 @@ function span(min) {
 const mins = (/** @type {Step} */ x) => (x.until ? (x.until - x.at) / 60 : 0);
 const running = () => trip?.steps.some((x) => x.running);
 
-// ------------------------------------------------------------------ now: workers, waiting, finished
+// ------------------------------------------------------------------ now: at work, waiting, finished
 
 const jump = (id) => () => $(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 
-function workersCard() {
-  const busy = new Set(board.running.map((r) => r.worker)), now = board.running;
-  const cells = Array.from({ length: Math.max(board.workers, busy.size) }, (_, i) => h('i', { class: busy.has(i + 1) ? 'on' : '' }));
-  return h('button', { type: 'button', class: 'jr-stat', onclick: jump('jr-now') }, h('span', { class: 'jr-lab' }, 'Workers busy'),
-    h('span', { class: 'jr-row' }, h('b', {}, num(busy.size)), board.workers > 0 && h('span', { class: 'muted' }, `of ${board.workers}`),
-      h('span', { class: 'jr-cells', 'aria-hidden': 'true' }, cells)),
+/** The runs at work, a lit cell each: how many fit at once is the box's free memory, so there is no "of N". */
+function atWorkCard() {
+  const now = board.running;
+  return h('button', { type: 'button', class: 'jr-stat', onclick: jump('jr-now') }, h('span', { class: 'jr-lab' }, 'Agents at work'),
+    h('span', { class: 'jr-row' }, h('b', {}, num(now.length)), h('span', { class: 'muted jr-unit' }, now.length === 1 ? 'run' : 'runs'),
+      h('span', { class: 'jr-cells', 'aria-hidden': 'true' }, now.map(() => h('i', { class: 'on' })))),
     h('span', { class: 'jr-sub' }, now.length ? `${label(now.at(-1))}${now.length > 1 ? `, +${now.length - 1} more` : ''}`
-      : board.queue ? `${num(board.queue)} next in line` : 'All free'));
+      : board.queue ? `${num(board.queue)} next in line` : board.held ? `${num(board.held)} held: open PRs first` : 'Nothing waits'));
 }
 
 function waitingCard() {
@@ -125,7 +125,7 @@ function nowSection() {
   const since = (t) => span((board.now - t.since) / 60);
   const rows = [
     ...board.running.map((t) => row(t, 'now ai live', h('span', { class: 'jr-disc small' }, icon('work')),
-      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), h('span', { class: 'jr-sub' }, `Worker ${t.worker}`)),
+      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), h('span', { class: 'jr-sub' }, 'An AI is on it')),
       h('span', { class: 'jr-long' }, h('b', {}, since(t)), h('span', {}, ' at work')))),
     ...(board.waits || []).map((t) => row(t, 'now you', h('span', { class: 'jr-disc small' }, icon('question')),
       h('span', { class: 'jr-iname' }, h('b', {}, label(t)), names && !ASKED.test(t.title) && h('span', { class: 'jr-sub' }, t.question)),
@@ -379,7 +379,7 @@ function draw() {
   $('view').replaceChildren(...[
     h('div', { class: 'jr-top' }, h('h1', {}, 'Journeys'),
       h('button', { class: 'jr-btn wide', id: 'jr-eye', onclick: () => setNames(!names) }, icon(names ? 'noeye' : 'eye'), h('span', {}, names ? 'Hide names' : 'Show names'))),
-    h('section', { class: 'jr-stats', 'aria-label': 'Right now' }, workersCard(), waitingCard(), finishedCard()),
+    h('section', { class: 'jr-stats', 'aria-label': 'Right now' }, atWorkCard(), waitingCard(), finishedCard()),
     nowSection(),
     h('section', { class: 'jr-hero', id: 'jr-hero', 'aria-label': 'The journey of one task' }, hero()),
     h('section', { class: 'jr-recent', id: 'jr-recent', 'aria-label': 'Finished lately' }, h('div', { class: 'jr-rhead' }, h('h2', {}, 'Finished lately'),

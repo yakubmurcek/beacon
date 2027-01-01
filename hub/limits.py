@@ -19,6 +19,7 @@ function or constant not listed here (COVERS); a new one inside a listed functio
 """
 import ast
 import json
+import math
 import os
 import re
 import time
@@ -33,6 +34,7 @@ from settings import CONFIG, TIMEZONE
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
+AGENTRUN = os.path.join(ROOT, 'client', 'agentrun.py')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 TRIPS = os.path.join(ROOT, 'hub', 'trips.py')
@@ -200,21 +202,53 @@ def day_words(runs: float, usd: float) -> str:
     return f"{many or 'no limit on runs'} · {much or 'no limit on work'}"
 
 
+def agent_units() -> list[dict[str, str]]:
+    """The settings of the general agent's units (not the one for tapped moves), from the setup repo's `apps/task-agent`."""
+    return [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+
+
+def tries(text: str) -> list[int]:
+    """The pauses, in minutes, before the task agent tries a failed run again (its `AGAIN`); one failure more is his."""
+    m = re.search(r'^AGAIN = \(([\d *,]+)\)$', text, re.M)
+    if not m or 'if failed > len(AGAIN)' not in text:
+        raise ValueError('the pauses after a failed run not found')
+    return [math.prod(int(n) for n in part.split('*')) // 60 for part in m.group(1).split(',') if part.strip()]
+
+
+def finish_only() -> bool:
+    """The agent's unit lets only tasks whose own PR is open start (client/task-agent FINISH_ONLY)."""
+    return any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
+
+
 def worker_caps(text: str) -> str:
-    """The workers' caps as their units set them (the setup repo's `apps/task-agent`, what systemd runs), else the
-    code's defaults. No unit to read here: the defaults, and that the machine's own are not known. Workers that differ:
-    the highest, the one that still runs when the others have stopped."""
+    """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
+    defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the
+    others have stopped."""
     runs, usd, week = (float(need(env_default(text, name)[0], what)) for name, what in (
         ('MAX_RUNS_A_DAY', 'runs a day'), ('DAILY_USD', 'work a day'), ('WEEK_PCT', 'share of the week')))
-    units = [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+    units = agent_units()
     if not units:
         return f'Its caps are not known here · without its own: {day_words(runs, usd)}'
     words = day_words(max(float(e.get('TASK_AGENT_MAX_RUNS') or runs) for e in units),
                       max(float(e.get('TASK_AGENT_DAILY_USD') or usd) for e in units))
     pct = max(float(e.get('TASK_AGENT_WEEK_PCT') or week) for e in units)
-    whose = '' if words.startswith('no daily') else ', all workers together'
+    whose = '' if words.startswith('no daily') else ', all runs together'
     return (f'{words[0].upper()}{words[1:]}{whose} · stops when '
             f"{'the' if pct >= 100 else f'{pct:g} % of the'} week's plan is used up")
+
+
+def at_once(text: str) -> str:
+    """How many runs go side by side: as many as the day's money (client/task-agent `room`) and the box's free memory
+    (`admit`) have room for."""
+    def gb(name: str, var: str, what: str) -> str:
+        default = need(env_default(text, name)[0], what)
+        return f"{max([float(e[var]) for e in agent_units() if e.get(var)] or [float(default)]) / 1024:.1f} GB"
+    share, kept = gb('RUN_MB', 'TASK_AGENT_RUN_MB', 'memory a run'), gb('RESERVE_MB', 'TASK_AGENT_RESERVE_MB', 'memory kept')
+    ceiling = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", source_text(AGENTRUN))
+    usd = max([float(e['TASK_AGENT_RUN_USD']) for e in agent_units() if e.get('TASK_AGENT_RUN_USD')]
+              or [float(need(ceiling and ceiling.group(1), 'work a run'))])
+    return (f"as many at once as fit in the day's money (each sets aside the {usd:g} USD it may spend) and in free memory: each "
+            f'sets aside what runs on its product took ({share} until known), {kept} always stays free')
 
 
 def tapped_moves(text: str) -> list[Limit]:
@@ -236,12 +270,14 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
     week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
+    only = 'Only finishes open PRs, new tasks wait · ' if finish_only() else ''
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'{worker_caps(text)} · a run that could not start is tried again at most {retries} times in 24 h',
+             'rule': f'{only}{worker_caps(text)} · {at_once(text)} · a run that could not start is tried again '
+                     f'at most {retries} times in 24 h',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
                                       if week else ''), 'source': 'client/task-agent'}, *tapped_moves(text)]
 

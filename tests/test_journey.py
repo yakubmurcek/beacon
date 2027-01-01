@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT  # sets the example settings, never the box's own
@@ -43,9 +44,8 @@ class JourneyTest(unittest.TestCase):
         self.questions = Questions(self.store, self.tasks)
         self.units = os.path.join(self.tmp.name, 'units')
         os.mkdir(self.units)
-        for i in range(3):
-            with open(os.path.join(self.units, f'task-agent-{i}.service'), 'w', encoding='utf-8') as f:
-                f.write(f'[Service]\nEnvironment=TASK_AGENT_SHARD={i}/3\nEnvironment=TASK_AGENT_MAX_RUNS=100000\n')
+        with open(os.path.join(self.units, 'task-agent.service'), 'w', encoding='utf-8') as f:
+            f.write('[Service]\nEnvironment=TASK_AGENT_MAX_RUNS=100000\n')
         self.t0 = time.time() - 10 * DAY
 
     def page(self, **pr):
@@ -97,7 +97,6 @@ class JourneyTest(unittest.TestCase):
                          'It changes the server. That part is yours to merge.')
         self.assertEqual(by['ask', 5]['detail'], 'He wants it on the phone too.')
         self.assertIn(['🎙️', 'by voice'], by['ask', 5]['chips'])
-        self.assertIn(['👷', 'worker 3 of 3'], by['pickup', 7]['chips'])
         self.assertIn(['👀', 'read by a second AI'], by['work', 8]['chips'])
         self.assertIn(['✅', '13 checks green'], by['ready', 9]['chips'])
         self.assertEqual(by['end', 11]['short'], 'Live')
@@ -130,14 +129,18 @@ class JourneyTest(unittest.TestCase):
             t = self.tasks.create({'title': body, 'project': 'demo', 'body': body})
             self.tasks.update(t['id'], {'tags': ['claude']})
         self.assertEqual(self.page().board()['queue'], 2)
+        self.assertEqual(self.page().board()['held'], 0)
+        with mock.patch.object(journey.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
+            board = self.page().board()  # no task of theirs has a PR open
+            self.assertEqual((board['queue'], board['held']), (0, 2))
 
-    def test_a_run_shows_its_try_and_what_it_used_of_its_limits(self):
-        may = {'tries': 3, 'minutes': 80, 'usd': 40}
+    def test_a_run_shows_what_it_used_of_its_limits(self):
+        may = {'minutes': 80, 'usd': 40}
         work = {'at': 0, 'until': 53 * MIN, 'usd': 4.777}
-        self.assertEqual([(m['used'], m['of']) for m in journey.meters(work, 2, may, 0)], [(2, 3), (53, 80), (4.78, 40)])
-        self.assertEqual(journey.meters(work, 2, {}, 0), [])  # a limit nobody can read is not made up
+        self.assertEqual([(m['used'], m['of']) for m in journey.meters(work, may, 0)], [(53, 80), (4.78, 40)])
+        self.assertEqual(journey.meters(work, {}, 0), [])  # a limit nobody can read is not made up
         held = dict(work, until=200 * MIN)  # it stood still at the usage limit: that time is not the run's
-        self.assertEqual([m['label'] for m in journey.meters(held, 1, may, 0)], ['Run', 'Usage'])
+        self.assertEqual([m['label'] for m in journey.meters(held, may, 0)], ['Usage'])
 
     def test_a_question_waits_on_him_and_his_answer_next_to_his_merge_is_one_step(self):
         tid = self.whole_story()
@@ -160,6 +163,14 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(j['steps'][-1]['who'], 'you')  # given back: it is his move
         self.assertEqual(j['steps'][2]['until'], j['steps'][3]['at'])
         self.assertIsNone(self.page().one(999))
+        self.assertIn('gave the task back', j['steps'][3]['title'])
+
+    def test_a_failed_run_that_is_tried_again_is_not_shown_as_given_back(self):
+        tid = self.task([
+            (MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent). x'),
+            (10 * MIN, 'task-agent', '⚠️ The agent stopped without finishing: x.\n\nIt tries again by itself in 5 minutes.')])
+        stopped = next(s for s in self.page().one(tid)['steps'] if s['kind'] == 'stopped')
+        self.assertIn('starts again by itself', stopped['title'])
 
     def test_a_run_told_dead_too_early_ends_when_it_really_stopped(self):
         tid = self.task([
@@ -182,14 +193,14 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual({p['who']: p['minutes'] for p in journey.totals(way, {'status': 'done'}, 0)['parts']},
                          {'you': 140, 'ai': 60, 'code': 0, 'idle': 0})
 
-    def test_a_running_worker_is_on_the_board_and_leads_its_journey(self):
-        tid = self.task([(10 * DAY - 5 * MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent-2)')])
+    def test_a_run_at_work_is_on_the_board_and_leads_its_journey(self):
+        tid = self.task([(10 * DAY - 5 * MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent-run-7)')])
         self.tasks.update(tid, {'status': 'doing'})
         live = {'machines': [{'sessions': [{'id': f'Claude Code:{RUN}', 'state': 'working'}]}]}
         self.store.live_now = lambda: live
         b = self.page().board()
-        self.assertEqual([(r['id'], r['worker']) for r in b['running']], [(tid, 2)])
-        self.assertEqual((b['workers'], b['waiting']['count'], b['recent'], b['open']), (3, 0, [], tid))
+        self.assertEqual([r['id'] for r in b['running']], [tid])
+        self.assertEqual((b['waiting']['count'], b['recent'], b['open']), (0, [], tid))
         last = self.page().one(tid)['steps'][-1]
         self.assertTrue(last['running'])
         self.assertEqual(last['title'], 'An AI is on it now')
@@ -303,8 +314,8 @@ class GuardsTest(unittest.TestCase):
     def test_a_cap_nobody_can_reach_is_called_no_limit(self):
         with tempfile.TemporaryDirectory() as d:
             for cap, words in ((100000, 'no daily limit'), (20, '20 runs a day')):
-                with open(os.path.join(d, 'w.service'), 'w', encoding='utf-8') as f:
-                    f.write(f'Environment=TASK_AGENT_SHARD=0/2\nEnvironment=TASK_AGENT_MAX_RUNS={cap}\n')
+                with open(os.path.join(d, 'task-agent.service'), 'w', encoding='utf-8') as f:
+                    f.write(f'Environment=TASK_AGENT_MAX_RUNS={cap}\n')
                 self.assertIn(['📆', words], self.view(folder=d)['runs']['facts'])
 
     def test_a_file_that_changed_shape_says_so(self):

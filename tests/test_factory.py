@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT  # sets the example settings, never the box's own
@@ -48,11 +49,11 @@ class Jobs:
 
 class Loose:
     def __init__(self, error=None, **counts):
-        self.error = error
+        self.error, self.own_pr = error, []
         self.counts = {'stalled': 0, 'unmerged': 0, 'red': 0, 'no_path': 0, **counts}
 
     def view(self):
-        return {'counts': self.counts, 'error': self.error}
+        return {'counts': self.counts, 'error': self.error, 'own_pr': self.own_pr}
 
 
 class Endings:
@@ -171,7 +172,7 @@ class FactoryTest(unittest.TestCase):
     def test_a_source_that_fails_turns_grey_never_green(self):
         with self.assertLogs('beacon.factory', 'WARNING'):
             v = self.page(featuremap=Down(), loose=Down(), endings=Down(), journey=Down(), machines=Down()).view(self.now)
-        for pid in ('workers', 'router', 'dispatcher', 'gate', 'ending', 'task-list', 'agent-pr', 'no-way', 'stuck', 'queue'):
+        for pid in ('workers', 'sweeper', 'dispatcher', 'gate', 'ending', 'task-list', 'agent-pr', 'no-way', 'stuck', 'queue'):
             self.assertEqual('unknown', v['parts'][pid]['lamp'], pid)
         self.assertEqual({'tasks': 'unknown', 'agents': 'unknown', 'merging': 'unknown', 'answers': 'unknown'},
                          {s['id']: s['lamp'] for s in v['stages'] if s['id'] in ('tasks', 'agents', 'merging', 'answers')})
@@ -187,10 +188,10 @@ class FactoryTest(unittest.TestCase):
         failed = self.parts(featuremap=Jobs(task_agent_0=[('failed', True)], task_agent_1=[('ok', True)]))['workers']
         self.assertEqual(('bad', '1 of 2 did not run well'), (failed['lamp'], failed['now']))
 
-    def test_a_switch_stops_the_workers_not_the_router_and_an_old_report_says_nothing(self):
+    def test_a_switch_stops_the_runs_not_the_sweep_and_an_old_report_says_nothing(self):
         off = self.parts(machines=Machines(stopped='by hand'))
         self.assertEqual(('bad', 'All agents are stopped'), (off['workers']['lamp'], off['workers']['now']))
-        self.assertEqual('ok', off['router']['lamp'])
+        self.assertEqual('ok', off['sweeper']['lamp'])
         self.assertEqual('bad', self.parts(machines=Machines(paused=True))['workers']['lamp'])
         old = self.parts(machines=Machines(ago=DAY, stopped='by hand', repos={'o/r': {'merged_24h': 3}}))
         self.assertEqual(('ok', 'unknown'), (old['workers']['lamp'], old['merged']['lamp']))
@@ -204,7 +205,7 @@ class FactoryTest(unittest.TestCase):
 
     def test_each_source_down_alone_never_reads_as_none(self):
         for name, pids in (('journey', ('workers', 'agent-chats', 'gate')), ('loose', ('agent-pr', 'no-way', 'task-list')),
-                           ('machines', ('merged',)), ('endings', ('ending',)), ('featuremap', ('router', 'dispatcher'))):
+                           ('machines', ('merged',)), ('endings', ('ending',)), ('featuremap', ('sweeper', 'dispatcher'))):
             with self.assertLogs('beacon.factory', 'WARNING'):
                 parts = self.parts(**{name: Down()})
             for pid in pids:
@@ -252,6 +253,20 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual('ok', self.parts(journey=Journey(running=1))['queue']['lamp'], 'the workers are only busy')
         self.at("UPDATE tasks SET body = 'Not before 2999-01-01' WHERE id = ?", tid)
         self.assertEqual((0, 'ok'), (self.parts()['queue']['n'], self.parts()['queue']['lamp']))
+
+    def test_a_task_held_until_the_open_prs_are_finished_is_not_stuck(self):
+        ids = [self.task(tags=['claude']) for _ in range(3)]
+        ids.append(self.task(tags=['claude'], body='Beacon move: draft:1'))
+        self.at("UPDATE tasks SET status = 'todo', updated_at = ?", self.now)
+        self.at('UPDATE tasks SET updated_at = ? WHERE id IN (?, ?)', self.now - HOUR, *ids[:2])
+        loose = Loose()
+        loose.own_pr = [ids[2]]
+        with mock.patch.object(factory.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
+            part = self.parts(loose=loose)['queue']
+            self.assertEqual(('ok', 2), (part['lamp'], part['n']))
+            self.assertEqual('2 waiting for a run, 2 held until the open PRs are finished', part['now'])
+            loose.own_pr = ids[:1]  # this one may start, and nobody takes it
+            self.assertEqual('bad', self.parts(loose=loose)['queue']['lamp'])
 
     def test_a_risky_step_check_that_only_watches_is_red(self):
         self.assertEqual('unknown', self.parts()['risky']['lamp'])

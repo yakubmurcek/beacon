@@ -62,24 +62,23 @@
  "plumbing": {"tables": {"palette": "which colour each project gets", "push_subs": "the phones that get Web Push", "labs_calls": "Labs' daily model cap counter"}, "api": {"/api/tasks/auth": "is an agent's token good", "/api/notify/vapid": "the key a phone subscribes with"}},
  "features": [
   {"id": "agent-tasks", "area": "work", "title": "Tasks get worked by agents",
-   "what": "A task you or a session files is routed, picked up by a worker, and ends as a PR or a question to you.",
+   "what": "A task you hand over (the claude tag) gets a run of its own and ends as a PR or a question to you. Without the tag it stays yours.",
    "parts": ["tasks.hand-to-agent", "tasks.agents-on-it", "tasks.agent-sessions", "tasks.notes-runs"],
    "code": ["client/task-agent", "client/agentrun.py", "client/tasks-jail", "hub/progress.py", "hub/registry.py"],
    "jobs": ["task-agent", "task-agent-moves"],
    "flow": {
     "nodes": [
      {"id": "filed", "icon": "📝", "label": "Task filed", "sub": "by you or a session", "kind": "you"},
-     {"id": "router", "icon": "🧭", "label": "Router", "live": "router"},
-     {"id": "agent", "icon": "🤖", "label": "For the agent", "sub": "gets the claude tag"},
-     {"id": "yours", "icon": "👤", "label": "Yours", "sub": "a note says why", "kind": "you"},
+     {"id": "agent", "icon": "🤖", "label": "For the agent", "sub": "you gave it the claude tag"},
+     {"id": "yours", "icon": "👤", "label": "Yours", "sub": "no tag: no agent takes it", "kind": "you"},
      {"id": "ask", "icon": "❓", "label": "Ask you", "sub": "a card on Decisions", "kind": "pink"},
      {"id": "queue", "icon": "📥", "label": "Queue", "sub": "most urgent first", "live": "queue"},
-     {"id": "workers", "icon": "⚙️", "label": "Workers", "live": "workers"},
+     {"id": "workers", "icon": "⚙️", "label": "Runs", "live": "workers"},
      {"id": "gate", "icon": "🔀", "label": "PR → merge gate", "live": "gate"},
      {"id": "stuck", "icon": "⏸️", "label": "Stuck in doing", "live": "stuck"}
     ],
     "edges": [
-     ["filed", "router"], ["router", "agent"], ["router", "yours"], ["router", "ask"],
+     ["filed", "agent"], ["filed", "yours"], ["workers", "ask"],
      ["agent", "queue"], ["queue", "workers", "queue"], ["workers", "gate", "PR"],
      ["workers", "stuck", "stuck"], ["ask", "workers", "loop", "your answer"]
     ]

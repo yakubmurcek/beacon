@@ -308,14 +308,14 @@ Labs holds every experiment, not only the ask-in-words chat: a row of tiles on t
 The Beacon map is everything Beacon does, drawn live, so a feature built in one session is never forgotten: each star
 is one outcome for the owner, grouped by area, coloured by its live state (its jobs run / one fails or work is stuck / a
 job is gone / no live check yet, drawn hollow); the ones in trouble are also named above the sky. Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
-router, the queue, the workers, open PRs and the tasks stuck in doing, with moving dots where work flows), its knobs as
+queue, the runs, open PRs and the tasks stuck in doing, with moving dots where work flows), its knobs as
 they really run, what watches it, the files and jobs underneath and the pages it shows on.
 
 - One source: `web/features.json` (layer 1, one entry per outcome) only points at the other layers: page parts in
   `web/ux-map.json` (and so his last use, hub/ux.py), files in this repo, and job names as the machines report them.
 - `hub/featuremap.py` joins them live (`GET /api/map`, his login or the token; Labs source `beacon_map`). The task
-  agent's knobs are read from `client/task-agent` and from the worker units in the owner's setup repo (next to the
-  workflow registry), so a unit that lifts the code's daily cap shows as "No cap", not as the code's 15.
+  agent's knobs are read from `client/task-agent` and from its units in the owner's setup repo (next to the
+  workflow registry), so a unit that lifts the code's daily cap shows as "No cap", not as the code's own.
 - `tests/test_featuremap.py` fails when a part, file or flow node a feature names does not exist, when a file in
   `hub/`, `client/`, `collector/` or `jobsearch/` belongs to no feature, and when a new top-level code folder is in
   neither list: a new module lands on the map in the same commit.
@@ -623,8 +623,8 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
 - The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
 - Doing means someone is on it now (task 2436): after each good GitHub read, a doing task untouched for 3 days, with
   no open PR named in its body or notes, no merge hold and no linked session at work, goes back to todo with a
-  `↩️` note (`release`). A job's own task (`auto`) and one due later stay. The `claude` tag comes off (the note says so) and
-  the router never puts it back, so the task agent starts nothing by itself; the log line lists every moved task with its
+  `↩️` note (`release`). A job's own task (`auto`) and one due later stay. The `claude` tag comes off (the note says so),
+  so the task agent starts nothing by itself; the log line lists every moved task with its
   old tags, the way back for a whole move. Hand to agent or a
   session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
@@ -667,24 +667,23 @@ written on its line. **Pages**, the second view, shows which page leads to which
 
 ## Journeys: http://beacon/journey
 
-What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (workers busy, waits
+What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (agents at work, waits
 for you, finished), **Now** (every running task and the tasks whose question waits for him), one task's journey as three
 lanes (you, an AI, code) that play step by step with real times and whose minutes they were, the last finished ones, and the
 limits, folded. It opens on the task an agent works on now, else the one that waits on him, else the last finished (`open` in
 `GET /api/journey`), and stays on it for the visit. `/journey#<id>` opens any task; "Replay its journey" on the task leads there.
 
-- **Steps** (`hub/journey.py`): read from the task's notes (router, pickup, hand-off, the gate's no, a stopped run, the
+- **Steps** (`hub/journey.py`): read from the task's notes (pickup, hand-off, the gate's no, a stopped run, the
   closing note), its questions, the run's session (minutes, actions) and its pull request on GitHub (checks, size, merge;
   read behind the page, kept for good once merged). Nothing is stored and no model is called. A note worded in a new way by
   `client/task-agent` or `client/tasks` needs its line in `read_note` / `agent_step`, or it is left out.
 - **Minutes**: from the last ask to the end; an ask that follows a wait of over 12 hours starts the clock anew. A gap of
   over 45 minutes is a step of its own: it waits for him, or nobody works on it.
-- **Limits used**: a worker's run shows which run it was since his last word (3 at most, most tasks are his after one
-  failure), its minutes and its cost at list prices, each against the limit in `client/task-agent` and
-  `client/agentrun.py`. A limit that can't be read is left out.
+- **Limits used**: a run shows its minutes and its cost at list prices, each against the limit in
+  `client/task-agent` and `client/agentrun.py`. A limit that can't be read is left out.
 - **Labs**: the finished ones are the source `agent_journeys`.
 - **Limits** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
-  worker units; the breaker's state is the one the merge gate's box reported.
+  agent's units; the breaker's state is the one the merge gate's box reported.
 - **Hide names**: the eye button covers the name, quotes, notes and change links of every task ("Task 123"), the open one
   too. The device remembers it (`journey.hideNames` in localStorage), and the page reads it before it draws anything. The API
   itself returns the names, like `/api/tasks`.
@@ -862,8 +861,7 @@ that reaches the port could write one. The gate hook's `POST /api/gate/log` also
 (`tasks add "Title" -b "runbook"`, `tasks ls --claude`, `tasks done 12 -m "what happened"`,
 `tasks --help`). Run inside a Claude Code session, `tasks add` links the task to that session
 (`CLAUDE_CODE_SESSION_ID`), and the project defaults to the repo it runs in. A task for the
-session's own work is filed with `--doing`, in the same request, so the router never hands it
-out. A hub restart or a tailnet blip is waited out (three retries over about 12 s; a write is
+session's own work is filed with `--doing`, in the same request, so nobody reads it as waiting. A hub restart or a tailnet blip is waited out (three retries over about 12 s; a write is
 sent again only when the hub never got it), and a hub that stays down is a one-line exit. When every task a
 waiting session filed (linked within 30 minutes of its last reply) is closed, `/api/live` reports
 that session `done`: he did what it asked, wherever he did it. `GET /api/tasks/auth` answers 200
@@ -871,29 +869,56 @@ for a good token (the vault's probe for `TASKS_TOKEN`).
 
 **How he uses it: Decisions and phone pushes, not this page** (from 2026-10-07 to 2026-12-13 through Telegram and
 its Hermes bot, now retired). Most tasks are filed by Claude
-sessions. Each new one is **routed** by the task agent once it is 5 minutes old (time for the
-session that filed it to mark it `doing` if it is its own work): a cheap tool-less
-model call (Sonnet, effort low, his setup not loaded) reads the task, its notes and what he typed
-in the session that filed it, and decides `agent` (it gets the `claude` tag and is worked), his
-(a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, a card on Decisions). Tasks filed before
-2026-10-07 22:00 (the ClickUp backlog) are never routed. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
+sessions. **Only a task with the `claude` tag reaches the agent** (his call 2026-12-13; a model used to sort every new
+task): Hand to agent, `tasks handoff` or his answer on a card puts it on. A task without it stays on his list, costs no
+model call and gets no note. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
 medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
 default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
 as one short line in his Beacon inbox (the `notify` command; a phone push), starting with the task and saying what an
 answer does (the agent's words are capped at 200 characters; the rest stays on the task). He answers its card on
 Decisions; answer-dispatcher runs `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
 closes the task (it stays open while another PR its note names is), `drop` drops it and closes the PR,
-`mine` keeps it his (the router leaves it alone), anything else is noted as his answer or change request and hands the task back to the agent (which continues on its
+`mine` keeps it his (the tag comes off), anything else is noted as his answer or change request and hands the task back to the agent (which continues on its
 open PR's branch). Merging or closing the PR on GitHub instead works too (see the PR check
-below). At most 15 agent runs in 24 hours (a log in `~/.local/state/task-agent`).
+below). At most 30 agent runs in 24 hours (a log in `~/.local/state/task-agent`).
 
-**The task agent** ([client/task-agent](../client/task-agent)) works what is handed over. A
-systemd timer on the home server runs it every minute, kept with the Claude
-login, live since 2026-10-07); systemd never starts a second run while one is going, and a lock
-in `~/.local/state/task-agent` keeps a run by hand (`--id`) from overlapping it, so it is one
-task at a time. Claude Code's auto mode refuses to install an unattended agent, so changes to that
-timer are made from a session in Ask mode. Each run
-takes the most urgent open `todo` task tagged `claude` (not `parked`, nor one whose body says `Not before YYYY-MM-DD` or `Not before YYYY-MM-DDTHH:MM`, local time, until then), marks it `doing`, links the
+**The task agent** ([client/task-agent](../client/task-agent)) works what is handed over. A systemd timer on the home
+server, kept with the Claude login, starts `task-agent launch` every minute (live since 2026-10-07, one launcher since
+2027-01). The launcher does the chores, then starts **each ready task in a run of its own**, a transient systemd unit
+`task-agent-run-<task>`, for as long as the box has memory for one more: there is no fixed number of workers (his "i dont
+want any cap like this", 2026-12-13).
+- **How many at once**: free memory (the kernel's `MemAvailable` plus the ZFS cache above its floor), less what the live
+  runs may still grow into, less `TASK_AGENT_RESERVE_MB` (1536) for the box. A run sets aside what runs on its product
+  really took: the 90th percentile of their last 30 peaks (`peaks.jsonl` in the state folder) and a quarter more, or
+  `TASK_AGENT_RUN_MB` (2048) until five are known. Nothing starts while anything waited for memory in over 10 % of the last
+  10 seconds, or while memory or systemd can't be read. The first task that does not fit holds the ones behind it, so a big
+  one is never starved.
+- **One at a time**: a task (`places/<task>.lock`) and a `TASK_AGENT_SERIAL` product (one Studio PC, one shared folder;
+  `places/project-<name>.lock`) have one run. The lock goes with the process, so a killed run never reads as a live one.
+- **What holds it**: the pause, the kill switch, the breaker, the plan's limit and the day's caps hold the launcher, and each
+  run asks again right before it starts.
+- **Only open PRs** (`TASK_AGENT_FINISH_ONLY=1` in the unit, until the pile is finished, task 2828): only a task whose own PR
+  is open starts, by the hub (`own_pr` in `/api/loose`: the PR names the task, or a `👉 PR` or `tasks ready` note names the
+  PR), and a move he tapped. The rest keep their tag and wait; Factory and Journeys count them as held, not stuck. GitHub
+  unread: nothing starts. The switch shows on the Jobs tab.
+- **The day's money**: a run's cost is known only when it ends, so each sets its whole ceiling (`TASK_AGENT_RUN_USD`, 40)
+  aside when it claims its task (`reserved.json`), and another starts only while spent, set aside and its own ceiling stay
+  within `TASK_AGENT_DAILY_USD`: with 100 a day and 40 a run, two at once, and none once more than 60 is gone. A launched
+  run that has not claimed yet counts too, in the money and in the day's runs. A checker or the fixer's retry asks again
+  before it starts. A killed run's cost is unknown, so its whole share counts for the rest of that day. Started by hand
+  (`--id`) a run always may. The tapped-moves instance goes one at a time and only looks at what is spent.
+- **A failed run** is tried again by itself after 5 minutes, then after 20; the third in a row goes back to him, with one
+  message. His word on the task, or handing it over again, starts the count anew. A run that crashes before it claims its
+  task leaves nothing on it, so the launcher remembers its starts (`starts-<task>`) and treats them the same. A repo with
+  its own checker counts its attempts itself, and a move he tapped comes back at the first failure.
+- `task-agent launch --dry-run` says what it would start now and what holds the rest, and changes nothing. A lock in the
+  state folder keeps a run by hand (`--id`) and the tapped-moves instance from doubling each other; neither stalls the
+  launcher, which has its own. A run that could not start, or crashed, alarms as any failed unit does.
+- A unit that still has `TASK_AGENT_SHARD=i/n` (the twelve fixed workers, 2026-11-28 to 2027-01) does nothing, except i = 0,
+  which works one task at a time: the code may land before the units do.
+
+Claude Code's auto mode refuses to install an unattended agent, so changes to that timer are made from a session in Ask
+mode. The launcher takes the most urgent open `todo` tasks tagged `claude` first (not `parked`, nor one whose body says `Not before YYYY-MM-DD` or `Not before YYYY-MM-DDTHH:MM`, local time, until then). A run marks it `doing`, links the
 session id it is about to run under and notes the pickup, then runs headless Claude Code
 (`claude -p --permission-mode auto`, 80 minutes at most) with the senior-engineer steps in its brief in a fresh git
 worktree of the task's repo under `~/agent-work` (cloned into `~/projects` first if
@@ -902,11 +927,11 @@ at an open PR noted on the task (`👉 PR <url>`, left `doing`), work with no co
 closed, and a question for him is a `⏳ Needs you:` note. Afterwards it sends one line to his inbox
 (`notify`): the run's structured `phone` answer (`--json-schema`), never the last line
 of its reply, which his setup fills with a `⏳ Needs you:` block. A task with a `⏳` question, or whose run ended with no outcome on it (no PR, no
-question, not closed), goes back to `todo` without the tag, so it is never retried blind: he answers in a note and hands it over
-again. A run that breaks off (the hub gone mid-run, a bug) gives its task back the same way.
+question, not closed), goes back to `todo`: a question without the tag, for his answer; a failed run or one that broke off
+(the hub gone mid-run, a bug) with the tag, for its next try, and without it after the third ("A failed run" above).
 
 Loose ends, every run, quietly (a task note, no push):
-- **Dead runs**: a `doing` task whose last note is this box's pickup, while no run holds the
+- **Dead runs**: a `doing` task whose last note is this box's pickup, while no run holds its
   lock, was left by a run that died (a reboot, a kill). The first time within a day it goes back
   in the queue; otherwise back to him without the tag. While another task-agent instance of the box
   (task-agent-moves) holds its run lock, nothing is swept: the pickups look the same, and before
@@ -917,27 +942,23 @@ Loose ends, every run, quietly (a task note, no push):
 - **Stalled runs**: a run whose session transcript (or a subagent's) hasn't changed for 15 minutes of
   working time (`TASK_AGENT_STALL`, seconds; the usage brake's holds don't count) is killed and noted as
   stalled, instead of waiting out the 80-minute limit. No transcript yet never counts as stalled.
-- **Never two on one task**: the router leaves a task alone while a session linked to it is mid-turn (an hour at most)
-  or a question about it waits for him, and a worker reads the task once more right before it claims it (two tasks
-  were built twice at once on 2026-12-15). It never asks him why a PR was closed: agents close them.
-- **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and no worker starts or routes
-  anything before the reset the limit's message names, in the zone it names (`limit-until` in the first worker's state
-  folder). A task that meets it three times since his last word is his.
-- **Trying again**: a failed run of a task the router handed out goes straight back to him. A task filed with the `claude`
-  tag gets one more run, if the router says so after 5 minutes (`AGAIN`). A run killed mid-way (a reboot) goes back in the
-  queue once. So a task gets 1 to 3 failed runs, never more, until he writes on it. A router without an answer is asked again
-  after 5 and 20 minutes; after three it is his.
+- **Never two on one task**: a run reads the task once more right before it claims it, and the claim itself is one write
+  on the hub (two tasks were built twice at once on 2026-12-15).
+- **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and nothing starts before the
+  reset the limit's message names, in the zone it names (`limit-until` in the state folder). A task that meets it three times since his last word is his.
+- **Trying again**: a failed run as in "A failed run" above. A run killed mid-way (a reboot) goes back in the queue once, and
+  one that could not start (its machine busy) at most 4 times a day.
 - **PR check** (every 10 minutes, `gh`): a `doing` task whose newest note names a PR, with none of
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without
   the tag, with the words said on it. A PR closed as "combined into #N" keeps its task waiting for #N instead. A task
   with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
-- Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
+- Each housekeeping step (page answers, PR check, sweep) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
-- **Goes on where it stopped**: each run writes its chat, folder and branch to `places/<task>.json` in the first
-  worker's state folder. The next run on that task (after a time limit, a stall, a reboot, or his answer) resumes the
+- **Goes on where it stopped**: each run writes its chat, folder and branch to `places/<task>.json` in the state
+  folder. The next run on that task (after a time limit, a stall, a reboot, or his answer) resumes the
   same chat in the same worktree, unsaved work included. Past 600k tokens, or when the chat can't be resumed, a new chat
   starts in that worktree and is told so. A repo with its own run setup still starts each attempt clean.
-  One worker at a time per task (`places/<task>.lock`). A chat he has open is left alone: the run is a new one, told which
+  A chat he has open is left alone: the run is a new one, told which
   folders hold unsaved work. A merged branch: the same chat goes on from the default branch.
 - **Too early**: a run that must wait calls `tasks handoff ID "<next step>" --at <time>` on its own task (or leaves a
   `Not before` in the body). The task keeps its `claude` tag, a `⏰ Set for later` note says when, and the queue starts it
@@ -947,13 +968,13 @@ Loose ends, every run, quietly (a task note, no push):
   held safe ones (2026-12-22: token counts and lists of field names read as keys).
 - **Without `~/.claude`** the repo's own `.claude/settings.json` still refuses merges and what can't be undone; in a
   cloud session `.claude/hooks/on-stop.sh` also runs the fast check at a turn's end, at most three times per change.
-- **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
+- **Pause**: `task-agent pause` stops everything it does on its own (no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
   reboots and deploys. Not paused today (it was 2026-11-01 to early December, his call).
 - **Scoped mode** (`TASK_AGENT_ONLY=project:tag`, set in the since 2026-11-21, task
   1744): only `claude` tasks of that project with that tag are worked (today `clean-the-snow:discord`,
-  the bugs the Discord watcher files); no routing, no page answers, no PR check, and the pause above
+  the bugs the Discord watcher files); no page answers, no PR check, and the pause above
   doesn't apply. Stop it with the timer.
 - **A repo's own run**: `.claude/agent/task-agent.json` in the repo (clean-the-snow has one) gives a
   `preflight` command run before the claim (fails = the task stays queued, retried after
@@ -978,8 +999,8 @@ Loose ends, every run, quietly (a task note, no push):
   `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
   his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
-  of 30 runs in 24 h and $100 a day at API prices for all workers together (past either no new
-  run starts, the ones going finish; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  of 30 runs in 24 h and $100 a day at API prices for all runs together (a run's whole
+  ceiling is set aside while it goes; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
   a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
   runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
@@ -1053,17 +1074,17 @@ Loose ends, every run, quietly (a task note, no push):
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
   lessons and the last 10 runs (whole lines, at most 2 + 1 KB) between markers, as agents' notes, not instructions. task-agent writes
   both after the run, never the agent: a jailed run writes only its worktree, and a repo file would need a PR.
-- **Unscoped again** (2026-11-28): with no `TASK_AGENT_ONLY` every `claude` task is worked, one at a time. A product
+- **Unscoped again** (2026-11-28): with no `TASK_AGENT_ONLY` every `claude` task is worked. A product
   whose preflight just failed (its machine off) steps aside for `TASK_AGENT_PREFLIGHT_WAIT` (15 min) so the queue goes
   on; answer-dispatcher treats every task the agent picked up as its own (`task-agent reply`); the default prompt says
   his commit-to-main and self-merge rules don't apply to an unattended run.
 - **Nothing sent in his name** (2026-11-28): every run `agentrun.flags` starts gets `--disallowedTools` with
   `agentrun.NO_SENDING` (Gmail send/reply/forward, Calendar invites, mail CLIs, `gh issue comment/create`); drafts stay.
-- **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
-  unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
-  worker 0 routes, does the chores and stops leftover jails. `TASK_AGENT_CONTROL` points every worker at one folder
-  for `pause`, `stop` and the breaker's streak; each pickup names its worker, which sweeps its own dead ones.
-- **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
+- **Settings a run gets**: the launcher passes its own `TASK_AGENT_*` on, with `TASK_AGENT_SLOT=1` and its unit's name,
+  and no token (a unit's settings are readable on the box). `TASK_AGENT_CONTROL` points another instance at this one's
+  folder for `pause`, `stop` and the breaker's streak; each pickup names its unit, so a sweep knows whose it is.
+- **Tags:** an agent never starts an `auto` task (an agent proposed it) until he adds `claude`; `needs-spec` waits like
+  `parked`.
 
 The list API carries each task's
 `sessions` (ids) and `last_note`, which is what Now reads.
@@ -1138,7 +1159,7 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   that, they become the draft for the next try. Every agent hears the same lines, whatever way the answer
   reaches it (`draft_said` in `client/tasks`: a live chat, a resumed session, a fresh run). A draft card always blocks,
   no standing rule answers it, and it needs no `--see` or `--step` for the sending: the agent sends after his tap.
-- **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
+- **Every other question lands here too.** A task agent `⏳` note on a task becomes a
   question (kind `task`), in place of the open card it asks again: the same words, whoever asked; the same author's
   earlier note card; or a card that author filed with `tasks ask` in the 2 minutes before, which the note only rewords
   (`reworded`: no other word on both sides, number or "not"); every other open card stays. His
@@ -1711,7 +1732,7 @@ decision rewording, 👎 lessons) from their modules and the hub's env. The nigh
 installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from
 its script in the setup repo (the one with the workflow registry, or settings `paths.iphone_watch`). `/api/machines`
 carries them as `limits`. The task agent's caps are the ones its units set (`apps/task-agent/*.service` in the setup repo,
-`TASK_AGENT_MAX_RUNS`, `TASK_AGENT_DAILY_USD`, `TASK_AGENT_WEEK_PCT`), else the code's; a cap lifted there reads "No daily
+`TASK_AGENT_MAX_RUNS`, `TASK_AGENT_DAILY_USD`, `TASK_AGENT_WEEK_PCT`), else the code's, beside how many runs fit in memory at once; a cap lifted there reads "No daily
 limit on runs or work", and with no units to read the card says the machine's own caps are not known. The tapped-moves instance has its
 own line (its unit's runs, and 25 USD of work a day in code). `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's

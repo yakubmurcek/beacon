@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT
 
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
+import guards
 import limits
+import safety
 from settings import TIMEZONE
 
 
@@ -73,7 +75,29 @@ class Limits(unittest.TestCase):
         self.assertIn('At most 12 runs in 24 h · stops for the day past 100 USD', got['agent-cap']['rule'])
         self.assertIn('90 % of the week', got['agent-cap']['rule'])
         self.assertNotIn('agent-moves', got)
+        self.assertIn("as many at once as fit in the day's money (each sets aside the 40 USD it may spend)",
+                      got['agent-cap']['rule'])
+        self.assertIn('in free memory: each sets aside what runs on its product took '
+                      '(2.0 GB until known), 1.5 GB always stays free', got['agent-cap']['rule'])
+        self.assertIn('the 15 USD', self.agent_lines(task_agent={'RUN_USD': 15})['agent-cap']['rule'])
+        self.assertIn('3.0 GB until known', self.agent_lines(task_agent={'RUN_MB': 3072})['agent-cap']['rule'])
         self.assertIn('No limit on runs', self.agent_lines(task_agent={'MAX_RUNS': 100000})['agent-cap']['rule'])
+
+    def test_finish_only_shows_on_the_agents_line(self):
+        self.assertIn('Only finishes open PRs', self.agent_lines(task_agent={'FINISH_ONLY': 1})['agent-cap']['rule'])
+        self.assertNotIn('Only finishes', self.agent_lines(task_agent={'MAX_RUNS': 12})['agent-cap']['rule'])
+
+    def test_the_tries_of_a_failed_run_are_read_from_the_agents_file(self):
+        text = limits.source_text(limits.TASK_AGENT)
+        self.assertEqual(limits.tries(text), [5, 20])
+        other = text.replace('AGAIN = (5 * 60, 20 * 60)', 'AGAIN = (60, 10 * 60, 30 * 60)')
+        with mock.patch.object(limits, 'source_text', return_value=other):
+            self.assertEqual(guards.tries_words(), '4 tries, then it is yours')
+            self.assertIn('Failed: again after 1, 10 and 30 min, the 4th is yours', safety.tasks_again(None))
+        with mock.patch.object(limits, 'source_text', return_value=text.replace('(5 * 60, 20 * 60)', '(5 * 60,)')):
+            self.assertIn('Failed: again after 5 min, the 2nd is yours', safety.tasks_again(None))
+        self.assertEqual([safety.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111)],
+                         ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '103rd', '111th'])
 
     def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):
         self.assertIn('Its caps are not known here · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])
