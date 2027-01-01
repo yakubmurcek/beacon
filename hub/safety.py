@@ -41,6 +41,7 @@ class Job:
     name: str
     setup: str  # the owner's setup repo on this box, '' without one
     store: Any  # the hub's database (hub/store.py)
+    loose: Any = None  # the open PRs (hub/loose.py)
 
     def env(self, app: str) -> dict[str, str]:
         """What this job's unit sets for it."""
@@ -127,10 +128,15 @@ def tasks_queue(job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
     proof(text, "WAITS = ('parked', 'needs-spec')", "and not cli.not_yet(t.get('body'))]", 'return work(ready[0]')
     with job.store.connect() as con:
-        rows = con.execute("SELECT body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
+        rows = con.execute("SELECT id, body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
                            "AND tags NOT LIKE '%\"parked\"%' AND tags NOT LIKE '%\"needs-spec\"%'").fetchall()
-    held = for_later([r[0] or '' for r in rows])
-    return waiting(len(rows) - held) + (f', {held} for later' if held else '') + ', one run each'
+    now = [{'id': r[0], 'body': r[1]} for r in rows if not for_later([r[1] or ''])]
+    held = limits.held_tasks(now, job.loose.own_pr() if job.loose else None)
+    if held is None:
+        raise ValueError('GitHub is unread, so which tasks are held is not known')
+    later = len(rows) - len(now)
+    return (waiting(len(now) - len(held)) + (f', {later} for later' if later else '')
+            + (f', {len(held)} held until the open PRs are finished' if held else '') + ', one run each')
 
 
 def tasks_once(_job: Job) -> str:
@@ -145,7 +151,7 @@ def ordinal(n: int) -> str:
 
 def tasks_again(_job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
-    proof(text, 'again = (died == 0', "    tags = [t for t in now['tags'] if t != TAG]\n",
+    proof(text, 'again = (died == 0', "{'status': 'todo', 'tags': [t for t in now['tags'] if t != TAG]}",
           'if len(seen.get(str(tid), [])) >= RETRIES_A_DAY:')
     pauses = limits.tries(text)
     last = len(pauses) + 1
@@ -254,9 +260,9 @@ RULES: dict[str, dict[str, Rule | None]] = {
 }
 
 
-def view(name: str, setup: str, store: Any) -> list[dict[str, str]]:
+def view(name: str, setup: str, store: Any, loose: Any = None) -> list[dict[str, str]]:
     """A job's rules as they are now; [] for a job nobody has read the rules of yet."""
-    job, out = Job(name, setup, store), list[dict[str, str]]()
+    job, out = Job(name, setup, store, loose), list[dict[str, str]]()
     for kind, rule in RULES.get('task-agent' if WORKER.match(name) else name, {}).items():
         if rule is None:
             out.append({'kind': kind, 'text': 'Not there yet', 'state': 'none'})

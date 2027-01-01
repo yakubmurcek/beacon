@@ -98,7 +98,7 @@ function atWorkCard() {
     h('span', { class: 'jr-row' }, h('b', {}, num(now.length)), h('span', { class: 'muted jr-unit' }, now.length === 1 ? 'run' : 'runs'),
       h('span', { class: 'jr-cells', 'aria-hidden': 'true' }, now.map(() => h('i', { class: 'on' })))),
     h('span', { class: 'jr-sub' }, now.length ? `${label(now.at(-1))}${now.length > 1 ? `, +${now.length - 1} more` : ''}`
-      : board.queue ? `${num(board.queue)} next in line` : board.held ? `${num(board.held)} held: open PRs first` : 'Nothing waits'));
+      : board.queue === null ? 'Open PRs not read yet' : board.queue ? `${num(board.queue)} next in line` : board.held ? `${num(board.held)} held: open PRs first` : 'Nothing waits'));
 }
 
 function waitingCard() {

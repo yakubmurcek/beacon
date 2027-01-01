@@ -30,7 +30,6 @@ import guards
 import limits
 import safety
 from featuremap import units_dir
-from loose import held_tasks
 from settings import OWNER_ID, OWNER_NAME, TIMEZONE
 from tasks import IDEA_TAG, PICKUP
 
@@ -336,14 +335,15 @@ class Journey:
                     break
         return sorted(out, key=lambda r: r['since'])
 
-    def queued(self) -> tuple[int, int]:
+    def queued(self) -> tuple[int | None, int | None]:
         """Tasks handed to the agent: those a run may take now (not the ones for a later day or minute), and those held on
-        purpose until the open PRs are finished (hub/loose.py `held_tasks`)."""
+        purpose until the open PRs are finished (`limits.held_tasks`). Both None: GitHub is unread,
+        so nobody knows which are which."""
         waits = {'parked', 'needs-spec'}
         rows = [t for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
                 if 'claude' in t['tags'] and not waits & set(t['tags']) and not safety.for_later([str(t['body'] or '')])]
-        held = held_tasks(rows, self.loose.own_pr() if self.loose else [])
-        return len(rows) - len(held), len(held)
+        held = limits.held_tasks(rows, self.loose.own_pr() if self.loose else None)
+        return (None, None) if held is None else (len(rows) - len(held), len(held))
 
     def days(self, now: float) -> list[Obj]:
         """Agent tasks finished on each of the last 30 local days, today last."""

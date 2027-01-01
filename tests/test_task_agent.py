@@ -410,6 +410,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('shortly', out.getvalue())
         self.assertIn(t['id'], [x['id'] for x in self.agent.queue()])
 
+    def test_handing_back_what_is_no_failure_counts_no_failure(self):
+        tid = self.hand('Check the night run', 'later')['id']
+        self.fails(tid, 50)
+        task = self.tasks.get(tid)
+        for _ in range(self.agent.LATER_TRIES):
+            self.tasks.comment(tid, f'{self.agent.LATER}: it goes on after 2999-01-02.', 'task-agent')
+        run = {'after': self.tasks.get(tid), 'out': {}, 'err': '', 'left': '', 'said': [], 'sid': 'x'}
+        self.agent.put_off(task, run, time.time(), 'x')
+        said = self.tasks.get(tid)['comments'][-1]['text']
+        self.assertIn('put the task off 6 times in a row', said)
+        self.assertNotIn('failed runs', said)
+        self.agent.give_back(task, 'stopped after 80 min')  # back with him: the count starts anew
+        self.assertNotIn('failed runs', self.tasks.get(tid)['comments'][-1]['text'])
+
     def test_a_lost_claim_of_a_chat_that_goes_on_is_found(self):
         full = {'sessions': [{'session_id': 'Claude Code:abcdefgh-1'}],
                 'comments': [{'author': 'task-agent', 'at': 100,
@@ -903,7 +917,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn(f'tried again by itself after {first} minutes, then after {then}', docs)
         self.assertIn(f'tried again after {first} minutes, then after {then}', words)
         with open(os.path.join(ROOT, 'web', 'factory.json'), encoding='utf-8') as f:
-            self.assertIn(f'tried again after {first} minutes, then after {then}', f.read())
+            self.assertNotRegex(json.load(f)['parts']['workers']['breaks'][0], r'\d|twice|second|third')  # typed, so no numbers
         for old in ('retried blind', 'a failed run goes straight back'):
             self.assertNotIn(old, docs + words)
 

@@ -167,7 +167,7 @@ class LooseTest(unittest.TestCase):
         self.assertEqual(lo.view()['own_pr'], [ids[0], ids[1], ids[4]])
         gh.fail, lo.read_at = True, 0
         lo.refresh()
-        self.assertEqual(lo.view()['own_pr'], [])  # an old list says nothing about now
+        self.assertIsNone(lo.view()['own_pr'])  # an old list says nothing about now
 
     def test_a_merge_with_another_pr_still_open_never_says_done(self):
         tid, url, lo, gh = self.held_task()

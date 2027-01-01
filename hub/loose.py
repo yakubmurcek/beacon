@@ -40,7 +40,6 @@ from datetime import datetime
 from typing import Any, TypedDict
 from zoneinfo import ZoneInfo
 
-import limits
 from safety import for_later
 from settings import OWNER, PROJECT_NAMES, TIMEZONE, runs_tests, whose_repo
 from tasks import HOLD_TAG
@@ -86,7 +85,6 @@ TASK_IN_BRANCH = re.compile(r'(?:^|/)task-(\d{3,6})\b')
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
 # A note that hands a PR in: the agent's own, or a session's `tasks ready`. A PR only mentioned is another task's.
 OWN_PR = re.compile(r'(?:👉 PR|Ready for the merge gate:) (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)')
-MOVE = re.compile(r'^Beacon move: \S+$', re.M)  # a move he tapped (client/task-agent TAPPED)
 RED = ('FAILURE', 'ERROR')
 WAIT_NOTE = '🔒 Waiting for merge: '  # never ⏳: a ⏳ note is a question for him (questions.task_note)
 
@@ -192,14 +190,6 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float, run: Ru
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
 
 
-def held_tasks(rows: list[Any], own_pr: list[int]) -> set[int]:
-    """Of these tasks handed to the agent, the ones it leaves on purpose while it only finishes open PRs: no PR of their
-    own is open, and he did not tap them. None while that switch is off."""
-    if not limits.finish_only():
-        return set()
-    return {int(r['id']) for r in rows if int(r['id']) not in own_pr and not MOVE.search(str(r['body'] or ''))}
-
-
 def still_ahead(due: str, now: float) -> bool:
     """A due date (YYYY-MM-DD, or with THH:MM) that has not come yet, in his time zone."""
     return due > datetime.fromtimestamp(now, ZoneInfo(TIMEZONE)).strftime('%Y-%m-%dT%H:%M')[:len(due)]
@@ -242,11 +232,11 @@ class Loose:
                 out.setdefault(url, set()).add(int(r['id']))
         return out
 
-    def own_pr(self) -> list[int]:
-        """The tasks whose own PR is open: its body or branch names the task, or a note on the task hands it in. None
-        while GitHub is unread: an old list must not start an agent."""
+    def own_pr(self) -> list[int] | None:
+        """The tasks whose own PR is open: its body or branch names the task, or a note on the task hands it in. None =
+        GitHub is unread: an old list must not start an agent, nor say which tasks are held."""
         if self.prs is None or self.error:
-            return []
+            return None
         is_open = {p['url'] for p in self.prs}
         own = {tid for p in self.prs for tid in p['marked']}
         with self.store.connect() as con:

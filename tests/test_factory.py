@@ -267,6 +267,10 @@ class FactoryTest(unittest.TestCase):
             self.assertEqual('2 waiting for a run, 2 held until the open PRs are finished', part['now'])
             loose.own_pr = ids[:1]  # this one may start, and nobody takes it
             self.assertEqual('bad', self.parts(loose=loose)['queue']['lamp'])
+            loose.own_pr = None  # GitHub not read: nobody knows which are held
+            self.assertEqual('unknown', self.parts(loose=loose)['queue']['lamp'])
+            self.at("UPDATE tasks SET status = 'done'")
+            self.assertEqual('ok', self.parts(loose=loose)['queue']['lamp'], 'nothing waits, so nothing to know')
 
     def test_a_risky_step_check_that_only_watches_is_red(self):
         self.assertEqual('unknown', self.parts()['risky']['lamp'])

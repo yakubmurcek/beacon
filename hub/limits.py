@@ -244,6 +244,19 @@ def finish_only() -> bool:
     return any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
 
 
+MOVE = re.compile(r'^Beacon move: \S+$', re.M)  # a move he tapped (client/task-agent TAPPED)
+
+
+def held_tasks(rows: list[Any], own_pr: list[int] | None) -> set[int] | None:
+    """Of these tasks handed to the agent (id, body), the ones it leaves on purpose while it only finishes open PRs: no PR of
+    their own is open (`own_pr`, hub/loose.py), and he did not tap them. Nobody while that switch is off; None = not known,
+    GitHub is unread."""
+    asked = {int(r['id']) for r in rows if not MOVE.search(str(r['body'] or ''))} if finish_only() else set[int]()
+    if asked and own_pr is None:
+        return None
+    return asked - set(own_pr or [])
+
+
 def worker_caps(text: str) -> str:
     """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
     defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the

@@ -31,7 +31,7 @@ import guards
 import limits
 from featuremap import REPORTED, unit_env
 from journey import AGENT, ROUTER, RUN_NOTE, short_id
-from loose import STALL_HOURS, held_tasks
+from loose import STALL_HOURS
 from settings import CONFIG, TIMEZONE
 from tasks import PICKUP
 
@@ -348,7 +348,9 @@ class Reads:
         with self.f.store.connect() as con:
             rows = con.execute(QUEUED).fetchall()
         rows = [r for r in rows if not not_yet(str(r['body'] or ''), self.now)]
-        held = held_tasks(rows, (self.loose or {}).get('own_pr') or [])
+        held = limits.held_tasks(rows, (self.loose or {}).get('own_pr'))
+        if held is None:
+            return lamp('unknown', 'GitHub not read, so which tasks are held is not known')
         since = [float(r['updated_at']) for r in rows if int(r['id']) not in held]
         n, old = len(since), sum(at < self.now - NOT_PICKED for at in since)
         if old and self.running is None:
