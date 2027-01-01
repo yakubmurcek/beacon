@@ -3272,7 +3272,7 @@ def default_repos(env):
     for n in nodes:
         slug, base = n['nameWithOwner'], (n.get('defaultBranchRef') or {}).get('name')
         told = all(k in n for k in ('agent', 'claude'))  # an answer that leaves the files out says nothing about them
-        if (told and not n['agent'] and not n['claude'] and base and slug.split('/')[0].lower() == GITHUB.lower()
+        if (told and not n['agent'] and not n['claude'] and base and slug.split('/')[0].lower() == str(GITHUB).lower()
                 and settings.whose_repo(slug) == 'own'):
             out[slug] = default_rules(slug, base)
     return out
