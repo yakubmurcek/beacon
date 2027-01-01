@@ -631,7 +631,8 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.github/workflows` and either `.agent/automerge.json` or a place
   in the settings' `agent.merge_default.own` and a job that runs its tests on the PR's head (the gate's built-in rule,
-  `settings.runs_tests`), else `none`, also when GitHub did not say.
+  `settings.runs_tests`), else `none`. That job is asked of GitHub once a head (again only while its run goes), at most 20
+  heads a refresh; until then, or when GitHub did not say, the PR is `unread`, "not read yet" on the pages.
 - A PR's task: `/#/task/N` or `Task #N` in its body, `task-N` in its branch, or a task note that links its URL.
 - **Done means merged**: `Tasks.update` asks `Loose.held(task)`; a task whose PR is still open stays doing with tag
   `awaiting-merge` and a note. The next read closes it once GitHub shows the PR merged, or puts it back on his list

@@ -229,7 +229,7 @@ function knobs(live) {
       k('Worker model', live.model.pinned || 'Not pinned', live.model.pinned ? 'set in the code' : 'runs on Claude Code\'s default for the box', live.model.pinned ? '' : 'warn'),
       k('Router model', cap(live.router.model || '?'), `${live.router.per_run || '?'} tasks a run, every ${live.router.every}`),
       k('Gives up after', c.timeout_min ? `${c.timeout_min} min` : '?', 'then the task goes back with a note'),
-      k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} in repos where nothing can merge them` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
+      k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} that nothing can merge${live.prs.path_unread ? `, ${num(live.prs.path_unread)} not read yet` : ''}` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
     h('p', { class: 'map-note' }, 'Read live from the agent\'s code and its worker units. Changing a knob spends your weekly limit, so it comes as a decision card, not a slider.'));
 }
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -330,7 +330,7 @@ const LIVE = {
   router: (n, L) => ({ label: n.label, sub: `${cap(L.router.model || '?')} · every ${L.router.every}`, badge: null, kind: 'violet' }),
   queue: (n, L) => ({ label: n.label, sub: L.tasks.queue ? 'most urgent first' : 'empty right now', badge: L.tasks.queue, kind: L.tasks.queue ? '' : 'idle' }),
   workers: (_n, L) => ({ label: `${L.workers.count} workers`, sub: L.workers.machines.length ? `on ${L.workers.machines.join(', ')}` : 'no machine reports them', badge: L.workers.count, kind: L.workers.bad ? 'bad' : '' }),
-  gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
+  gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge${L.prs.path_unread ? ` · ${num(L.prs.path_unread)} not read yet` : ''}` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
   stuck: (n, L) => ({ label: n.label, sub: `untouched ${L.tasks.stuck_hours} h or more`, badge: L.tasks.stuck, kind: L.tasks.stuck ? 'bad' : 'idle' }),
 };
 function nodeText(f, n) {

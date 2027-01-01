@@ -49,7 +49,7 @@ class Jobs:
 class Loose:
     def __init__(self, error=None, **counts):
         self.error = error
-        self.counts = {'stalled': 0, 'unmerged': 0, 'red': 0, 'no_path': 0, **counts}
+        self.counts = {'stalled': 0, 'unmerged': 0, 'red': 0, 'no_path': 0, 'path_unread': 0, **counts}
 
     def view(self):
         return {'counts': self.counts, 'error': self.error}
@@ -244,6 +244,12 @@ class FactoryTest(unittest.TestCase):
                           ('gate', 'Stopped'), ('stuck', '4 agent tasks')):
             self.assertEqual('bad', parts[pid]['lamp'], pid)
             self.assertIn(says, parts[pid]['now'])
+
+    def test_prs_whose_way_in_is_not_read_yet_are_said_to_be(self):
+        part = self.parts(loose=Loose(unmerged=5, no_path=2, path_unread=3))['no-way']
+        self.assertEqual(('bad', '2 PRs nothing can merge, 3 not read yet'), (part['lamp'], part['now']))
+        part = self.parts(loose=Loose(unmerged=5, path_unread=3))['no-way']
+        self.assertEqual(('unknown', '3 not read yet'), (part['lamp'], part['now']))
 
     def test_a_queued_task_nobody_picks_up(self):
         tid = self.task(tags=['claude'])

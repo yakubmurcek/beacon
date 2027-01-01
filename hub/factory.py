@@ -427,9 +427,12 @@ class Reads:
         return lamp('you', f'{n or "None"} waiting for you', n)
 
     def p_no_way(self) -> Obj:
-        n = self.prs('no_path')
+        n, unread = self.prs('no_path'), self.prs('path_unread')
         if n is None:
             return lamp('unknown', 'GitHub has not answered yet')
+        if unread:
+            stuck = f'{count(n, "PR")} nothing can merge, ' if n else ''
+            return lamp('bad' if n else 'unknown', f'{stuck}{unread} not read yet', n)
         return lamp('bad', f'{count(n, "PR")} nothing can merge', n) if n else lamp('ok', 'Every open PR has a way in', 0)
 
     # ------------------------------------------------------------ decisions

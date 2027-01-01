@@ -617,6 +617,7 @@ class FeatureMap:
         prs: list[Obj] = list(getattr(self.loose, 'prs', None) or []) if self.loose else []
         read = bool(self.loose) and getattr(self.loose, 'prs', None) is not None
         return {'read': read, 'open': len(prs), 'no_path': sum(p.get('path') == 'none' for p in prs),
+                'path_unread': sum(p.get('path') == 'unread' for p in prs),
                 'red': sum(bool(p.get('red')) for p in prs)}
 
     def task_agent(self, jobs: dict[str, list[Obj]], now: float) -> Obj:
