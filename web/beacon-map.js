@@ -229,7 +229,7 @@ function knobs(live) {
       k('Worker model', live.model.pinned || 'Not pinned', live.model.pinned ? 'set in the code' : 'runs on Claude Code\'s default for the box', live.model.pinned ? '' : 'warn'),
       k('Router model', cap(live.router.model || '?'), `${live.router.per_run || '?'} tasks a run, every ${live.router.every}`),
       k('Gives up after', c.timeout_min ? `${c.timeout_min} min` : '?', 'then the task goes back with a note'),
-      k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} that nothing can merge${live.prs.path_unread ? `, ${num(live.prs.path_unread)} not read yet` : ''}` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
+      k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} in repos where nothing can merge them` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
     h('p', { class: 'map-note' }, 'Read live from the agent\'s code and its worker units. Changing a knob spends your weekly limit, so it comes as a decision card, not a slider.'));
 }
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
