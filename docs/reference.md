@@ -897,6 +897,9 @@ want any cap like this", 2026-12-13).
   `places/project-<name>.lock`) have one run. The lock goes with the process, so a killed run never reads as a live one.
 - **What holds it**: the pause, the kill switch, the breaker, the plan's limit and the day's caps hold the launcher, and each
   run asks again right before it starts.
+- **Only open PRs** (`TASK_AGENT_FINISH_ONLY=1` in the unit, until the pile is finished, task 2828): only a task whose own PR
+  is open starts, by the hub's list (`/api/loose`: the PR names the task, or a `👉 PR` or `tasks ready` note names the PR), and
+  a move he tapped. The rest keep their tag and wait. List unread: nothing starts. It shows on the Jobs tab.
 - **The day's money**: a run's cost is known only when it ends, so each sets its whole ceiling (`TASK_AGENT_RUN_USD`, 40)
   aside when it claims its task (`reserved.json`), and another starts only while spent, set aside and its own ceiling stay
   within `TASK_AGENT_DAILY_USD`: with 100 a day and 40 a run, two at once, and none once more than 60 is gone. A launched
@@ -942,8 +945,8 @@ Loose ends, every run, quietly (a task note, no push):
   on the hub (two tasks were built twice at once on 2026-12-15).
 - **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and nothing starts before the
   reset the limit's message names, in the zone it names (`limit-until` in the state folder). A task that meets it three times since his last word is his.
-- **Trying again**: a failed run goes straight back to him, and his word on the task starts the next one. Only a run killed
-  mid-way (a reboot) goes back in the queue, once, and one that could not start (its machine busy) at most 4 times a day.
+- **Trying again**: a failed run as in "A failed run" above. A run killed mid-way (a reboot) goes back in the queue once, and
+  one that could not start (its machine busy) at most 4 times a day.
 - **PR check** (every 10 minutes, `gh`): a `doing` task whose newest note names a PR, with none of
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without
   the tag, with the words said on it. A PR closed as "combined into #N" keeps its task waiting for #N instead. A task

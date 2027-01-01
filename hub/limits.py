@@ -19,6 +19,7 @@ function or constant not listed here (COVERS); a new one inside a listed functio
 """
 import ast
 import json
+import math
 import os
 import re
 import time
@@ -204,6 +205,14 @@ def agent_units() -> list[dict[str, str]]:
     return [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
 
 
+def tries(text: str) -> list[int]:
+    """The pauses, in minutes, before the task agent tries a failed run again (its `AGAIN`); one failure more is his."""
+    m = re.search(r'^AGAIN = \(([\d *,]+)\)$', text, re.M)
+    if not m or 'if failed > len(AGAIN)' not in text:
+        raise ValueError('the pauses after a failed run not found')
+    return [math.prod(int(n) for n in part.split('*')) // 60 for part in m.group(1).split(',') if part.strip()]
+
+
 def worker_caps(text: str) -> str:
     """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
     defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the
@@ -254,12 +263,14 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
     week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
+    finishing = any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
+    only = 'Only finishes open PRs, new tasks wait · ' if finishing else ''
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'{worker_caps(text)} · {at_once(text)} · a run that could not start is tried again '
+             'rule': f'{only}{worker_caps(text)} · {at_once(text)} · a run that could not start is tried again '
                      f'at most {retries} times in 24 h',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
                                       if week else ''), 'source': 'client/task-agent'}, *tapped_moves(text)]

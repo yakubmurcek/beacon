@@ -831,16 +831,89 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.agent.reservations(), {})
 
     def test_a_killed_runs_share_counts_for_the_rest_of_its_day(self):
-        """Its cost never reached the ledger. A live one still counts after midnight, a dead one of yesterday does not."""
+        """Its cost never reached the ledger. A live one still counts after midnight; a dead one of yesterday does not, also
+        while the next try of the same task goes."""
         self.ceiling(40)
-        self.agent.reserve(7)
-        self.agent.SHARE['key'] = ''
+        self.killed_run(7)
         self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD - 40)
         tomorrow = time.time() + 86400
         self.agent.NOW = lambda: tomorrow
         self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD)
-        self.held_by_another(7)
+        self.held_by_another(7)  # its next try
+        self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD)
+        self.agent.reserve(7)  # by this process, which lives
+        self.agent.SHARE['key'] = ''
+        self.agent.NOW = lambda: tomorrow + 86400
         self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD - 40)
+
+    def killed_run(self, tid):
+        """A real process that set its money aside and was killed."""
+        code = ('import importlib.machinery as m, importlib.util as u, sys, time\n'
+                'l = m.SourceFileLoader("a", sys.argv[1]); a = u.module_from_spec(u.spec_from_loader("a", l)); l.exec_module(a)\n'
+                'a.reserve(int(sys.argv[2])); print("held", flush=True); time.sleep(60)\n')
+        with subprocess.Popen([sys.executable, '-c', code, os.path.join(ROOT, 'client', 'task-agent'), str(tid)],
+                              env=dict(os.environ, TASK_AGENT_RUN_USD='40'), stdout=subprocess.PIPE, text=True) as p:
+            self.assertEqual(p.stdout.readline().strip(), 'held')
+            p.kill()
+
+    def test_the_next_try_of_a_killed_run_takes_a_place_before_it_claims(self):
+        self.ceiling(40)
+        self.killed_run(7)
+        self.assertEqual(self.agent.room({}), 1)
+        self.assertEqual(self.agent.room({'task-agent-run-7': (500, 'app')}), 0)  # the row is the dead one's
+
+    def test_a_run_that_starts_while_the_sweep_reads_keeps_its_claim(self):
+        tid = self.hand('Fix login', 'pr')['id']
+        self.tasks.update(tid, {'status': 'doing'})
+        self.agent.write_ids(self.agent.ON, {tid})
+        with open(self.agent.claim_file(tid), 'w') as f:
+            json.dump(['old', 1], f)
+        real = self.agent.cli.call
+        def call(path, *a, **k):
+            got = real(path, *a, **k)
+            if 'status=doing' in path:
+                self.held_by_another(tid)  # its next run starts now
+            return got
+        with unittest.mock.patch.object(self.agent.cli, 'call', call):
+            self.agent.sweep_dead_pickups(own=True)
+        self.assertEqual(self.agent.read_ids(self.agent.ON), {tid})
+        self.assertTrue(os.path.exists(self.agent.claim_file(tid)))
+
+    def test_finish_only_starts_just_the_tasks_whose_pr_is_open(self):
+        ids = self.tagged(5)
+        url = 'https://github.com/o/app/pull/'
+        self.tasks.comment(ids[1], f'👉 PR {url}2 (a → main): x', 'Claude Code abcdef12')
+        self.tasks.comment(ids[1], 'his answer: go on', 'owner')
+        self.tasks.comment(ids[2], f'like {url}3, which is another task\'s', 'Claude Code abcdef12')
+        self.tasks.comment(ids[3], f'👉 PR {url}4 (a → main): merged long ago', 'Claude Code abcdef12')
+        prs = [{'url': f'{url}1', 'marked': [ids[0]], 'tasks': [ids[0]]}, {'url': f'{url}2', 'marked': [], 'tasks': [ids[1]]},
+               {'url': f'{url}3', 'marked': [], 'tasks': [ids[2]]}]
+        answer, real = {'error': None, 'read_at': 1.0, 'prs': prs}, self.agent.cli.call
+        self.agent.cli.call = lambda path, *a, **k: answer if path == '/api/loose' else real(path, *a, **k)
+        self.addCleanup(setattr, self.agent.cli, 'call', real)
+        self.agent.FINISH_ONLY = True
+        self.assertEqual({t['id'] for t in self.agent.may_start(self.agent.queue())}, set(ids[:2]))
+        started = self.launcher()
+        self.agent.main(['launch'])
+        self.assertEqual(set(started), set(ids[:2]))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.agent.main(['launch', '--dry-run'])
+        self.assertIn('only tasks with an open PR', out.getvalue())
+        for unread in ({'error': 'GitHub not read'}, {'read_at': None}):
+            answer.update({'error': None, 'read_at': 1.0, **unread})
+            self.assertEqual(self.agent.may_start(self.agent.queue()), [])
+
+    def test_one_retry_rule_in_the_code_the_docs_and_on_the_pages(self):
+        first, then = (s // 60 for s in self.agent.AGAIN)
+        with open(os.path.join(ROOT, 'docs', 'reference.md'), encoding='utf-8') as f:
+            docs = ' '.join(f.read().split())
+        words = ' '.join(self.agent.__doc__.split())
+        self.assertIn(f'tried again by itself after {first} minutes, then after {then}', docs)
+        self.assertIn(f'tried again after {first} minutes, then after {then}', words)
+        with open(os.path.join(ROOT, 'web', 'factory.json'), encoding='utf-8') as f:
+            self.assertIn(f'tried again after {first} minutes, then after {then}', f.read())
+        for old in ('retried blind', 'a failed run goes straight back'):
+            self.assertNotIn(old, docs + words)
 
     def test_a_checker_or_a_second_try_starts_only_with_money_for_it(self):
         self.ceiling(40)
@@ -1198,6 +1271,7 @@ sys.exit(subprocess.run(args, env=env).returncode)
         going = [subprocess.Popen([sys.executable, '-c', code, os.path.join(ROOT, 'client', 'task-agent')]) for _ in range(4)]
         self.assertEqual([p.wait(timeout=60) for p in going], [0] * 4)
         self.assertEqual(len(self.agent.runs_today()), 80)
+        self.assertEqual(self.agent.scorecard()['5']['runs'], 80)
         self.assertEqual(self.agent._LOCKED, {'fd': self.agent._LOCKED['fd'], 'depth': 0})
 
     def test_one_pause_holds_every_run(self):

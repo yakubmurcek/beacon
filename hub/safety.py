@@ -143,7 +143,11 @@ def tasks_again(_job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
     proof(text, 'again = (died == 0', "    tags = [t for t in now['tags'] if t != TAG]\n",
           'if len(seen.get(str(tid), [])) >= RETRIES_A_DAY:')
-    return f"Failed: back to you. Cut off: once more. Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day"
+    pauses = limits.tries(text)
+    last = len(pauses) + 1
+    when = ' and '.join(filter(None, (', '.join(map(str, pauses[:-1])), str(pauses[-1]))))
+    return (f"Failed: again after {when} min, the {last}{'rd' if last == 3 else 'th'} is yours. Cut off: once more. "
+            f"Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day")
 
 
 def tasks_limit(job: Job) -> str:

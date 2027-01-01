@@ -96,6 +96,10 @@ def run_limits() -> Obj:
     return out
 
 
+def tries_words() -> str:
+    return f'{len(limits.tries(limits.source_text(limits.TASK_AGENT))) + 1} tries, then it is yours'
+
+
 def runs(folder: str) -> Obj:
     text, may = limits.source_text(limits.TASK_AGENT), run_limits()
     default = int(limits.need(limits.env_default(text, 'MAX_RUNS_A_DAY')[0], 'runs a day'))
@@ -103,7 +107,7 @@ def runs(folder: str) -> Obj:
                if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1'), default=default)
     return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
             'facts': [['💵', f"${may['usd']} of work a run"],
-                      ['🔁', '3 tries, then it is yours'],
+                      ['🔁', tries_words()],
                       ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
             'file': 'client/task-agent'}
 

@@ -21,8 +21,8 @@ button, or a session's hand-off) is ever worked; no model decides who does what.
      noted on the task, closes work that needs no code, or notes what it needs from him;
   5. report back: one message to his Beacon inbox (the `notify` command, a phone push) that starts
      with the task and says what an answer does. A task whose agent asked him something (a `⏳`
-     note), or whose run ended without a word on the task, goes back to `todo` without the tag,
-     so it is never retried blind: his reply (`reply` below) hands it back.
+     note) goes back to `todo` without the tag: his reply (`reply` below) hands it back. A failed
+     run is tried again after 5 minutes, then after 20 (`AGAIN`); the third in a row is his.
 
   task-agent launch       the timer's tick: the chores, then a run per ready task while memory lasts
                           (`--dry-run`: show what it would start and why the rest waits)
@@ -174,6 +174,9 @@ def allowed(t):
 TAPPED = re.compile(r'^Beacon move: \S+$', re.M)
 # TASK_AGENT_TAPPED=1: an instance that works only those (task-agent-moves on the home server, its own state and lock),
 # so a tap never waits behind, or depends on, the scoped game agent.
+# Until the open PRs are finished (task 2828, step 3): only a task whose own PR is still open starts, or a move he tapped.
+FINISH_ONLY = os.environ.get('TASK_AGENT_FINISH_ONLY') == '1'
+OWN_PR = re.compile(r'(?:👉 PR|Ready for the merge gate:) (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)')
 TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
 # Parallel runs (his call 2026-12-13, "i dont want any cap like this": no fixed number of workers). `task-agent launch`
 # starts each run in a unit of its own with this launcher's settings, TASK_AGENT_SLOT=1 and the unit's name: such a run
@@ -1195,18 +1198,32 @@ def day_full():
 
 
 SHARE = {'key': ''}  # this process's own row there, '' when it holds none
-RESERVED = 'reserved.json'  # {key: {task, usd, at}}: the money each run going now may still spend
+RESERVED = 'reserved.json'  # {key: {task, usd, at, pid, born}}: the money each run going now may still spend
+
+
+def born(pid):
+    """When this process started, in the kernel's ticks: with its number it names one process for good ('' = gone)."""
+    try:
+        with open(f'/proc/{int(pid)}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ''
+
+
+def alive(row):
+    return bool(row['born']) and born(row['pid']) == row['born']
 
 
 def reservations(state=None):
     """What runs set aside and did not give back: those going now, and for the rest of its day one that was killed (its
-    cost never reached the ledger, so its whole share counts)."""
+    cost never reached the ledger, so its whole share counts). Alive is the run that made the row, not its task: the
+    next try of a killed run is another run with a row of its own."""
     try:
         with open(os.path.join(state or STATE, RESERVED)) as f:
             rows = json.load(f)
     except (OSError, ValueError):
         return {}
-    return {k: r for k, r in rows.items() if prague_day(r['at']) == prague_day() or busy(r['task'])}
+    return {k: r for k, r in rows.items() if prague_day(r['at']) == prague_day() or alive(r)}
 
 
 def money_left():
@@ -1228,7 +1245,8 @@ def reserve(tid):
     rows.pop(SHARE['key'], None)
     SHARE['key'] = str(uuid.uuid4()) if tid else ''
     if tid:
-        rows[SHARE['key']] = {'task': int(tid), 'usd': agentrun.USD, 'at': NOW()}
+        rows[SHARE['key']] = {'task': int(tid), 'usd': agentrun.USD, 'at': NOW(), 'pid': os.getpid(),
+                              'born': born(os.getpid())}
     os.makedirs(STATE, exist_ok=True)
     path = os.path.join(STATE, RESERVED)
     with open(path + '.tmp', 'w') as f:
@@ -3148,6 +3166,7 @@ def sweep_dead_pickups(own=False):
                 else f'{BACK}: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
     if own:
+        live |= {tid for tid in {*held, *lost_ones} - live if busy(tid)}  # started since: its place and claim are its own
         swept(held - live - waits)
         for tid in lost_ones.keys() - live:  # handled: kept, it would take the task from whoever works on it next
             forget_claim(tid)
@@ -4652,7 +4671,24 @@ def may_start(ready):
     """What may start by itself: not a product whose machine failed its preflight a moment ago (the rest of the queue goes
     on), and while paused only a move he tapped."""
     only_taps = (paused() or TAPPED_ONLY) and not ONLY
-    return [t for t in ready if not preflight_waits(t['project']) and (tapped(t) or not only_taps) and not too_soon(t)]
+    ready = [t for t in ready if not preflight_waits(t['project']) and (tapped(t) or not only_taps) and not too_soon(t)]
+    return with_open_pr(ready) if FINISH_ONLY else ready
+
+
+def with_open_pr(ready):
+    """The tasks whose own PR is open now, by the hub's list of open PRs (hub/loose.py): the PR's body or branch names the
+    task, or a note on the task hands the PR in. A PR it only mentions is another task's. List unread: none."""
+    if all(tapped(t) for t in ready):
+        return ready
+    got = cli.call('/api/loose', auth=False)
+    prs = [] if got.get('error') or not got.get('read_at') else got['prs']
+    def own(t):
+        named = {p['url'] for p in prs if t['id'] in p['tasks']}
+        if any(t['id'] in p['marked'] for p in prs):
+            return True
+        notes = cli.call(f"/api/tasks/{t['id']}", auth=False)['comments'] if named else []
+        return any(u in named for c in notes for u in OWN_PR.findall(c['text']))
+    return [t for t in ready if tapped(t) or own(t)]
 
 
 # ------------------------------------------------------------------ the launcher
@@ -4849,7 +4885,7 @@ def runs_left():
 def room(runs):
     """How many runs the day's count and money still allow. A run that goes but has not claimed its task yet is in neither
     the count nor the reservations, so it takes a place here; each run may spend its whole ceiling (agentrun.USD)."""
-    told = {str(r['task']) for d in counted_states() for r in reservations(d).values()}
+    told = {str(r['task']) for d in counted_states() for r in reservations(d).values() if alive(r)}
     unclaimed = sum(name.rsplit('-', 1)[-1] not in told for name in runs)
     money = int((money_left() + 1e-6) // agentrun.USD)
     return max(0, min(runs_left(), money) - unclaimed)
@@ -4861,7 +4897,7 @@ def launch_dry():
     todo = to_launch(runs or {})
     fit = [] if runs is None else admit(todo, runs)[:room(runs)]
     print('switches: ' + (stopped() or ('paused, only tapped moves start' if paused() else 'on'))
-          + (', waiting for the plan to reset' if limited() else ''))
+          + (', only tasks with an open PR' if FINISH_ONLY else '') + (', waiting for the plan to reset' if limited() else ''))
     print(f'last 24 h: {MAX_RUNS_A_DAY - runs_left()} of {MAX_RUNS_A_DAY} runs · today ${spent_today():.2f} of ${DAILY_USD:.0f}, '
           f'${DAILY_USD - spent_today() - money_left():.0f} set aside by runs going, ${agentrun.USD:g} needed for one more')
     print(f'memory: {free_mb()} MB free, {RESERVE_MB} kept for the box, {memory_pressure():g} % pressure')
