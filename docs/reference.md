@@ -1296,7 +1296,8 @@ yes, Check first or Don't call, with the reason, as a word on its row, a box on 
 Czech law (an offer by phone needs the firm's yes; the module's docstring has the source). `POST /api/outreach/call`
 `{"lead", "say": "no" | "yes" | "", "note"}` (his login only) keeps what the firm told him in `call_answers`, one row per answer,
 a lead's newest counting. A yes needs a note and is for that lead only. A no also holds for every lead with the same number,
-until the lead that said it takes it back, and takes the number's link off the page. Up next offers a call only where the state is OK.
+until the lead that said it takes it back, and takes the number's link off the page. Market shows the same state from the same
+table (`Outreach.may_call`). Up next offers a call only where the state is OK.
 
 **Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
 moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job
@@ -1325,12 +1326,22 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 | `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. Every city with a file is a button on the page; the one with the most firms comes first |
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
 | `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
+| `_places.json` | where to sell next: `{made, countries, cities, next, head_to_head, limits, warn}`, each fact with its own source and year. The whole format is in the docstring of `hub/places.py`; only the names are needed |
 | `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
 
-- `GET /api/market` (every firm as a short row under `cols`), `/api/market/firm?id=`, `/api/market/base`,
-  `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
+- `GET /api/market` (every firm as a short row under `cols`, and `refused`: the firms that said no to calls), `/api/market/firm?id=`,
+  `/api/market/base`, `/api/market/places` (the same for every city), `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
 - `POST /api/market/letter {"id", "note", "city"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
+- May he call them: a firm has `call` (the state, why, what was said) and `phones` (`[{text, url}]`) instead of its raw number,
+  from Outreach's own rules and answers (`hub/callrules.py`). `url` is empty, so there is nothing to dial, once the number said
+  no on any lead, and for a number that can't be looked up; without the store of answers no number is a link. A firm that is
+  also a lead takes over what the lead knows (a client, where the number came from). Optional per firm: `phone_from` (where the number was
+  found); without it the firm says Check first. The answer itself is written down on the firm's lead card.
+- Places (`hub/places.py`, `web/market-places.js`): countries and cities, best first. Each says in words whether to go, why and
+  what is against it; a tap opens whether a firm that never asked may be written to or called, do they answer, do they
+  speak English, prices, firms, rivals, paying on time, each against the other places and with its source and year. An
+  uncertain answer says so, one not found is never filled in. The file's `score` only sorts and never reaches the page.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
@@ -1348,7 +1359,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   a fresh year proves nothing (most footers renew themselves).
 - The page: the firms on the left all the time with their filters (first those to write to; "All" is a tap), and on the
   right one tab at a time: the open firm, full size (the first of the list by itself; on a phone a sheet over the page), the
-  niches, the map, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
+  niches, the map, the places to sell in next, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
   is said in words, never as a bare number. The arrow keys go through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.

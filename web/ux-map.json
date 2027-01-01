@@ -1440,7 +1440,15 @@
    "page": "market",
    "label": "One niche, opened",
    "kind": "card",
-   "selector": ".mk-one",
+   "selector": "#niche",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.places",
+   "page": "market",
+   "label": "Countries and cities to sell in next",
+   "kind": "card",
+   "selector": ".mk-placesview",
    "when": "with a market file in, open for the owner's login only"
   },
   {

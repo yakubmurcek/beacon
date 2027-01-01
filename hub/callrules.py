@@ -16,7 +16,8 @@ told him, which wins:
   no       the firm said no: its number is no link anywhere on the page
 
 POST /api/outreach/call (his login only): {"lead": id, "say": "no" | "yes" | "", "note"}. A yes needs its note (who
-said it and when), because a yes that can't be shown counts for nothing. "" takes the last answer back. Every answer is
+said it and when), because a yes that can't be shown counts for nothing. "" takes the last answer back. Market
+(hub/marketmap.py) shows the same state from here, through Outreach.may_call. Every answer is
 a new row and a lead's newest one counts, so what was said stays on file. A yes is for that lead only. A no also holds for
 every lead with the same number, job search included, until the lead that said it takes it back; the answer of a lead no
 longer on the page passes to the one that has its number now.
@@ -95,11 +96,12 @@ class CallRules:
         with store.connect() as con:
             con.executescript(SCHEMA)
 
-    def mark(self, leads: Iterable[Obj], skip: str = '') -> list[Obj]:
+    def mark(self, leads: Iterable[Obj], skip: str = '', listed: Iterable[str] = ()) -> list[Obj]:
         """The leads, each one with a number carrying `call`; the group `skip` (the job search) sells nothing by phone, so
-        it carries none, but a refused number is no link there either."""
+        it carries none, but a refused number is no link there either. `listed`: ids of leads on Outreach's page when these
+        are firms of another page (Market), so a no said there still names who said it."""
         page = list(leads)
-        here = {str(x['id']) for x in page}
+        here = {str(x['id']) for x in page} | set(listed)
         rows: list[Obj] = []
         with self.store.connect() as con:
             for r in con.execute('SELECT id, lead, name, numbers, say, note, at FROM call_answers ORDER BY id DESC'):
