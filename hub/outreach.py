@@ -41,6 +41,7 @@ from callrules import CallRules
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
 jobcards = importlib.import_module('jobsearch.cards')
 jobdata = importlib.import_module('jobsearch.data')
+jobpay = importlib.import_module('jobsearch.pay')
 
 log = logging.getLogger('beacon.outreach')
 
@@ -398,6 +399,18 @@ class Outreach:
     def details(self):
         """GET /api/outreach?part=detail: {'detail': {'<lead id>': sections}} for every lead that has any."""
         return {'detail': {x['id']: x['detail'] for x in self.view()['leads'] if x.get('detail')}}
+
+    def pay(self, him=False):
+        """GET /api/outreach?part=pay: what the work pays (jobsearch/pay.py). What he asks for is for him alone."""
+        if not self.job_search:
+            return {'summary': None}
+        cards = jobcards.Cards(self.job_search)
+        view = jobpay.view(self.job_search, cards.scout(), cards.json('ads-live.json', 'ads'))
+        return view if him else dict(view, ask={})
+
+    def pay_rows(self):
+        """Labs source job_market: the same numbers, a row a role."""
+        return jobpay.labs(self.job_search)
 
     # ------------------------------------------------------------ next moves
 

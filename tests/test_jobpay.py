@@ -1,0 +1,196 @@
+"""The Pay tab of the job search (jobsearch/pay.py, web/pay-math.js): the summary is read right from the state's raw
+files, surveyed and advertised pay stay apart, and nothing but counts and pay leaves the archive."""
+
+import gzip
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
+sys.path[:0] = [ROOT, os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'jobsearch')]
+
+from outreach import Outreach  # noqa: E402
+
+from jobsearch import cards, pay  # noqa: E402
+
+EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
+DEV = {'2512': 'Software developer'}
+OLD = ['', '', 'medián', '1. decil', '1. kvartil', '3. kvartil', '9. decil']  # 2017-2024
+NEW = ['', '', 'medián', 'meziroční \nindex', '1. decil', '1. kvartil', '3. kvartil', '9. decil']  # 2025 moved them
+
+
+def xlsx(path, rows):
+    """A workbook with one sheet the way the survey's files are built: shared strings, numbers as they are."""
+    words = sorted({c for r in rows for c in r if isinstance(c, str) and c})
+
+    def cell(x, y, v):
+        where = f'{chr(65 + x)}{y + 1}'
+        return f'<c r="{where}" t="s"><v>{words.index(v)}</v></c>' if isinstance(v, str) else f'<c r="{where}"><v>{v}</v></c>'
+
+    sheet = ''.join(f'<row>{"".join(cell(x, y, v) for x, v in enumerate(r) if v != "")}</row>' for y, r in enumerate(rows))
+    main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('xl/sharedStrings.xml', f'<sst {main}>{"".join(f"<si><t>{w}</t></si>" for w in words)}</sst>')
+        z.writestr('xl/workbook.xml', f'<workbook {main} {rel}><sheets><sheet name="MZS-M8" r:id="r1"/></sheets></workbook>')
+        z.writestr('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr('xl/worksheets/sheet1.xml', f'<worksheet {main}><sheetData>{sheet}</sheetData></worksheet>')
+
+
+def ad(n, role='25120', region='132', town='1', low=80000, **more):
+    where = {'pracoviste': [{'adresa': {'kraj': region and {'id': f'Kraj/{region}'}, 'obec': {'id': f'Obec/{town}'}}, 'nazev': 'Secret Firm'}]}
+    return {
+        'id': n,
+        'profeseCzIsco': {'id': f'CzIsco/{role}'},
+        'mistoVykonuPrace': where,
+        'mesicniMzdaOd': low,
+        'typMzdy': {'id': 'TypMzdy/mesic'},
+        'pocetHodinTydne': 40,
+        'pocetMist': 2,
+        'datumVlozeni': '2026-04-10T00:00:00.000Z',
+        'zamestnavatel': {'nazev': 'Secret Firm'},
+    } | more
+
+
+def packed(path, rows):
+    with gzip.open(path, 'wt', encoding='utf8') as f:
+        json.dump(rows, f, ensure_ascii=False)
+
+
+class Summary(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raw = os.path.join(tmp.name, 'raw')
+        for d in ('ispv', 'mpsv/full', 'mpsv/daily', 'mpsv/other'):
+            os.makedirs(os.path.join(self.raw, d))
+        xlsx(self.p('ispv/Mos_244_mzs.xlsx'), [OLD, ['2512 Vývojáři', 0.9, 80000.4, 40000, 60000, 110000, 140000]])
+        xlsx(self.p('ispv/CR_254_MZS.xlsx'), [NEW, [' 25121 Part of it', 9, 1, 1, 1, 1, 1, 1], ['2512 Vývojáři', 25.5, 100000, 104.1, 50000, 70000, 140000, 180000]])
+        xlsx(self.p('ispv/CR_252_MZS.xlsx'), [NEW])  # half a year: not read
+        with open(self.p('mpsv/other/rscp-2026-06-05.json'), 'w') as f:
+            row = {'sfera': 'MZDOVA', 'czIsco': 'CzIsco/2512', 'kraj': 'Kraj/132', 'obdobi': '2025', 'pocetZamestnancuMzda': 0.9,
+                   'medianMzda': 82901, 'diferenciaceD1M': 40230, 'diferenciaceQ1M': 59510, 'diferenciaceQ3M': 111073, 'diferenciaceD9M': 143386}
+            json.dump({'polozky': [row, row | {'sfera': 'PLATOVA', 'medianMzda': 1}]}, f)
+        # the town of ad 2 names no region: ad 1, in the same town, does
+        packed(self.p('mpsv/full/volna-mista-2026-12-26.json.gz'), {'polozky': [
+            ad(1), ad(2, region='', low=90000, modraKarta=True), ad(3, region='19', town='2', low=200), ad(4, role='52230'),
+            ad(5, region='19', town='2', pocetHodinTydne=20), ad(6, region='', town='9')]})
+        packed(self.p('mpsv/daily/volna-mista-prirustek-2026-02-01.json.gz'), [ad(0, datumVlozeni='2026-02-01')])
+        packed(self.p('mpsv/daily/volna-mista-prirustek-2026-04-11.json.gz'), {'polozky': [ad(1), ad(2, region='')]})
+        packed(self.p('mpsv/daily/volna-mista-prirustek-2026-05-02.json.gz'), [ad(1), ad(7, region='19', datumVlozeni='2026-05-02')])
+
+    def p(self, rel):
+        return os.path.join(self.raw, rel)
+
+    def test_surveyed_pay_by_region_and_year_whatever_the_columns_order(self):
+        rows = pay.build(self.raw, DEV)['survey']['rows']['2512']
+        self.assertEqual(rows['132'], {'2024': [900, 40000, 60000, 80000, 110000, 140000], '2025': [900, 40230, 59510, 82901, 111073, 143386]})
+        self.assertEqual(rows[pay.ALL], {'2025': [25500, 50000, 70000, 100000, 140000, 180000]})
+
+    def test_advertised_pay_counts_every_ad_but_only_a_full_months_pay(self):
+        ads = pay.build(self.raw, DEV)['ads']
+        self.assertEqual((ads['day'], ads['total']), ('2026-12-25', 6))
+        self.assertEqual(ads['rows']['2512'], [['', 2, 80000, 0], ['132', 2, 80000, 0], ['132', 2, 90000, 1], ['19', 2, 0, 0], ['19', 2, 0, 0]])
+
+    def test_an_ad_is_filed_once_and_the_thin_months_are_left_out(self):
+        got = pay.build(self.raw, DEV)['filed']
+        self.assertEqual((got['months'], got['last'], got['kept']), (['2026-04', '2026-05'], '2026-05-02', 2))
+        self.assertEqual(got['rows']['2512'], {pay.ALL: [2, 1], '132': [2, 0], '19': [0, 1]})
+
+    def test_no_name_leaves_the_archive(self):
+        self.assertNotIn('Secret', json.dumps(pay.build(self.raw, DEV)))
+
+    def test_an_empty_archive_is_an_error_never_a_page_of_zeros(self):
+        os.rename(self.p('ispv'), self.p('gone'))
+        os.rename(self.p('mpsv/other'), self.p('gone2'))
+        with self.assertRaises(RuntimeError):
+            pay.build(self.raw, DEV)
+
+    def test_a_cut_off_file_raises(self):
+        with gzip.open(self.p('mpsv/full/volna-mista-2026-12-26.json.gz'), 'wt') as f:
+            f.write('{"polozky": [{"id": 1}, {"id": ')
+        with self.assertRaises(ValueError):
+            pay.build(self.raw, DEV)
+
+    def test_writes_into_the_data_folder_and_never_into_this_repo(self):
+        home = os.path.join(os.path.dirname(self.raw), 'search')
+        os.makedirs(home)
+        with open(os.path.join(home, 'profile.toml'), 'w') as f:
+            f.write('[market]\nroles = { 2512 = "Dev" }\n')
+        with mock.patch.dict(os.environ, {'JOB_MARKET_DATA': os.path.dirname(self.raw)}):
+            self.assertEqual(pay.write(home), '')
+            self.assertIn('inside the code repo', pay.write(EXAMPLE))
+        self.assertEqual(pay.load(home)['roles'], [['2512', 'Dev']])
+        self.assertEqual(os.listdir(os.path.join(home, 'market')), ['summary.json'])
+
+
+class View(unittest.TestCase):
+    def test_a_stated_monthly_pay_and_nothing_else(self):
+        for text, want in {
+            '55 000 Kč': (55000, 55000), '80-100 tis. Kč': (80000, 100000), '70 000 – 90 000 Kč': (70000, 90000), '45 tis. Kč + bonus': (45000, 45000),
+            'nad 200 000 Kč': None, '9–12 mil. Kč/měs (asi chyba)': None, '60–100 tis. (za hodinu)': None, '6 000 Kč/MD': None, '': None,
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(pay.monthly(text), want)
+
+    def test_a_pick_that_states_its_pay_is_read_with_it(self):
+        """These lines were dropped whole: the pay stands between the place and the dash."""
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'scout'))
+            with open(os.path.join(tmp, 'scout', 'found.md'), 'w') as f:
+                f.write('## 2026-12-02\n\n- 4/5 Acme: Assistant (Ostrava | 2 weeks) 55 000 Kč - Fits https://jobs.example/1\n'
+                        '- 4/5 Beta: Engineer (Node/React) - Remote (Praha | remote filter)  - Fits https://jobs.example/2\n'
+                        '- 5/5 Webtrh poptávka: App (CZ) 90 000 Kč - Project https://jobs.example/3\n')
+            picks = cards.Cards(tmp).scout()
+        self.assertEqual([(x['title'], x['pay'], x['why'][:6]) for x in picks], [('Assistant', '55 000 Kč', 'Fits'), ('Engineer', '', 'Remote'), ('App', '90 000 Kč', 'Projec')])
+        got = pay.finds(picks, {'https://jobs.example/1': {'state': 'closed'}})
+        self.assertEqual((got['of'], [(x['company'], x['from'], x['state']) for x in got['rows']]), (2, [('Acme', 55000, 'closed')]))
+
+    def test_the_ask_is_for_him_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'profile.toml'), 'w') as f:
+                f.write('[market]\nregion = "132"\nask = { 2512 = 100000 }\n')
+            o = Outreach(tmp, tmp).use_job_search(tmp)
+            self.assertEqual(o.pay(him=True)['ask'], {'2512': 100000})
+            self.assertEqual(o.pay()['ask'], {})
+            self.assertIsNone(o.pay()['summary'])
+
+    def test_a_broken_summary_is_no_summary(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stderr', io.StringIO()) as err:
+            os.makedirs(os.path.join(tmp, 'market'))
+            with open(os.path.join(tmp, pay.OUT), 'w') as f:
+                f.write('{"made": ')
+            self.assertIsNone(pay.load(tmp))
+            self.assertIn('not read', err.getvalue())
+
+    def test_labs_names_both_kinds_of_pay(self):
+        got = Outreach(EXAMPLE, EXAMPLE).use_job_search(EXAMPLE).pay_rows()
+        dev = next(x['sub'] for x in got['items'] if x['title'] == 'Software developer')
+        self.assertRegex(dev, r'surveyed 20\d\d, Moravia-Silesia: half earn over [\d,]+ Kč .* surveyed .*Whole country.* vacancies at the labour office on 20\d\d-.*half offer at least')
+        self.assertEqual(Outreach(EXAMPLE, EXAMPLE).pay_rows()['items'], [])
+
+
+class Page(unittest.TestCase):
+    JS = '''const { earnLess, steps } = await import(process.argv[1]);
+const row = [900, 40000, 60000, 80000, 110000, 140000];
+console.log(JSON.stringify({ less: [30000, 40000, 50000, 80000, 110000, 150000].map((x) => earnLess(row, x).words),
+  steps: steps([['132', 1, 25000, 0], ['19', 1, 29999, 0], ['19', 1, 300000, 0], ['19', 1, 0, 0]], '132').filter((x) => x.all) }));'''
+
+    def test_where_a_pay_sits_and_the_steps_of_the_ads(self):
+        out = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', self.JS, os.path.join(ROOT, 'web', 'pay-math.js')],
+                             capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual(got['less'], ['Fewer than 10 of 100', 'About 10 of 100', 'About 18 of 100', 'About 50 of 100', 'About 75 of 100', 'More than 90 of 100'])
+        self.assertEqual([(x['from'], x['all'], x['here'], x['last']) for x in got['steps']], [(20000, 2, 1, False), (140000, 1, 0, True)])
+
+
+if __name__ == '__main__':
+    unittest.main()

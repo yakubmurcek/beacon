@@ -27,6 +27,7 @@ LABEL = 'Job search'
 FEEDS = [  # the jobs that keep the cards fresh, by their names on /machines
     {'job': 'job-scout', 'what': 'Every night: finds new roles on the boards, Claude rates the fit, the best go to the phone'},
     {'job': 'job-ad-check', 'what': 'Every morning: opens every ad here, marks closed ones, reads when each was posted'},
+    {'job': 'job-market', 'what': "Every night: keeps the state's open data on vacancies and pay, computes the Pay tab"},
 ]
 FILES = ['applications.md', 'scout/found.md', 'ads-live.json', 'ai-levels.json', 'companies.json', 'drafts', 'profile.toml']
 
@@ -125,24 +126,24 @@ class Cards:
         return out
 
     def scout(self):
-        """The nightly scout's picks: '- 4/5 Company: Title (where)  - why https://...' under '## date'."""
+        """The nightly scout's picks: '- 4/5 Company: Title (where) pay - why https://...' under '## date'."""
         out, date = [], ''
         for line in self.read('scout/found.md').splitlines():
             d = re.match(r'##\s*(\d{4}-\d{2}-\d{2})', line)
             if d:
                 date = d.group(1)
                 continue
-            m = re.match(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+-\s+(.*?)\s*(https?://\S+)?\s*$', line)
+            m = re.match(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+(?:([^\W_][^|]*?)\s+)?-\s+(.*?)\s*(https?://\S+)?\s*$', line)
             if m:
                 out.append(
                     {
                         'company': m.group(2).strip(),
                         'title': m.group(3).strip(),
                         'where': m.group(4).strip(' |'),
-                        'pay': '',
+                        'pay': m.group(5) or '',
                         'score': int(m.group(1)),
-                        'why': m.group(5).strip(),
-                        'url': m.group(6) or '',
+                        'why': m.group(6).strip(),
+                        'url': m.group(7) or '',
                         'date': date,
                         'source': 'Nightly scout',
                         'facts': [],

@@ -64,6 +64,10 @@ places = [["Ostrava", "ostrava|tech park"], ["Remote", "remote|home office|anywh
 writer = """Read the firm's facts in firms.json / roles-*.md / scout/found.md. English for an English ad, Czech for a Czech one.
 Model the file on drafts/northwind-labs.md (Where / Attach / To lines, then ---, then the mail; notes after the mail)."""
 
+[market]                        # the Pay tab: the region it opens on (the state's number: REGIONS in jobsearch/pay.py)
+region = "132"
+# ask = { 2512 = 100000 }       # what you ask, gross a month, per job code: marked among what people really earn
+
 [[cards.firm_lists]]            # researched firms: {firms: [{name, status, chance, chance_why, web, what, person, openings...}]}
 path = "firms.json"
 town = "Tech Park, Ostrava"

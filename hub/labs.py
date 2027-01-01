@@ -46,6 +46,7 @@ from ux import Ux
 from xfeed import XFeed
 
 if TYPE_CHECKING:
+    from outreach import Outreach
     from project import Project
 
 log = logging.getLogger('beacon.labs')
@@ -141,6 +142,7 @@ class Labs:
         self.project: Project | None = None  # hub/project.py, set by the server: its my_time_projects source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.market: MarketMap | None = None  # hub/marketmap.py, set by the server: its market source
+        self.outreach: Outreach | None = None  # hub/outreach.py, set by the server: its job_market source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         self.sales = Sales(store)  # its sales_* sources: the weekly sales scoreboard (hub/sales.py)
         pt = CONFIG.get('playtests') or {}
@@ -270,6 +272,9 @@ class Labs:
 
     def market_map(self):
         return self.market.items() if self.market else {'kind': 'items', 'items': [], 'count': 0}
+
+    def job_market(self):
+        return self.outreach.pay_rows() if self.outreach else {'kind': 'items', 'items': [], 'count': 0}
 
     def x_feed(self):
         return self.xfeed.items()
@@ -463,6 +468,10 @@ class Labs:
         'market': ('who in one city could want a new website: the firms to approach first (count = all of them), '
                    'how many sites are AI-built, and the best niches with money and need 0-100; the whole map is on /market',
                    lambda s, d: s.market_map()),
+        'job_market': ('what work like his pays: one row per role with the surveyed median pay (what people really earn) in '
+                       'his home region and the whole country, and the vacancies at the labour office with their advertised '
+                       'lowest pay. Two different kinds of pay: never compare or average them without saying which is which',
+                       lambda s, d: s.job_market()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
         # His game's playtests: strangers who opted in to send their runs (counts only, never who played).
         'playtests': ('his game\'s playtests, last 30 days: runs, how many finished the demo (finish_rate_pct), '

@@ -107,6 +107,7 @@ push their own output files.
 | `scout/found.md` | the scout's picks, under `## date` | scout |
 | `ads-live.json` | `{ads: {url: {state, why, posted, checked, closed_since}}}` | ad check |
 | `ai-levels.json` | `{levels: {url: {level, quote}}}`: how much AI the ad asks for, in its own words | an agent, as it reads a new ad |
+| `market/summary.json` | what the work pays, computed from the market archive | `pay.py` |
 | `companies.json` | `{sites: {name: url}}`: firms' websites, for logos | agents |
 
 ### The scout's night
@@ -145,6 +146,20 @@ must be outside this repo: the state's files name employers' contact people.
 
 ```
 JOB_MARKET_DATA=~/job-market-data python3 jobsearch/market.py --dry
+```
+
+### What the work pays
+
+The **Pay** tab beside the firms: pick a job and a region, drag the pay you want to ask, and see how many of 100 people in
+that job earn less. `jobsearch/pay.py` computes it into `market/summary.json` in the data folder; `market.py` runs it at the
+end of its night. The summary holds counts and pay only, no employer and no ad text.
+
+- **Surveyed pay** is what people really earn (the state's pay survey, private sector, with bonuses). **Advertised pay** is
+  the lowest pay an ad at the labour office offers. They are never drawn in one chart.
+- `[market]` in `profile.toml`: `region` (the one it opens on), `ask` (per job code), `roles` (other CZ-ISCO codes).
+
+```
+JOB_SEARCH_DATA=~/job-search JOB_MARKET_DATA=~/job-market-data python3 jobsearch/pay.py
 ```
 
 ### The page

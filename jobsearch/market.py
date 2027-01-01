@@ -13,6 +13,7 @@ state at the end of the day before; for a change file trust each record's datumZ
 ways. A missed change file is caught up later, a missed full file is not (the source keeps only the last one).
 A download lands under its name only once it is whole and holds vacancies.
 The boards' own pages are kept beside them (boards/, data.keep_raw) as the scout and the ad check read them.
+Then pay.py makes the small summary the page draws (market/summary.json in the job-search data folder).
 No AI. Exits non-zero when a source failed or the disk is nearly full.
 
   market.py           fetch what is missing
@@ -32,6 +33,7 @@ from datetime import UTC, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import data
+import pay
 
 BASE = 'https://data.mpsv.cz/od/soubory'
 FULL = f'{BASE}/volna-mista/volna-mista.json.gz'
@@ -150,6 +152,12 @@ def main():
         except Exception as e:
             errors.append(f'{name}: {e}')
         time.sleep(PAUSE)
+    mine = data.folder()
+    if not dry and mine and not data.inside_repo(mine):  # what the page draws, from all that is kept by now
+        try:
+            errors += filter(None, [pay.write(mine)])
+        except Exception as e:
+            errors.append(f'the pay summary: {e}')
     if not dry:
         with open(os.path.join(base, 'last-run.json'), 'w', encoding='utf8') as f:
             at = datetime.now(UTC).isoformat(timespec='seconds')

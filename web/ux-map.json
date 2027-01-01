@@ -1000,6 +1000,62 @@
    "when": "in the lead detail, when a draft exists"
   },
   {
+   "id": "outreach.pay-roles",
+   "page": "outreach",
+   "label": "Job picker",
+   "kind": "filters",
+   "selector": ".pay-roles",
+   "when": "#pay"
+  },
+  {
+   "id": "outreach.pay-scale",
+   "page": "outreach",
+   "label": "Your ask among the people in the job",
+   "kind": "card",
+   "selector": ".pay-card .pay-scale",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-regions",
+   "page": "outreach",
+   "label": "Pay by region",
+   "kind": "list",
+   "selector": ".pay-card.survey .pay-rows",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-years",
+   "page": "outreach",
+   "label": "Pay over the years",
+   "kind": "card",
+   "selector": ".pay-card .pay-line",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-ads",
+   "page": "outreach",
+   "label": "Ads at the labour office",
+   "kind": "card",
+   "selector": ".pay-card.ads",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-finds",
+   "page": "outreach",
+   "label": "Picks that say their pay",
+   "kind": "list",
+   "selector": ".pay-card.finds",
+   "when": "#pay, once the scout has picks"
+  },
+  {
+   "id": "outreach.pay-tile",
+   "page": "outreach",
+   "label": "What the work pays tile",
+   "kind": "card",
+   "selector": ".pay-tile",
+   "when": "#leads, with a pay summary in"
+  },
+  {
    "id": "outreach.change-part",
    "page": "outreach",
    "label": "Change this part chip",
