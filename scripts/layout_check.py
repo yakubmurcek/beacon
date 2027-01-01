@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,8 @@ LEADS = [
     {'name': 'Gym Example', 'project': 'business', 'town': 'Praha', 'status': 'not contacted'},
     {'name': 'Cafe Example', 'project': 'business', 'town': 'Ostrava', 'status': 'replied'},
     {'name': 'Garage Example', 'project': 'business', 'town': 'Plzeň', 'status': 'waiting'},
+    # a second list, so the page draws its list picker (its "All" was too faint to read and only live data showed it)
+    {'name': 'Couple Example', 'project': 'weddings', 'town': 'Olomouc', 'status': 'not contacted'},
 ]
 
 
@@ -52,6 +55,30 @@ def seed_brain(brain: str, leads: bool) -> None:
     if leads:
         with open(os.path.join(out, 'leads.json'), 'w', encoding='utf-8') as f:
             json.dump({'leads': LEADS}, f)
+
+
+# How the made-up week's sessions ended, by their last reply's first line (hub/week.py MARKS): most one way and one of a
+# kind, as his weeks are, so the page draws the narrow ends of its bar too ("❓ 2" was cut there on a phone).
+ENDS = [*['✅ The level is live'] * 14, *['⚠️ Not yet: the build still fails'] * 3, '❓ Needs you: pick a price',
+        *['Read the files'] * 2]
+
+
+def seed_week(db: str) -> None:
+    """Writes a transcript archive (ai-corpus) of sessions he drove this week, each two typed messages and a reply."""
+    now = time.time()
+    rows: list[tuple[str, str, str, str]] = []
+    for i, end in enumerate(ENDS):
+        said = (('user', 'Build the ice bridge level'), ('user', 'Also check it on a phone'), ('assistant', end))
+        for k, (who, text) in enumerate(said):
+            at = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now - (i + 1) * 300 + k * 60))
+            rows.append((f'made-up-{i}', who, at, text))
+    with contextlib.closing(sqlite3.connect(db)) as con, con:
+        con.execute('CREATE TABLE items (id TEXT PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL, thread_id TEXT, '
+                    'sender TEXT, recipients TEXT, ts TEXT NOT NULL, text TEXT NOT NULL, meta_json TEXT, original_path TEXT)')
+        meta = json.dumps({'host': 'laptop', 'cwd': '/home/x/projects/snow-game'})
+        con.executemany("INSERT INTO items VALUES (?, 'claude-sessions', 'session', ?, ?, NULL, ?, ?, ?, NULL)",
+                        [(f'{thread}-{n}', thread, who, at, text, meta)
+                         for n, (thread, who, at, text) in enumerate(rows)])
 
 
 def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> None:
@@ -275,6 +302,7 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None, him: bool = F
         seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)  # made-up leads, never the box's own
         if seed is not None:
             seed_tailnet(tmp)  # a made-up tailnet, never the box's own
+            seed_week(env['CORPUS_DB'])
             with open(env['BEACON_CONFIG'], encoding='utf-8') as f:
                 config = json.load(f)
             with open(env['BEACON_CONFIG'], 'w', encoding='utf-8') as f:

@@ -290,11 +290,13 @@ def jobs(box, profile, ref, stale):
         t, n = last, 0
         while t > ref - 7 * 86400:  # the AI jobs page's week
             session = sid(box, jid, n)
-            who = {'agent': 'Claude Code', 'session': f'Claude Code:{session}', 'project': 'beacon', 'model': model}
+            # now and then a fallback: the job's chips then say each model's share
+            used = 'claude-haiku-4-5' if n % 6 == 5 else model
+            who = {'agent': 'Claude Code', 'session': f'Claude Code:{session}', 'project': 'beacon', 'model': used}
             events += run(who, t, t + rng.uniform(1, 6) * 60,
                           [f'[scheduled] {prompt} for {time.strftime("%Y-%m-%d", time.localtime(t))}'], rng, (2, 8))
             runs.append({'job': jid, 'agent': 'Claude Code', 'session': f'Claude Code:{session}', 'pid': 4000 + n,
-                         'started': round(t), 'model': model, 'effort': None})
+                         'started': round(t), 'model': used, 'effort': None})
             t, n = t - every, n + 1
     return out, events, runs
 

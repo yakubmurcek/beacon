@@ -124,7 +124,7 @@ function endings(states) {
   // a narrow segment keeps its mark and count; the words need a quarter of the bar
   return h('div', { class: 'wk-ends' },
     h('span', { class: 'wk-ends-k' }, 'How the sessions ended'),
-    h('div', { class: 'wk-ends-bar' }, parts.map(([k, w]) => h('span', { class: 'wk-end ' + k, style: `flex:${states[k]} 1 0`, title: w },
+    h('div', { class: 'wk-ends-bar' }, parts.map(([k, w]) => h('span', { class: `wk-end ${k}${states[k] / total < 0.25 ? ' few' : ''}`, style: `flex:${states[k]} 1 0`, title: w },
       states[k] / total >= 0.25 ? `${STATE_ICON[k]} ${num(states[k])} ${w}` : `${STATE_ICON[k]} ${num(states[k])}`))));
 }
 

@@ -46,6 +46,7 @@
 .wk-ends-bar { display: flex; gap: 3px; }
 .wk-end { min-width: 0; padding: 6px var(--sp-2); border-radius: var(--r-sm); font: 700 var(--fs-sm)/1.2 var(--sans);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); background: var(--panel-2); }
+.wk-end.few { min-width: max-content; }  /* a mark and a count: never cut, however small its share */
 .wk-end.done { background: color-mix(in srgb, var(--good) 22%, var(--panel)); }
 .wk-end.stuck { background: color-mix(in srgb, var(--warn) 24%, var(--panel)); }
 .wk-end.needs { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }

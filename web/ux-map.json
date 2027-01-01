@@ -900,7 +900,7 @@
    "page": "outreach",
    "label": "Summary numbers",
    "kind": "card",
-   "selector": "#view > section.hero",
+   "selector": "#view .bhead",
    "when": "#leads and #research"
   },
   {
@@ -908,7 +908,7 @@
    "page": "outreach",
    "label": "Status filter",
    "kind": "filters",
-   "selector": "section.hero .legend",
+   "selector": ".bhead .fun",
    "when": "#leads"
   },
   {
@@ -924,7 +924,7 @@
    "page": "outreach",
    "label": "Needs you button",
    "kind": "list",
-   "selector": "section.hero .needs",
+   "selector": ".tile:has(.tlink[href=\"/decisions\"])",
    "when": "#leads, only when decisions wait"
   },
   {
@@ -932,7 +932,7 @@
    "page": "outreach",
    "label": "Kept fresh by",
    "kind": "card",
-   "selector": "section.feeds",
+   "selector": ".tile:has(.fgrid)",
    "when": "#leads"
   },
   {
@@ -940,7 +940,7 @@
    "page": "outreach",
    "label": "Project cards",
    "kind": "filters",
-   "selector": ".pcards",
+   "selector": ".tile:has(.pbs)",
    "when": "#leads"
   },
   {
@@ -948,7 +948,7 @@
    "page": "outreach",
    "label": "Search",
    "kind": "filters",
-   "selector": "#view > .filters",
+   "selector": ".lsearch, .rsearch",
    "when": "#leads and #research"
   },
   {
@@ -964,7 +964,7 @@
    "page": "outreach",
    "label": "Lead cards",
    "kind": "list",
-   "selector": "#list.leads",
+   "selector": ".tscroll #list",
    "when": "#leads"
   },
   {
@@ -972,7 +972,7 @@
    "page": "outreach",
    "label": "One lead",
    "kind": "card",
-   "selector": "article.lead",
+   "selector": "#list .lr",
    "when": "#leads"
   },
   {
@@ -988,7 +988,7 @@
    "page": "outreach",
    "label": "Lead detail",
    "kind": "view",
-   "selector": "#lead-drawer",
+   "selector": ".lpanel",
    "when": "open after tapping a lead"
   },
   {
@@ -996,7 +996,7 @@
    "page": "outreach",
    "label": "Mail draft",
    "kind": "card",
-   "selector": ".ld-mail",
+   "selector": ".mail2",
    "when": "in the lead detail, when a draft exists"
   },
   {
@@ -1012,7 +1012,7 @@
    "page": "research",
    "label": "Research list",
    "kind": "list",
-   "selector": "#list.docs",
+   "selector": "#shelves",
    "when": "#research"
   },
   {

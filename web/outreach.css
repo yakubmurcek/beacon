@@ -480,7 +480,7 @@ a.rlc:hover { border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }
 .fbtn > .ic:last-child { width: 13px; height: 13px; color: var(--muted); transition: transform var(--t-fast) var(--ease); }
 .fbtn.open > .ic:last-child { transform: rotate(180deg); }
 .fbtn .fl { color: var(--muted); }
-.fbtn .fany { color: var(--dim); font-weight: 600; }
+.fbtn .fany { color: var(--faint); font-weight: 600; }
 .fbtn .fval { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
 .fbtn .fval .ic { width: 14px; height: 14px; }
 .pdot { flex: none; width: 8px; height: 8px; margin: 0 3px; border-radius: 50%; background: var(--pc); }
