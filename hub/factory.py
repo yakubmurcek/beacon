@@ -307,7 +307,7 @@ class Reads:
         with self.f.store.connect() as con:
             rows = con.execute('SELECT machine, mode FROM gate_log WHERE ts > ? ORDER BY ts', (self.now - WEEK,)).fetchall()
         n, mode = len(rows), {str(r['machine']): str(r['mode']) for r in rows}  # each machine's newest word
-        only = sum(m != 'enforce' for m in mode.values())
+        only = sum(not m.startswith('enforce') for m in mode.values())  # (`enforce alone` stops too)
         if only:
             where = '' if only == len(mode) else f' on {only} of {len(mode)} machines'
             return lamp('bad', f'Only watches{where}, stops nothing: {count(n, "risky step")} this week', n)
