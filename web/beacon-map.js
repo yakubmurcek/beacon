@@ -219,6 +219,7 @@ function knobs(live) {
   const gb = (mb) => mb ? `${(mb / 1024).toFixed(1)} GB` : '?';
   return h('section', { class: 'map-sec' },
     h('h3', {}, '🎛️ Knobs, as they really run'),
+    live.prs.path_unread ? h('p', { class: 'map-note' }, `${num(live.prs.path_unread)} of the open PRs are not read yet: whether anything can merge them shows in a while.`) : null,
     h('div', { class: 'map-knobs' },
       k('Runs at once', live.workers.bad ? 'Failing' : 'By memory', live.workers.bad ? 'its last start went wrong, see Jobs'
         : `one starts while it fits: ${gb(live.memory.run_mb)} each until its product is known, ${gb(live.memory.kept_mb)} stays free`, live.workers.bad ? 'bad' : ''),

@@ -10,7 +10,7 @@ what a session said:
   - its merge path: `gate` when its repo has CI and `.agent/automerge.json`, or is listed as the owner's own and a job
     runs its tests on this PR (the gate's built-in rule, settings `agent.merge_default`), so Beacon's merge gate can
     land it, else
-    `none` (it waits for a person forever: the pile that grows),
+    `none` (it waits for a person forever: the pile that grows), or `unread` until GitHub said whether a job runs its tests,
   - its task: a task id in its body or branch, or a task note that links it,
   - red: its checks fail.
 - stalled: tasks marked doing that nobody touched for STALL_HOURS.
@@ -50,6 +50,8 @@ MAX_AGE = 600
 PAGE = 50  # a page of 100 with labels and checks times out on GitHub's side (2026-12-14)
 PAGES = 10
 STALL_HOURS = 48
+NEW_READS = 20  # heads asked about their tests in one refresh, two calls each at most
+SETTLED = 3600  # seconds with nothing new on a PR: no more jobs come for its head
 RETRY = 60  # seconds after a failed read
 OLD_DAYS = 7
 ASK_DAYS = 3  # "Your asks": what he asked for in the last few days
@@ -98,7 +100,7 @@ class PR(TypedDict):
     url: str
     draft: bool
     age_days: int
-    path: str  # gate | none
+    path: str  # gate | none | unread
     red: bool
     tasks: list[int]
     marked: list[int]
@@ -150,30 +152,66 @@ def tasks_in(node: dict[str, Any]) -> set[int]:
     return ids
 
 
-def can_merge(node: dict[str, Any], run: Run = subprocess.run) -> bool:
-    """Can the merge gate ever land this PR: CI, and a rules file, or the built-in rule, which wants a job that runs the
-    repo's tests on it (running or failed counts, skipped never will). Unread = no: a stuck PR shows, never hides."""
+def built_in(node: dict[str, Any]) -> bool:
+    """Only the gate's built-in rule could merge this PR: CI, no rules file, the owner's own repo. Then its tests decide."""
     repo: dict[str, Any] = node['repository']
-    if not repo.get('ci') or repo.get('automerge'):
-        return bool(repo.get('ci'))
-    if whose_repo(str(repo['name'])) != 'own':
-        return False
-    at = 'repos/' + str(node['url']).split('github.com/', 1)[1].split('/pull/')[0]
-    head = str(node['headRefOid'])
+    return bool(repo.get('ci') and not repo.get('automerge') and whose_repo(str(repo['name'])) == 'own')
 
-    def read(path: str) -> Any:
-        return json.loads(run(['gh', 'api', f'{at}/{path}'], capture_output=True, text=True, timeout=60, check=True).stdout)
-    try:
+
+def head_of(node: dict[str, Any]) -> tuple[str, str]:
+    return str(node['url']).split('github.com/', 1)[1].split('/pull/')[0], str(node['headRefOid'])
+
+
+class Tested:
+    """Does a job run the tests of this PR's head (settings.runs_tests: running or failed counts, skipped never will)?
+    Up to two calls a head, so an answer is kept for as long as the head is open: for good once its run is over (every
+    job done, nothing new on the PR for SETTLED), else until it is asked again. At most NEW_READS heads are asked in one
+    refresh, the longest unasked first; one with no answer yet is None, "not read yet"."""
+
+    def __init__(self, run: Run) -> None:
+        self.run = run
+        self.known: dict[tuple[str, str], bool] = {}
+        self.over: set[tuple[str, str]] = set()
+        self.asked: dict[tuple[str, str], float] = {}
+
+    def refresh(self, nodes: list[dict[str, Any]], now: float) -> None:
+        heads = {head_of(n): n for n in nodes if built_in(n)}
+        self.known = {h: v for h, v in self.known.items() if h in heads}
+        self.asked = {h: v for h, v in self.asked.items() if h in heads}
+        self.over &= set(heads)
+        for h in sorted((h for h in heads if h not in self.over), key=lambda h: self.asked.get(h, 0.0))[:NEW_READS]:
+            self.asked[h] = now
+            try:
+                self.known[h], done = self.ask(*h)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+                log.warning('loose ends: checks of %s at %s not read: %s', *h, e)
+                continue
+            if done and now - stamp(heads[h]['updatedAt']) > SETTLED:
+                self.over.add(h)
+
+    def ask(self, repo: str, head: str) -> tuple[bool, bool]:
+        """(a job runs its tests, every job is done)."""
+        def read(path: str) -> Any:
+            return json.loads(self.run(['gh', 'api', f'repos/{repo}/{path}'], capture_output=True, text=True, timeout=60,
+                                       check=True).stdout)
         jobs: list[Any] = read(f'commits/{head}/check-runs?per_page=100')['check_runs']
         names = [str(j['name']) for j in jobs
                  if j['app']['slug'] == 'github-actions' and j['conclusion'] not in ('skipped', 'neutral')]
-        return runs_tests(names, lambda: read(f'git/trees/{head}?recursive=1'))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
-        log.warning('loose ends: checks of %s not read: %s', node['url'], e)
-        return False
+        return (runs_tests(names, lambda: read(f'git/trees/{head}?recursive=1')),
+                all(j['status'] == 'completed' for j in jobs))
+
+    def path(self, node: dict[str, Any]) -> str:
+        """The PR's merge path. Without the answer it is "unread": a stuck PR never hides among the fine ones."""
+        if not built_in(node):
+            return 'gate' if node['repository'].get('ci') and node['repository'].get('automerge') else 'none'
+        return {True: 'gate', False: 'none', None: 'unread'}[self.known.get(head_of(node))]
 
 
-def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float, run: Run = subprocess.run) -> PR:
+def stamp(at: object) -> float:
+    return datetime.fromisoformat(str(at).replace('Z', '+00:00')).timestamp()
+
+
+def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float, path: str) -> PR:
     """One open PR, in the words the page shows."""
     repo: dict[str, Any] = node['repository']
     commits: Any = node.get('commits') or {}
@@ -181,12 +219,12 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float, run: Ru
     rolls: list[Any] = [c['commit'].get('statusCheckRollup') for c in found]
     last: Any = (rolls[-1] or {}) if rolls else {}
     checks: Any = last.get('state')
-    created = datetime.fromisoformat(str(node['createdAt']).replace('Z', '+00:00')).timestamp()
+    created = stamp(node['createdAt'])
     marked = tasks_in(node)
     url = str(node['url'])
     return {'repo': str(repo['name']), 'number': int(node['number']), 'title': str(node['title']), 'url': url,
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
-            'path': 'gate' if can_merge(node, run) else 'none',
+            'path': path,
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
 
 
@@ -204,6 +242,7 @@ class Loose:
         self.run = run
         self.owner: str = owner or str(OWNER.get('github') or '')
         self.prs: list[PR] | None = None  # the last good read
+        self.tested = Tested(run)
         self.read_at = 0.0
         self.error: str | None = None
         self.busy = False
@@ -250,7 +289,8 @@ class Loose:
             nodes = search(self.owner, self.run)
             now = time.time()
             linked = self.linked()
-            self.prs = sorted((shape(n, linked, now, self.run) for n in nodes), key=lambda p: -p['age_days'])
+            self.tested.refresh(nodes, now)
+            self.prs = sorted((shape(n, linked, now, self.tested.path(n)) for n in nodes), key=lambda p: -p['age_days'])
             self.read_at, self.error = now, None
         except Exception as e:  # GitHub down or a bad token: keep the last read, say so on the page
             log.warning('loose ends: GitHub read failed: %s', e)
@@ -462,6 +502,7 @@ class Loose:
         return {
             'read_at': self.read_at if read else None, 'error': self.error,
             'counts': {'unmerged': len(prs) if read else None, 'no_path': sum(repos.values()),
+                       'path_unread': sum(p['path'] == 'unread' for p in prs),
                        'no_task': sum(not p['tasks'] for p in prs), 'old': sum(p['age_days'] >= OLD_DAYS for p in prs),
                        'red': sum(p['red'] for p in prs) if read else None,
                        'stalled': len(stalled), 'waiting': self.waiting()},
