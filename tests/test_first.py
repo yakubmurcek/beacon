@@ -35,6 +35,12 @@ console.log(JSON.stringify(all.sort(moveOrder('2027-01-01')).map((x) => x.name))
                          ['urgent', 'urgent, weeks late', 'today', 'late', 'high', 'no day, just touched', 'no day',
                           'low', 'urgent, put off to tomorrow', 'next week', 'later', 'high, weeks late', 'weeks late'])
 
+    def test_two_times_on_one_day_go_by_the_clock(self):
+        self.assertEqual(run_js("""
+const at = (time, updated_at) => ({ id: 1, due: '2027-01-01T' + time, updated_at });
+console.log(JSON.stringify([at('16:00', 3000), at('09:30', 1000), at('09:00', 2000)].sort(moveOrder('2027-01-01'))
+  .map((x) => x.due.slice(11))));"""), ['09:00', '09:30', '16:00'])
+
     def test_a_day_passed_two_weeks_ago_is_late_and_one_more_is_long_late(self):
         self.assertEqual(run_js("""
 console.log(JSON.stringify(['2026-12-18', '2026-12-17T09:00', '2027-03-01', null].map((due) =>

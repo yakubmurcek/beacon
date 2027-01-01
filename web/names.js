@@ -105,5 +105,6 @@ export function dropProject(title, slug) {
  * once read "Urgent vs normal". @param {{ title: string, project: string | null }} t */
 export function shortTitle(t) {
   const [rest, left] = dropProject(t.title, t.project);
-  return left ? `${left.charAt(0).toUpperCase()}${left.slice(1)}: ${t.title.slice(-rest.length)}` : rest;
+  const about = left.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');  // "Shop (mobile): …" is about mobile
+  return about ? `${about.charAt(0).toUpperCase()}${about.slice(1)}: ${t.title.slice(-rest.length)}` : rest;
 }

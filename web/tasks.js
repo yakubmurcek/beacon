@@ -509,8 +509,9 @@ function boardJumps(pile) {
     link('#/search/', 'search', 'Search', null));
 }
 
+const WEEKS = 'Waiting for weeks';
 /** Over the ones whose day passed weeks ago: they come last, and the line says why. @param {number} n */
-const oldLine = (n) => divider('Waiting for weeks', h('span', { class: 'tk-more' }, String(n)));
+const oldLine = (n) => divider(WEEKS, h('span', { class: 'tk-more' }, String(n)));
 
 function boardList(pile) {
   const top = topSet(pile.mine);
@@ -525,8 +526,8 @@ function boardList(pile) {
     hero ? upNext(hero) : h('section', { class: 'tk-clear' }, h('span', { class: 'tk-clear-ic' }, icon('check')),
       h('div', {}, h('b', {}, board.project ? `Nothing from ${filterName(board.project)} on you` : 'Nothing on you'),
         h('span', {}, pile.agents.length ? 'The agents have it.' : 'All clear.'))),
-    (rest.length > 0 || chip) && divider('Then', chip, h('span', { class: 'tk-more' }, rest.length ? `${rest.length} more` : 'nothing more')),
-    h('div', { class: 'tk-list' }, shown.flatMap((t, i) => [i === old && oldLine(rest.length - old), taskRow(t, i)])),
+    (rest.length > 0 || chip) && divider(old === 0 ? WEEKS : 'Then', chip, h('span', { class: 'tk-more' }, rest.length ? `${rest.length} more` : 'nothing more')),
+    h('div', { class: 'tk-list' }, shown.flatMap((t, i) => [i > 0 && i === old && oldLine(rest.length - old), taskRow(t, i)])),
     rest.length > shown.length && h('button', { class: 'tk-showmore', onclick: () => { board.rows += 30; drawBoard(false); } },
       `Show ${Math.min(30, rest.length - shown.length)} more`),
     agents.length > 0 && [divider(`Agents on ${filterName(board.project)}`, h('span', { class: 'tk-more' }, String(agents.length))),
