@@ -943,7 +943,7 @@ function hideSelChip() { if (selChip) { selChip.remove(); selChip = null; } }
 document.addEventListener('selectionchange', () => {
   const sel = document.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
-  const body = text && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.mail-body');
+  const body = text && sel.anchorNode?.parentElement?.closest('.mail-body');
   const r = body && data && leadOf(st.lead);
   if (!r || !(r.moves || []).some((m) => m.id === 'rewrite') || (r.agent && r.agent.status !== 'done')) { hideSelChip(); return; }
   const box = sel.getRangeAt(0).getBoundingClientRect();

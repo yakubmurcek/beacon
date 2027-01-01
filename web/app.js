@@ -8,8 +8,9 @@ import { filterQuery, go, isRange, load, readHash, runSearch, spanDays, state } 
 import { addDays, assignColors, CLICK, fold, prefs } from './usage-util.js';
 
 function step(dir) {
-  const n = addDays(state.date, dir * spanDays());
-  go({ date: n > state.meta.today ? state.meta.today : n });
+  const next = addDays(state.date, dir * spanDays()), { today } = state.meta;
+  const future = next > today;  // dates as YYYY-MM-DD text
+  go({ date: future ? today : next });
 }
 function segToggle(id, key, pref = key) {
   $(id).addEventListener('click', (e) => {

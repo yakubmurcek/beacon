@@ -25,14 +25,23 @@
   };
   const words = (s, max) => (s || '').replace(/\s+/g, ' ').trim().slice(0, max);
   function describe(el) {
-    if (!el || el.nodeType !== 1) return '';
+    if (el?.nodeType !== 1) return '';
     const tag = el.tagName.toLowerCase();
     const cls = [...el.classList].filter((c) => !/^(is-|on$|active$)/.test(c)).slice(0, 3).map((c) => '.' + c).join('');
     return tag + (el.id ? '#' + el.id : '') + cls;
   }
+  // The words he sees in `el`, a space between its parts: textContent alone glues them together and adds hidden ones.
+  function shown(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let out = '';
+    while (out.length < 400 && walk.nextNode()) {
+      if (walk.currentNode.parentElement?.checkVisibility({ visibilityProperty: true })) out += `${walk.currentNode.nodeValue} `;
+    }
+    return out;
+  }
   function label(el) {
     const hit = el.closest('a,button,[role="button"],[role="tab"],input,select,textarea,label,summary,[data-id]') || el;
-    const said = hit.getAttribute('aria-label') || hit.getAttribute('title') || hit.value || hit.innerText;
+    const said = hit.getAttribute('aria-label') || hit.getAttribute('title') || hit.value || shown(hit);
     return describe(hit) + (words(said, 60) ? ' “' + words(said, 60) + '”' : '');
   }
   document.addEventListener('click', (e) => {
@@ -262,8 +271,8 @@
           if (!el) continue;
           const box = el.closest('[class*="card"],article,section,li,tr,header,nav') || el;
           const head = /** @type {HTMLElement | null} */ (box.querySelector && box.querySelector('h1,h2,h3,h4,.title,[class*="title"]'));
-          out.push({ what: label(el) + (box !== el ? ' in ' + describe(box) : '') + (head && head !== el ? ` (titled “${words(head.innerText, 60)}”)` : ''),
-            text: words(el.innerText || el.textContent, 160),
+          out.push({ what: label(el) + (box !== el ? ' in ' + describe(box) : '') + (head && head !== el ? ` (titled “${words(shown(head), 60)}”)` : ''),
+            text: words(shown(el) || el.textContent, 160),
             box: [Math.round(Math.min(...xs)), Math.round(Math.min(...ys)), Math.round(Math.max(...xs)), Math.round(Math.max(...ys))] });
         }
       } finally { root.style.pointerEvents = ''; stage.style.pointerEvents = ''; ink.style.pointerEvents = ''; }

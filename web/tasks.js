@@ -689,7 +689,7 @@ function statusOf(t) {
 }
 
 function planSteps(t) {
-  if (!t.plan || !t.plan.length) return null;
+  if (!t.plan?.length) return null;
   const now = t.step && t.step <= t.plan.length ? t.step - 1 : t.plan.findIndex((s) => !s.done);
   return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Plan', h('em', {}, `${t.plan.filter((s) => s.done).length} of ${t.plan.length} done`)),
     h('ol', { class: 'tk-plan' }, t.plan.map((s, i) => h('li', { class: s.done ? 'ok' : i === now ? 'now' : '' }, h('i', {}),
@@ -1358,7 +1358,7 @@ function liveCard(t) {
     const seen = past.find((p) => p.label === x.label);
     if (seen) seen.n += 1; else past.push({ ...x, n: 1 });
   }
-  const step = t.step && t.plan && t.plan[t.step - 1];
+  const step = t.step && t.plan?.[t.step - 1];
   return h('section', { class: 'live-run' },
     h('div', { class: 'live-head' }, h('span', { class: 'pulse' }), h('b', {}, 'Working on it now'),
       step && h('span', { class: 'live-where' }, `Step ${t.step} of ${t.plan.length}`)),
