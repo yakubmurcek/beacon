@@ -182,8 +182,8 @@ def merge_default(hour: int, ctx: Ctx) -> list[Limit]:
     if isinstance(gate, dict) and cast(dict[str, Any], gate).get('stopped'):
         state, now = 'broken', 'Switched off · nothing merges until it is started again'
     many = f"{len(own)} project{'' if len(own) == 1 else 's'} listed as yours, each unless it has its own rules"
-    return [{'id': 'merge-default', 'icon': '🧩', 'title': 'One merge rule for your other projects',
-            'rule': f"Covers {many} · {hhmm(lo)} to {hhmm(hi)}, every day · at most {need(rules.get('per_day'), 'merges a day')} "
+    return [{'id': 'merge-default', 'icon': '🧩', 'title': 'Your other projects',
+            'rule': f"Merges {hhmm(lo)} to {hhmm(hi)}, every day · {many} · at most {need(rules.get('per_day'), 'merges a day')} "
                     'a day in each · only when its tests ran green · money, messages to people, sign-in, deleting and '
                     f"access wait for you · so do client sites ({len(clients)}) and any project not listed",
             'state': state, 'now': now, 'source': os.path.relpath(MERGE_DEFAULT, ROOT)}]

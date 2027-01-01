@@ -44,8 +44,9 @@ class Limits(unittest.TestCase):
             rules = json.load(f)
         lo, hi = rules['hours']
         line = by_id(at(lo))['merge-default']
-        self.assertIn('Covers 1 project listed as yours', line['rule'])  # the example settings' lists
-        self.assertIn(f"{lo}:00 to {hi}:00, every day · at most {rules['per_day']} a day", line['rule'])
+        self.assertIn('1 project listed as yours', line['rule'])  # the example settings' lists
+        self.assertIn(f"at most {rules['per_day']} a day in each", line['rule'])
+        self.assertIn(f'Merges {lo}:00 to {hi}:00, every day', line['rule'])
         self.assertIn('client sites (1)', line['rule'])
         self.assertEqual((line['state'], by_id(at(hi))['merge-default']['state']), ('open', 'closed'))
         off = next(x for x in limits.view(at(lo), {'stopped': 'x', 'repos': {}}, at(lo)) if x['id'] == 'merge-default')
