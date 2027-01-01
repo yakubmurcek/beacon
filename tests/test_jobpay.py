@@ -211,7 +211,8 @@ class View(unittest.TestCase):
         with mock.patch.object(pay, 'load', return_value=summary):
             sub = pay.labs(EXAMPLE)['items'][0]['sub']
         self.assertIn('state pay survey (ISPV) 2025, Whole country: half earn over 100,000 Kč a month, about 25,500 people', sub)
-        self.assertIn('15 vacancies at the labour office on 2026-12-25; of the 10 that state a full-time monthly pay, half offer', sub)
+        self.assertIn('15 vacancies at the labour office on 2026-12-25; '
+                      'of the 10 that state a full-time monthly pay, half offer', sub)
 
     def test_the_ask_is_for_him_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
