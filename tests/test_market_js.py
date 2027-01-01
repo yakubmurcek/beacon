@@ -215,6 +215,66 @@ await start('?tab=places');
 say(document.getElementById('view-places').querySelectorAll('.mk-doubt').map((x) => x.text.trim()));
 """), ['W', 'P'])
 
+    TOOLS = """
+const tools = { verdict: [{ icon: 'cube', says: 'Start here' }], avoid: [], limits: [], products: [], ours: null,
+  kinds: { calculator: { label: 'Price calculator', what: 'W', price: 'From 100', proof: 'none' } },
+  trades: { roof: { tool: 'calculator', second: null, why: 'Quotes', ask: 'How many?', show: '', shot: false,
+    examples: [{ firm: 'Made-up', url: 'https://example.com/c', does: 'D' }] } },
+  counts: { roof: { read: 9, have: 2, open: 3, asks: 1 } } };
+const { toolBoard, toolLine, toolNote } = await web('market-tools.js');
+const niches = new Map([['roof', { id: 'roof', label: 'Roofers', group: 'Crafts' }]]);
+"""
+
+    def test_the_tools_say_how_many_firms_and_a_trade_opens(self):
+        self.assertEqual(self.run_js(self.TOOLS + """
+let picked = '';
+const all = toolBoard(tools, niches, (id) => { picked = id; }), card = all.querySelector('.mk-tool');
+card.on.click();
+say([picked, ['3 firms can pay', '2 of 9 sites have one', 'No proof yet', '1 of them'].map((x) => all.text.includes(x))]);
+"""), ['roof', [True] * 4])
+
+    def test_a_firm_is_offered_a_tool_or_shown_its_own(self):
+        self.assertEqual(self.run_js(self.TOOLS + """
+const line = (tool) => toolLine({ niche: 'roof', url: 'https://example.com', tool }, tools)?.text || '';
+const own = { kind: 'calculator', says: 'Count it', url: 'https://example.com/c' };
+say([line({ offer: 'calculator', pages: 4, asks: 'x', has: [{ ...own, away: true }] }).includes('Offer them: price calculator'),
+  line({ offer: '', pages: 4, has: [own] }).includes('They already have'), line({ offer: '', pages: 4, has: [] }),
+  toolLine({ niche: 'roof' }, null), toolNote('cafe', tools), toolNote('roof', null), toolNote('roof', tools, null).text.includes('3 firms')]);
+"""), [True, True, '', None, None, None, True])
+
+    OFFERED = """
+const TOOLS = { verdict: [], avoid: [], limits: [], products: [], ours: null, kinds: { calculator: { label: 'Calculator', what: 'W', proof: 'none' } },
+  trades: { roof: { tool: 'calculator', second: null, why: 'Quotes', ask: '', show: '', shot: false, examples: [] },
+    boats: { tool: 'calculator', second: null, why: 'No such firm here', ask: '', show: '', shot: false, examples: [] } },
+  counts: { roof: { read: 3, have: 1, open: 2, asks: 0 } } };
+const withTools = (search) => open(search, 'Big', { tools: TOOLS, cols: [...COLS, 'offer'], firms: FIRMS.map((f) => (f[0] === 'a' || f[0] === 'b' ? [...f, 'calculator'] : f)) });
+const shown = () => document.getElementById('view-tools').text;
+"""
+
+    def test_a_trade_lists_exactly_the_firms_its_card_counts(self):
+        self.assertEqual(self.run_js(self.CITY + self.OFFERED + """
+await withTools('?tab=tools&district=North');
+const seen = [[rows(), shown().includes('2 firms can pay')]];
+tap('tool:roof'); seen.push([rows(), location.search, shown().includes('All trades')]);
+tap('tool:close'); seen.push([rows(), location.search]);
+tap('tab:niches'); tap('niche:roof'); tap('tab:tools'); seen.push([rows(), shown().includes('All trades')]);
+tap('tab:niches'); tap('niche:tool'); seen.push([rows(), location.search]);
+say(seen);
+"""), [['a', True], ['ab', '?niche=roof&segment=all&offer=1&tab=tools', True], ['abc', '?tab=tools'], ['abc', False],
+       ['ab', '?niche=roof&segment=all&offer=1&tab=tools']])
+
+    def test_a_trade_this_city_does_not_have_opens_all_of_them(self):
+        self.assertEqual(self.run_js(self.CITY + self.OFFERED + """
+await withTools('?tab=tools&niche=boats&offer=1');
+say([shown().includes('firms can pay'), shown().includes('All trades')]);
+"""), [True, False])
+
+    def test_a_city_without_the_research_has_no_such_tab(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?tab=tools');
+say([Boolean(at('tab:tools')), rows(), views()]);
+"""), [False, 'abc', 'firm'])
+
     def test_a_place_in_words(self):
         self.assertEqual(self.run_js("""
 const { nine, standing, strip, way } = await web('market-places.js');

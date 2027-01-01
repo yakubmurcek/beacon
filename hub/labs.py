@@ -461,7 +461,7 @@ class Labs:
                               '1-10 for finding clients and for finding a job, by who is in the room; good = 6+, worth going',
                               lambda s, d: s.networking_events()),
         'market': ('who in one city could want a new website: the firms to approach first (count = all of them), '
-                   'how many sites are AI-built, and the best niches with money and need 0-100; the whole map is on /market',
+                   'how many sites are AI-built, and the best niches with money and need 0-100; `tools` = what each trade could buy besides a website; the whole map is on /market',
                    lambda s, d: s.market_map()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
         # His game's playtests: strangers who opted in to send their runs (counts only, never who played).

@@ -1327,10 +1327,12 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
 | `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
 | `_places.json` | where to sell next: `{made, countries, cities, next, head_to_head, warn}`, each fact with its own source and year. The whole format is in the docstring of `hub/places.py`; only the names are needed |
-| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
+| `_tools.json` | what more than a website each trade could buy (a calculator, a configurator, live 3D …): kinds with price and proof, trades best first, what else people customise, what to leave. The whole format is in the docstring of `hub/sitetools.py` |
+| `<city>.tools.json` | which of those tools was seen on the saved pages of each site: `{host: {pages, has, asks}}` |
+| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice; `tool-<niche>.jpg` is a working tool of that trade |
 
 - `GET /api/market` (every firm as a short row under `cols`, and `refused`: the firms that said no to calls), `/api/market/firm?id=`,
-  `/api/market/base`, `/api/market/places` (the same for every city), `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
+  `/api/market/base`, `/api/market/places` (the same for every city), `/api/market/shot?id=` (`&view=desk`, `phone`, `stale`, or `tool` with a niche as the id): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
 - `POST /api/market/letter {"id", "note", "city"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
 - May he call them: a firm has `call` (the state, why, what was said) and `phones` (`[{text, url}]`) instead of its raw number,
@@ -1342,6 +1344,10 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   what is against it; a tap opens whether a firm that never asked may be written to or called, do they answer, do they
   speak English, prices, firms, rivals, paying on time, each against the other places and with its source and year. An
   uncertain answer says so (a fact's `note`), one not found is never filled in; only the three doubts in `warn` stand under them all. The file's `score` only sorts and never reaches the page.
+- Tools (`hub/sitetools.py`, `web/market-tools.js`): a firm gets a tool to offer when its trade wants one, it can pay, its site
+  works and was read, and it neither shows a tool of the kind (or second kind) the trade wants nor links to one. A good website is no obstacle, so the "Sell them a tool" filter looks through
+  every kind of firm. "N of M sites have one" counts only that kind, on the firm's own domain. "None seen" is never said as "has none",
+  and the letter's task is told to look again and never to promise more enquiries.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
@@ -1359,7 +1365,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   a fresh year proves nothing (most footers renew themselves).
 - The page: the firms on the left all the time with their filters (first those to write to; "All" is a tap), and on the
   right one tab at a time: the open firm, full size (the first of the list by itself; on a phone a sheet over the page), the
-  niches, the map, the places to sell in next, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
+  niches, the tools to sell them, the map, the places to sell in next, and the data behind it (funnel, what the sites are built with, sources). Nothing drops open, and a score
   is said in words, never as a bare number. The arrow keys go through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.

@@ -1444,6 +1444,14 @@
    "when": "with a market file in, open for the owner's login only"
   },
   {
+   "id": "market.tools",
+   "page": "market",
+   "label": "What more than a website to sell, by trade",
+   "kind": "card",
+   "selector": ".mk-toolview",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
    "id": "market.places",
    "page": "market",
    "label": "Countries and cities to sell in next",
