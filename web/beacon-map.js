@@ -222,6 +222,7 @@ function knobs(live) {
   w.insertBefore(pips, w.querySelector('small'));
   return h('section', { class: 'map-sec' },
     h('h3', {}, '🎛️ Knobs, as they really run'),
+    live.prs.path_unread ? h('p', { class: 'map-note' }, `${num(live.prs.path_unread)} of the open PRs are not read yet: whether anything can merge them shows in a while.`) : null,
     h('div', { class: 'map-knobs' },
       w,
       k('Runs a day', c.runs_a_day ? `${c.runs_a_day}` : 'No cap', c.runs_a_day ? `set in ${c.runs_from === 'units' ? 'the worker units' : 'the code'}`
@@ -330,7 +331,7 @@ const LIVE = {
   router: (n, L) => ({ label: n.label, sub: `${cap(L.router.model || '?')} · every ${L.router.every}`, badge: null, kind: 'violet' }),
   queue: (n, L) => ({ label: n.label, sub: L.tasks.queue ? 'most urgent first' : 'empty right now', badge: L.tasks.queue, kind: L.tasks.queue ? '' : 'idle' }),
   workers: (_n, L) => ({ label: `${L.workers.count} workers`, sub: L.workers.machines.length ? `on ${L.workers.machines.join(', ')}` : 'no machine reports them', badge: L.workers.count, kind: L.workers.bad ? 'bad' : '' }),
-  gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge${L.prs.path_unread ? ` · ${num(L.prs.path_unread)} not read yet` : ''}` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
+  gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
   stuck: (n, L) => ({ label: n.label, sub: `untouched ${L.tasks.stuck_hours} h or more`, badge: L.tasks.stuck, kind: L.tasks.stuck ? 'bad' : 'idle' }),
 };
 function nodeText(f, n) {

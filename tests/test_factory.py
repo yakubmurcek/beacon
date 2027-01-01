@@ -52,7 +52,7 @@ class Loose:
         self.counts = {'stalled': 0, 'unmerged': 0, 'red': 0, 'no_path': 0, **counts}
 
     def view(self):
-        return {'counts': {'path_unread': 0, **self.counts}, 'error': self.error}
+        return {'counts': self.counts, 'error': self.error}
 
 
 class Endings:
