@@ -36,7 +36,8 @@ def clean(doc: object) -> Obj:
              for k, v in obj(d.get('kinds')).items() if (x := obj(v)).get('label')}
     trades: dict[str, Obj] = {
               k: {'tool': x['tool'], 'second': x.get('second') if x.get('second') in kinds else None, 'fit': x.get('fit'),
-                  'needs': words(x.get('needs')), 'rank': x.get('rank') or 999, **{t: line(x.get(t)) for t in ('why', 'show', 'ask')},
+                  'needs': words(x.get('needs')), 'rank': x.get('rank') or 999,
+                  **{t: line(x.get(t)) for t in ('why', 'show', 'ask')},
                   'examples': [{'firm': line(e.get('firm')), 'does': line(e.get('does')), 'url': u}
                                for e in rows(x.get('examples')) if (u := link(e.get('url')))]}
               for k, v in obj(d.get('trades')).items() if (x := obj(v)).get('tool') in kinds and x.get('fit') in FITS}
