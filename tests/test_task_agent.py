@@ -957,6 +957,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('Back with you after 3 failed runs in a row', now['comments'][-1]['text'])
         self.assertEqual(len([m for m in self.messages() if 'stopped short' in m]), 1)  # his phone rings once, at the end
 
+    def test_a_runs_own_last_words_never_start_the_count_anew(self):
+        tid = self.tagged(1)[0]
+        for minutes in (50, 30):
+            self.fails(tid, minutes, '⚠️ The agent stopped without finishing: x.\n\nIts last words: Back with you soon'
+                                     '\n\nIt tries again by itself in 5 minutes (failed 1 of 3 times).')
+        self.assertEqual(len(self.agent.failed_runs(self.tasks.get(tid)['comments'])), 2)
+
+    def test_a_mistyped_launch_starts_nothing(self):
+        with unittest.mock.patch.object(self.agent, 'launch') as launch:
+            for argv in (['--dryrun'], ['--help'], ['--dry-run', 'x']):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(self.agent.main(['launch', *argv]), 2)
+            launch.assert_not_called()
+
     def test_his_word_or_handing_it_over_again_starts_the_count_anew(self):
         tid = self.tagged(1)[0]
         self.fails(tid, 50)

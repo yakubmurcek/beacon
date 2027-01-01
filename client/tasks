@@ -468,7 +468,7 @@ MCP_VERBS = (
     ('publish', 'post', r'(tweet|toot|post|publish|release|launch)(_|$)'),
     ('pay', 'payment', r'(pay|payout|subscribe|donate|topup|top_up|purchase|checkout|order|upgrade_plan)(_|$)'),
 )
-MCP_PAY_SERVERS = re.compile(r'stripe|paypal|paddle|lemonsqueezy')
+MCP_PAY_SERVERS = re.compile(r'stripe|pay_?pal|paddle|lemon_?squeezy')
 MCP_WRITE = re.compile(r'^(create|update|add|merge|push|close|reopen|fork|request|finalize|pay|cancel|send|void|set|put|assign|'
                        r'submit|dismiss|enable|disable|rerun|run|trigger|dispatch|lock|unlock|transfer)_|_write$')
 MCP_GUESTS = re.compile(r'attendee|guest|invitee|participant')
@@ -513,7 +513,7 @@ def _readings(cmd):
     def reading(names, i):
         picked = {k: (v[i:i + 1] or v[-1:])[0] for k, v in names.items()}
         return VAR.sub(lambda m: picked.get(m.group(1), m.group(0)), cmd)
-    out = [reading(known, i) for i in range(min(max(map(len, known.values()), default=1), 6))]
+    out = [reading(known, i) for i in range(min(max(map(len, known.values()), default=1), 24))]
     if len(known) < len(vals):
         out.append(reading(vals, 0))
     built = {k for k, v in known.items() if '$' in ''.join(m.group(2) for m in ASSIGN.finditer(cmd) if m.group(1) == k)}
@@ -884,7 +884,7 @@ def _substitutions(cmd):
             continue
         if q == "'":
             q = None if c == "'" else q
-        elif c in '\'"':
+        elif c == '"' or (c == "'" and not q):  # an apostrophe inside double quotes is only a letter
             q = None if q == c else c
         elif c == '`':
             end = cmd.find('`', i + 1)
@@ -1605,8 +1605,8 @@ HOLD_ON = (r'\b(hold (off|on)|nejdriv|nejprve|napred|show me|ukaz mi|send me|sen
                      r'vlastne|away\b|right\b|mne\b)|\bno\b(?! (jo|jasne|tak|problem|worries)\b)|\.\.\.|…|👎')
 # A sentence that asks how things stand ("did you send it", "is it in production yet") gives no go-ahead, with
 # or without its question mark (he dictates). "Can you deploy it?" is an order in polite clothes.
-ASKS = re.compile(r'^\W*(did|do|does|is|are|was|were|have|has|had|why|what|when|where|who|which|how|should|shall|'
-                  r'jak|proc|kdy|kde|co|kdo|uz|je|jsou|bylo|byl|mas|mate|poslal|odeslal|nasadil|smazal|bude)\b')
+ASKS = re.compile(r'^\W*(did|do(?! (?:it|that|this|so)\b)|does|is|are|was|were|have|has|had|why|what|when|where|who|which|how|'
+                  r'should|shall|jak|proc|kdy|kde|co|kdo|uz|je|jsou|bylo|byl|mas|mate|poslal|odeslal|nasadil|smazal|bude)\b')
 REQUEST = re.compile(r'^\W*((can|could|would|will) you|muzes|muzete|mohl bys|mohla bys|please|prosim)\b')
 MARKUP = ('<', '[request interrupted', 'caveat:', 'this session is being continued')
 YES_HOURS = 24  # his yes in the chat holds as long as an answer on the page does

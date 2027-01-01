@@ -513,6 +513,19 @@ class ReviewFindingsTest(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_a_fifth_look_at_the_shell_the_servers_and_do_it(self):
+        for cmd in ('echo "it\'s $(npm publish)"', 'git commit -m "don\'t $(rm -rf ~/shop)"', 'echo "it\'s `npm publish`"'):
+            self.assertTrue(bash(cmd), cmd)  # an apostrophe inside double quotes hides nothing
+        self.assertIsNone(bash("echo 'it is $(npm publish)'"))  # single quotes: only text
+        for server in ('PayPal', 'claude_ai_PayPal', 'LemonSqueezy', 'paypal', 'stripe'):
+            self.assertEqual((T.risky_call(f'mcp__{server}__create_order', {}) or [''])[0], 'pay', server)
+        many = ''.join(f'D=$TMPDIR/{i}; rm -rf $D; ' for i in range(8))
+        self.assertIsNone(bash(many))
+        self.assertTrue(bash(many + 'D=~/shop; rm -rf $D'))
+        for said in ('do it', 'Do it.'):
+            self.assertTrue(self.yes('delete', ('agent', 'Delete the old worktree?'), ('human', said)), said)
+        self.assertIsNone(self.yes('delete', ('agent', 'Delete the old worktree?'), ('human', 'do you need it')))
+
     # 1: a chat yes is tied to the action and to the moment
     def test_1_a_bare_yes_answers_only_the_agents_last_question_about_this_action(self):
         self.assertIsNone(self.yes('send', ('human', 'ok')))  # a yes to nothing

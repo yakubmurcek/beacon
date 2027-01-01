@@ -2270,7 +2270,7 @@ BACK = 'Back with you'
 def failed_runs(comments):
     """When the agent's runs on this task failed since his last word on it, or since it last came back to him."""
     mine = [c for c in comments[phase_start(comments):] if c['author'] == ME and c['text'].startswith(FAILED_RUN)]
-    back = [i + 1 for i, c in enumerate(mine) if BACK in c['text']]
+    back = [i + 1 for i, c in enumerate(mine) if BACK in c['text'].rsplit('\n\n', 1)[-1]]  # never the run's own last words
     return [c['at'] for c in mine[max(back or [0]):]]
 
 
@@ -4666,6 +4666,9 @@ COMMANDS = {'pause': lambda _w: pause('pause'), 'resume': lambda _w: pause('resu
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['launch'] and argv[1:] not in ([], ['--dry-run']):
+        print('task-agent launch takes only --dry-run', file=sys.stderr)  # a typo must not start paid runs
+        return 2
     if argv and argv[0] in COMMANDS:
         return COMMANDS[argv[0]](argv[1:])
     p = argparse.ArgumentParser(description='Work the next task handed to the agent.')
