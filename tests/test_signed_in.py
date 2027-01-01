@@ -60,8 +60,8 @@ class SignedIn(unittest.TestCase):
         return subprocess.run(['node', *args], env={**env, **({'TASKS_TOKEN': key} if key else {})}, cwd=ROOT,
                               capture_output=True, text=True, timeout=60, check=False)
 
-    def walk(self, key):
-        r = self.node(['--input-type=module', '-e', WALK, f'file://{ROOT}/scripts/signed_in.mjs', self.url], key)
+    def walk(self, key, hub=''):
+        r = self.node(['--input-type=module', '-e', WALK, f'file://{ROOT}/scripts/signed_in.mjs', hub or self.url], key)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -75,6 +75,9 @@ class SignedIn(unittest.TestCase):
     def test_a_wrong_or_missing_key_is_the_problem_named(self):
         self.assertIn('the hub refused TASKS_TOKEN', self.walk('wrong')['refused'])
         self.assertIn('no TASKS_TOKEN in the env or the vault', self.walk('')['refused'])
+
+    def test_the_key_goes_to_a_hub_on_this_box_only(self):
+        self.assertIn('is not on this box', self.walk(KEY, 'http://hub.example.com')['refused'])
 
     def test_the_page_check_stops_there_and_blames_no_selector(self):
         r = self.node(['scripts/layout_check.mjs', self.url], '')

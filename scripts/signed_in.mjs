@@ -13,15 +13,19 @@ const COOKIE = 'page-check';
 /** The agents' token: the env's, else the vault's (as client/tasks finds it); '' when this box has neither. */
 function token() {
   if (process.env.TASKS_TOKEN) return process.env.TASKS_TOKEN;
-  try {  // NOSONAR: the operator's own key helper, found on their PATH
-    return execFileSync('secrets', ['get', 'TASKS_TOKEN'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const quiet = { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] };
+  try {
+    return execFileSync('secrets', ['get', 'TASKS_TOKEN'], quiet).trim();  // NOSONAR(S4036): the operator's own key helper, on their PATH
   } catch { return ''; }
 }
 
-/** Opens the door to `hub`. Returns its address, the cookie that opens it and close(). Throws when the hub knows no such login. */
+/** Opens the door to `hub`, a hub on this box: the token is sent nowhere else, whatever address was typed. Returns its address, the cookie that opens it and close(). Throws when the hub knows no such login. */
 export async function signedIn(hub, key = token()) {
+  const { hostname, port } = new URL(hub);
+  if (!['127.0.0.1', 'localhost'].includes(hostname)) throw new Error(`${hub} is not on this box: run the page check where the hub runs`);
+  const home = { host: '127.0.0.1', port: Number(port) || 80 };
   const auth = key ? { authorization: `Bearer ${key}` } : {};
-  const who = await fetch(new URL('/api/tasks/auth', hub), { headers: auth });
+  const who = await fetch(`http://${home.host}:${home.port}/api/tasks/auth`, { headers: auth });
   await who.body?.cancel();
   if (!who.ok) {
     throw new Error(`not signed in to ${hub} (${key ? 'the hub refused TASKS_TOKEN' : 'no TASKS_TOKEN in the env or the vault'}):`
@@ -34,7 +38,7 @@ export async function signedIn(hub, key = token()) {
     if (!(req.headers.cookie || '').split('; ').includes(`${COOKIE}=${pass}`)) { no(403, 'only for the page check'); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { no(403, 'the page check only reads'); return; }
     const { cookie: _, ...headers } = req.headers;
-    const up = http.request(new URL(hub), { path: req.url, method: req.method, agent, headers: { ...headers, host: new URL(hub).host, ...auth } }, (got) => {
+    const up = http.request({ ...home, path: req.url, method: req.method, agent, headers: { ...headers, host: `${home.host}:${home.port}`, ...auth } }, (got) => {
       res.writeHead(got.statusCode || 502, got.headers);
       got.on('error', () => res.destroy());
       got.pipe(res);
