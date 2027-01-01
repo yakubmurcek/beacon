@@ -45,8 +45,11 @@ AS_HOOK = __name__ == '__main__' and sys.argv[1:2] == ['hook-gate']
 CRASH_RISK = re.compile(r'send|mail|smtp|\bsms\b|publish|release|deploy|--prod|\brm\s|delete|remove|\bdrop\s|truncate|trash|'
                         r'--force|push|merge|stripe|pay|refund|post_|reply|comment|invite|gate-mode|unlink|destroy|purge|'
                         r'charge|purchase|checkout_|create_?checkout|(place|create)_?order|subscri|buy|transfer|donate|'
-                        r'top_?up|invoice|\bgit\b[^\n]*\b(reset|clean|restore|stash|'
-                        r'branch\b[^\n]*\s-d|(checkout|switch)\b[^\n]*\s(--\s|-f|--force|--discard|\.))', re.I)
+                        r'top_?up|invoice|swaks|mutt|postmark|brevo|twilio|facebook|slack|discord|apify|twine|\bpublic\b|gist|gh-pages|'
+                        r'/pages\b|altool|fastlane|\beas\s|asc\.mjs|reddit|tweets|roblox|rbxcloud|of=/dev/|mkfs|wipefs|shred|'
+                        r'zpool|zfs|archive|\bdrop\b|vercel|supabase|heroku|dns_records|invites|\bgh\s+(issue|pr|api)\b|'
+                        r'\benv\s+(add|rm|remove|update)\b|\bgit\b[^\n]*\b(reset|clean|restore|stash|'
+                        r'branch\b[^\n]*\s-d|(checkout|switch)\b[^\n]*\s(--\s|-\w*f|--force|--discard|\.))', re.I)
 
 
 def _rough_text(x):
@@ -1189,12 +1192,20 @@ def _ansi_c(m):
     return word if re.fullmatch(r'[\w./:@+=,-]+', word) else "'" + word.replace("'", ' ') + "'"
 
 
+def _restore_flags(m):
+    """`git restore -S` only unstages and `-s` names a source: spelled out while the capitals are there to tell."""
+    def full(f):
+        return ''.join(f' --{name}' for c, name in (('S', 'staged'), ('W', 'worktree')) if c in f.group(1)) or f.group(0)
+    return re.sub(r'\s-([qpmSW]+)(?=\s|$)', full, m.group(0))
+
+
 def _as_run(raw):
     """A command with the dress taken off that hides its words from the rules: --method=DELETE, -sXDELETE,
     $(echo publish), ${IFS}, a line continuation."""
     cmd = re.sub(r'\\\n', ' ', raw)
     cmd = re.sub(r"(?<![\w\\])\$'((?:\\.|[^'\\])*)'", _ansi_c, cmd)
     cmd = re.sub(r'\$\{(?:TMPDIR|TMP|TEMP):?-/(?:var/|private/)?tmp/?\}', '$TMPDIR', cmd)
+    cmd = re.sub(r'\bgit\b[^|;&\n]*?\srestore\s[^|;&\n]*', _restore_flags, cmd)
     cmd = re.sub(r'(\s(?:--method|--request|-x))=', r'\1 ', cmd, flags=re.I)
     cmd = re.sub(r'(\s-[a-wyzA-WYZ]+)X\s*(?=(delete|post|put|patch)\b)', r'\1 -X ', cmd, flags=re.I)
     cmd = re.sub(r'\$\{?IFS\}?', ' ', cmd)
@@ -1512,15 +1523,33 @@ YES_WORDS = {
     'account': r'\bvypn|\bzapn|\bprepn|\bswitch|\bturn\b|\bset\b|\bdisable|\benable|\benforce',
 }
 # What the agent's own question must name for a bare "ok" to answer it (its nouns too: deletion, odeslání).
+# Whole words, and the verb: "dropdown", "product" and "Postgres" name no action, nor do "the release notes" or "a send button".
+NOUN = r'(?<!\bthe )(?<!\ba )(?<!\bthis )(?<!\bthat )(?<!\bour )(?<!\bblog )(?<!\bmove )(?<!\bmoving )'  # (not "the post")
+THING = (r'(?!\s+(buttons?|links?|icons?|fields?|forms?|labels?|dialogs?|menus?|handlers?|endpoints?|scripts?|functions?|flow|'
+         r'notes|page|preview|conflicts?|commits?)\b)')  # (not "send button")
 ASK_WORDS = {
-    'send': r'posl|posil|odesl|odesil|\bsend|\bsent\b|mail|\breply|odpov|forward|message|zprav',
-    'pay': r'zaplat|platb|\bkup|koup|objedn|\bpay|\bbuy|purchas|\border|subscri|predplat|refund',
-    'publish': r'publik|zverejn|\bpost|publish|launch|releas|\bvyd[aei]|submit',
-    'delete': r'smaz|vymaz|\bmaz[ae]|delet|remov|odstran|\bdrop|\bwipe|zrus|purge|discard|\breset|zahod',
-    'live': r'deploy|nasad|nasaz|\bprod|\bostr|\blive\b|merge|mergn|\bship',
-    'people': r'posl|napis|koment|comment|\breply|odpov|oslov|pozv|invit|\bissue|pull request|\bpr\b',
-    'account': r'\bgate\b|\bbran[auy]\b|pojistk|\bguard\b',
+    'send': NOUN + r'(send|sending|reply|replying|forward|forwarding)|be sent|(pre)?po(slat|slu|sleme|silat|silam|silame)|'
+                   r'ode(slat|slu|sleme|silat|silam)|odpove(det|dit)',
+    'pay': NOUN + r'(pay|paying|buy|buying|purchase|purchasing|subscribe|subscribing|refund|refunding)|be (purchased|refunded)|'
+                  r'(order|ordering) (it|this|them|one|the)|place (the|an|this) order|zaplat(it|im|ime)|koup(it|im|ime)|'
+                  r'kupovat|objedn(at|am|ame|avat)|predplat(it|im|ime)',
+    'publish': NOUN + r'(publish|publishing|post|posting|launch|launching|release|releasing|submit|submitting)|'
+                      r'be (published|posted|launched|released|submitted)|publik(ovat|uji|uju|ujeme)|zverejn(it|im|ime|ovat)|'
+                      r'postn(out|u|eme)|vydam|vydame',
+    'delete': NOUN + r'(delete|deleting|remove|removing|drop|dropping|wipe|wiping|purge|purging|discard|discarding|reset|'
+                     r'resetting)|be (deleted|removed|dropped|wiped|purged|discarded|reset)|(vy|s)maz(at|u|eme)|mazat|'
+                     r'odstran(it|im|ime|ovat)|zrus(it|im|ime)|zahod(it|im|ime)',
+    'live': NOUN + r'(deploy|deploying|merge|merging|ship|shipping)|be (deployed|merged|shipped)|(go|going|put it) live|'
+                   r'(push|put|release|move) (it |this |them )?(to|into) prod(uction)?|nasa(dit|dim|dime|zovat|zuju|zuji)|'
+                   r'merg(nout|nu|neme)|na ostr(y|ou|e)',
+    'people': NOUN + r'(reply|replying|invite|inviting)|be invited|(comment|commenting) on|'
+                     r'(post|leave|write|send) (the|a|this|that) (comment|reply)|(open|create|file|close|reopen|submit) '
+                     r'((the|a|an|this|that) )?(new )?(issue|pr|pull request)|(o)?komentovat|po(slat|slu|sleme)|'
+                     r'odpove(det|dit)|oslov(it|im|ime)|pozv(at|u|eme)',
+    'account': r'(turn|switch|set|change|lower|raise|disable|enable|vypn\w+|zapn\w+|prepn\w+|zmen\w+)\b[^?]*'
+               r'\b(gate|bran[auy]|pojistk\w*|guard)',
 }
+ASK_WORDS = {kind: rf'\b(?:{words})\b{THING}' for kind, words in ASK_WORDS.items()}
 GENERIC_YES = re.compile(r'^\W*(ano|jo|jj|jasne|ok|okay|oki|yes|yep|yeah|sure|go|go ahead|do it|udelej( to)?|jed|'
                          r'souhlas(im)?|schval(uji|eno)?|approved?|potvrzuji|klidne|v poradku|muzes|dobre|sounds good|'
                          r'perfektni|super|parada|zapni)\b')
@@ -1639,7 +1668,7 @@ DONE = re.compile(r'^(done|ok|okay|passed|succeeded|successful|finished|complete
 # Forms that tell what was or will be done, or name it, not an order: poslal, smažu, nasadím, smazáno, deployment.
 NOT_ORDER = re.compile(r'(al|il|el|ol|ul|la|li|lo|ly|[^aeiou]u|ju|im|am|em|ime|ame|eme|ed|ing|s|'
                        r'[ae]n[aeoiy]|ut[aeoiy]|ment|ion)$')
-GATE_NOUN = re.compile(r'\b(gate|bran[auy]|pojistk\w*|guard)(\s+(to|on|off|na|do|mode)\b|\s*$)')
+GATE_NOUN = re.compile(r'\b(gate|bran[auy]|pojistk\w*|guard)(\s+(to|on|off|na|do|mode)\b|[\s.,!;:]*$)')
 CZ_ORDER = re.compile(r'(posli|poslete|odesli|smaz|smazte|vymaz|nasad|nasadte|zaplat|kup|objednej|publikuj|zverejni|pust|vydej|'
                       r'napis|komentuj|odpovez|oslov|pozvi|uklid|odstran|mergni|vypni|zapni|prepni)$')
 
