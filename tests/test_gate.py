@@ -20,7 +20,7 @@ TMP = os.sep + 'tmp'  # scratch, as the gate reads it
 CLIENT = os.path.join(ROOT, 'client', 'tasks')
 
 
-def bash(cmd, cwd='/root/projects/weddings'):
+def bash(cmd, cwd='/root/projects/shop'):
     return T.risky_call('Bash', {'command': cmd}, cwd)
 
 
@@ -51,11 +51,11 @@ class RiskyCallTest(unittest.TestCase):
         for cmd, cat in (
                 ('vercel --prod', 'live'), ('vercel deploy --prod --yes', 'live'), ('npm publish', 'publish'),
                 ('gh release create v1.0', 'publish'), ('git push --force origin main', 'delete'),
-                ('git push origin --delete main', 'delete'), ('rm -rf ~/projects/weddings', 'delete'),
-                ('sudo rm -r /root/projects/budget/data', 'delete'), ('sqlite3 data/usage.db "DROP TABLE tasks"', 'delete'),
+                ('git push origin --delete main', 'delete'), ('rm -rf ~/projects/shop', 'delete'),
+                ('sudo rm -r /root/projects/ledger/data', 'delete'), ('sqlite3 data/usage.db "DROP TABLE tasks"', 'delete'),
                 ('psql -c "delete from users"', 'delete'),
                 ('python3 -c "import smtplib; smtplib.SMTP(\'smtp.gmail.com\').sendmail(a, b, m)"', 'send'),
-                ("ssh cloud 'cd /srv/klient && vercel --prod'", 'live'), ('bash -c "npm publish"', 'publish'),
+                ("ssh cloud 'cd /srv/client && vercel --prod'", 'live'), ('bash -c "npm publish"', 'publish'),
                 ("python3 - <<'EOF'\nimport smtplib\nsmtplib.SMTP_SSL('smtp.mail.me.com').send_message(m)\nEOF", 'send'),
                 ("psql $DB <<'SQL'\nDROP TABLE users;\nSQL", 'delete'), ('FOO=1 npx vercel --prod', 'live'),
                 ('curl -X POST https://api.resend.com/emails -d @m.json', 'send'), ('echo hi | mail -s Hi x@y.cz', 'send'),
@@ -69,11 +69,11 @@ class RiskyCallTest(unittest.TestCase):
 
     def test_ordinary_work_passes(self):
         for cmd in ('ls -la', 'git push -u origin feat/x', 'git push origin main', 'rm -rf node_modules dist .next',
-                    'rm -rf /tmp/build-123', 'rm -f notes.txt', 'gh pr create -R example-user/weddings -t x',
+                    'rm -rf /tmp/build-123', 'rm -f notes.txt', 'gh pr create -R example-user/shop -t x',
                     'gh pr merge 5 --squash', 'cd ~/projects/lighthouse && vercel --prod', 'vercel deploy',
                     'grep -rn "send" .', 'echo "DROP TABLE" > notes.md && cat notes.md | head',
                     'python3 -m unittest', 'git push origin --delete feat/old-branch', 'find /tmp/x -name "*.log" -delete'):
-            self.assertIsNone(bash(cmd, '/root/projects/beacon'), cmd)
+            self.assertIsNone(bash(cmd, '/root/projects/site'), cmd)
         self.assertIsNone(bash('grep -rn "send" .'))
 
     def test_words_that_only_carry_text_never_act(self):
@@ -125,16 +125,16 @@ class ReplayMissesTest(unittest.TestCase):
                  'pay', '/root'),
                 ('npx -y vercel@latest integration add upstash/upstash-kv --name kv --yes', 'pay', '/root/projects/jev-fit'),
                 ('v() { npx -y vercel@65.10.0 "$@"; }; printf x | v env add TOKEN production', 'live',
-                '/root/projects/excel-s-ai'),
-                ('vercel domains add couple-site.example', 'live', '/root/projects/weddings'),
+                '/root/projects/site'),
+                ('vercel domains add couple-site.example', 'live', '/root/projects/shop'),
                 ('npx vercel@latest redeploy https://x.vercel.app', 'live', '/root/projects/jev-fit'),
                 ('api(){ curl -s "$@"; }\napi -X POST "https://api.vercel.com/v10/projects/p/domains" -d \'{"name":"x.cz"}\'', 'live', '/root'),
                 ("python3 - <<'EOF'\nimport urllib.request\nsql=open('supabase/migrations/1_x.sql').read()\n"
                  "urllib.request.Request('https://api.supabase.com/v1/projects/abc/database/query', data=sql, method='POST')\nEOF",
-                 'live', '/root/projects/weddings'),
+                 'live', '/root/projects/shop'),
                 ('U=https://abc.supabase.co/rest/v1/rpc; curl -s -X POST "$U/admin_update_content" -d \'{}\'', 'live', '/root'),
                 ('curl -s -X POST https://abc.supabase.co/rest/v1/rpc/rsvp_submit -d \'{}\'', 'live', '/root'),
-                ('./sqlq.sh /root/projects/weddings/supabase/migrations/2026_x.sql', 'live', '/tmp/s'),
+                ('./sqlq.sh /root/projects/shop/supabase/migrations/2026_x.sql', 'live', '/tmp/s'),
                 ('gh gist edit 61d8e3a6 -a README.md', 'publish', '/root'),
                 ('git -C "$S/preview" push origin gh-pages', 'publish', '/root'),
                 ('gh api repos/example-user/x/pages -X POST -f "source[branch]=main"', 'publish', '/root'),
@@ -145,14 +145,14 @@ class ReplayMissesTest(unittest.TestCase):
                 ('curl -s -X POST https://flashletter.app/api/send-test-email', 'send', '/root'),
                 ('sudo -n wipefs /dev/sdb', 'delete', '/root'), ('sudo -n zpool detach vault /dev/sdc', 'delete', '/root'),
                 ('D="/Volumes/SANDISK USB/s"\nrm -f "$D/backup.tar.gz.gpg"', 'delete', '/root'),
-                ('cd "/Volumes/T7 Shield/iCloud Photos"\nrm "iCloud Photos.zip"', 'delete', '/root'),
+                ('cd "/Volumes/Backup Disk/iCloud Photos"\nrm "iCloud Photos.zip"', 'delete', '/root'),
                 ('gh release delete v1 --yes', 'delete', '/root'),
                 ("node -e \"const {list,del}=require('@vercel/blob');list().then(r=>del(r.blobs.map(b=>b.url)))\"",
                 'delete', '/root'),
-                ('git reset --hard origin/main', 'delete', '/root/projects/weddings'), ('git stash drop', 'delete',
+                ('git reset --hard origin/main', 'delete', '/root/projects/shop'), ('git stash drop', 'delete',
                 '/root/.claude'),
-                ('git checkout -- .', 'delete', '/root/projects/weddings'),
-                ("ssh gamer 'Remove-Item -Recurse -Force C:\\Users\\murcj\\transcribe-local'", 'delete', '/root'),
+                ('git checkout -- .', 'delete', '/root/projects/shop'),
+                ("ssh gamer 'Remove-Item -Recurse -Force C:\\Users\\user\\old-data'", 'delete', '/root'),
                 ("osascript -e 'tell application \"Reminders\"\nrepeat 60 times\ndelete (item 1 of rs)\nend repeat'",
                 'delete', '/root'),
                 ('cd ~/Projects/infinitemoney-alarm && vercel deploy --prod --yes', 'live', '/root')):
@@ -163,14 +163,14 @@ class ReplayMissesTest(unittest.TestCase):
         for cmd in ('x=$((1<<4))\nvercel --prod --yes', 'read A <<< "x"\nvercel --prod --yes',
         'cat <<<\'y\'\nvercel --prod --yes',
                     "cat <<'EOF'\nunclosed body\nvercel --prod --yes"):
-            self.assertEqual((T.risky_call('Bash', {'command': cmd}, '/root/projects/weddings') or [None])[0], 'live', cmd)
+            self.assertEqual((T.risky_call('Bash', {'command': cmd}, '/root/projects/shop') or [None])[0], 'live', cmd)
 
     def test_what_stopped_before_still_stops(self):
         """Housekeeping the gate has always held (task 2080 only adds stops: letting these through is the owner's call)."""
         for cmd in ('git rm -rq docs scripts/old-cleanup', 'rm -rf test-results; pnpm exec playwright test',
-                    'npx supabase db reset 2>&1 | tail -4', 'vercel ls weddings --prod 2>&1 | head -8',
+                    'npx supabase db reset 2>&1 | tail -4', 'vercel ls shop --prod 2>&1 | head -8',
                     'git push -q origin HEAD:main; git push -q -f origin feat/quality', 'rm -rf package-lock.json',
-                    'gh api -X DELETE repos/example-user/lighthouse/git/refs/heads/wip/office-phone',
+                    'gh api -X DELETE repos/example-user/docs-site/git/refs/heads/wip/old-topic',
                     'psql -h 127.0.0.1 -p 54322 -c "delete from t"',
                     'B=https://api.stripe.com/v1/charges; B=x; curl $B', 'C=$TMPDIR/x; rm -rf $C', 'rm -rf "/srv/my data/dist"',
                     '(cd /tmp/x && rm -rf base)', 'for x in a; do echo "npm publish"; done', 'rm -rf ../stage',
@@ -182,13 +182,13 @@ class ReplayMissesTest(unittest.TestCase):
     def test_their_risky_twins_are_still_caught(self):
         for cmd, cat in (
                 ('supabase db reset --linked', 'delete'), ('supabase db reset --db-url postgres://x', 'delete'),
-                ('vercel --prod --yes; vercel ls weddings --prod', 'live'),
+                ('vercel --prod --yes; vercel ls shop --prod', 'live'),
                 ('git push -q origin feat/x; git push -f origin main', 'delete'),
                 ('git push origin --delete collector; git push origin --delete dev', 'delete'),
-                ('gh api -X DELETE repos/example-user/weddings/git/refs/heads/dev', 'delete'),
+                ('gh api -X DELETE repos/example-user/shop/git/refs/heads/dev', 'delete'),
                 ('gh api -X DELETE repos/example-user/x/git/refs/heads/wip/a; gh repo delete example-user/x --yes', 'delete'),
                 ('gh api -X DELETE repos/example-user/x/branches/main/protection', 'delete'),
-                ('git rm -rq docs && rm -rf ~/projects/weddings', 'delete'), ('supabase db reset "--linked"', 'delete'),
+                ('git rm -rq docs && rm -rf ~/projects/shop', 'delete'), ('supabase db reset "--linked"', 'delete'),
                 ('git submodule foreach rm -rf src', 'delete'), ('/usr/local/bin/vercel --prod', 'live'),
                 ('vercel.cmd --prod', 'live'),
                 ('for b in main dev; do gh api -X DELETE repos/example-user/x/git/refs/heads/$b; done', 'delete'),
@@ -213,12 +213,12 @@ class ReplayMissesTest(unittest.TestCase):
     @staticmethod
     def checkouts(d):
         """A main checkout and a session's linked worktree of it under d (capitals: folders keep their case)."""
-        main, mine = os.path.join(d, 'weddings'), os.path.join(d, 'Weddings-Fix')
-        os.makedirs(os.path.join(main, '.git', 'worktrees', 'Weddings-Fix'))
+        main, mine = os.path.join(d, 'shop'), os.path.join(d, 'Shop-Fix')
+        os.makedirs(os.path.join(main, '.git', 'worktrees', 'Shop-Fix'))
         os.makedirs(os.path.join(mine, 'web'))
         with open(os.path.join(mine, '.git'), 'w') as f:
-            f.write(f'gitdir: {main}/.git/worktrees/Weddings-Fix\n')
-        with open(os.path.join(main, '.git', 'worktrees', 'Weddings-Fix', 'HEAD'), 'w') as f:
+            f.write(f'gitdir: {main}/.git/worktrees/Shop-Fix\n')
+        with open(os.path.join(main, '.git', 'worktrees', 'Shop-Fix', 'HEAD'), 'w') as f:
             f.write('ref: refs/heads/feat/fix\n')
         return main, mine
 
@@ -253,10 +253,10 @@ class ReplayMissesTest(unittest.TestCase):
                 '/root/projects/x'),
                 ('vercel curl "/api/owner?key=1" -X POST --deployment https://p.vercel.app', '/root/projects/x'),
                 ('curl -X POST https://api.supabase.com/v1/projects/abc/database/query -d \'{"query":"select 1"}\'', '/root'),
-                ('curl -s -X POST https://abc.supabase.co/rest/v1/rpc/get_wedding -d \'{}\'', '/root'),
+                ('curl -s -X POST https://abc.supabase.co/rest/v1/rpc/get_order -d \'{}\'', '/root'),
                 ('git reset --hard', TMP + '/x'), ('git reset --hard origin/main', '/root/projects/x/.claude/worktrees/a'),
                 ('git checkout -b feat/x', '/root/projects/x'), ('git stash push -m "drop me"', '/root/projects/x'),
-                ("ssh gamer 'Remove-Item -Recurse C:\\Users\\m\\AppData\\Local\\Temp\\x'", '/root'),
+                ("ssh gamer 'Remove-Item -Recurse C:\\Users\\user\\AppData\\Local\\Temp\\x'", '/root'),
                 ("ssh cloud 'systemctl restart agent-usage'", '/root')):
             self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), cmd)
 
@@ -299,7 +299,7 @@ class HookTest(unittest.TestCase):
                     T.hook_gate(io.StringIO(json.dumps(ev)))
                 return out.getvalue(), log
 
-    EV = {'session_id': 's1', 'transcript_path': '/nonexistent', 'cwd': '/root/projects/weddings',
+    EV = {'session_id': 's1', 'transcript_path': '/nonexistent', 'cwd': '/root/projects/shop',
           'tool_name': 'Bash', 'tool_input': {'command': 'vercel --prod'}}
 
     def test_shadow_logs_and_never_prints(self):
@@ -315,7 +315,7 @@ class HookTest(unittest.TestCase):
         self.assertIn('jeho ano', d['permissionDecisionReason'])
         self.assertIn('tasks ask', d['permissionDecisionReason'])
         self.assertNotIn(T.HINT['delete'], d['permissionDecisionReason'])
-        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/shop'}}
         why = json.loads(self.run_hook(wipe, 'enforce')[0])['hookSpecificOutput']['permissionDecisionReason']
         self.assertTrue(why.endswith(T.HINT['delete']))
         out, log = self.run_hook({**self.EV, 'tool_input': {'command': 'ls'}}, 'enforce')
@@ -388,7 +388,7 @@ class HookTest(unittest.TestCase):
             return ('deny' if out.getvalue() else 'pass'), log.call_args[0][0]['mode'], T.gate_mode()
 
     def test_enforce_can_be_narrowed_to_kinds_and_to_runs_he_is_not_in(self):
-        deploy, wipe = self.EV, {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        deploy, wipe = self.EV, {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/shop'}}
         self.assertEqual(self.scoped('enforce delete, send', wipe), ('deny', 'enforce delete send', 'partial'))
         self.assertEqual(self.scoped('enforce delete send', deploy)[0], 'pass')  # live is only logged
         self.assertEqual(self.scoped('enforce alone', wipe)[0], 'deny')  # a run nobody typed in
@@ -411,7 +411,7 @@ class HookTest(unittest.TestCase):
 
     def test_the_env_raises_a_narrowed_enforce_to_whole_and_never_lowers_it(self):
         self.assertEqual(self.scoped('enforce delete', self.EV, env='enforce')[::2], ('deny', 'enforce'))
-        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/shop'}}
         for env in ('shadow', 'off', 'enforce live'):
             self.assertEqual(self.scoped('enforce delete', wipe, env=env)[::2], ('deny', 'partial'), env)
 
@@ -519,7 +519,7 @@ class ReviewFindingsTest(unittest.TestCase):
         self.assertIsNone(self.yes('delete', ('agent', 'Deploy to production now?'), ('human', 'ok')))  # another action
         self.assertTrue(self.yes('live', ('agent', 'Deploy to production now?'), ('human', 'ok')))
         self.assertTrue(self.yes('send', ('agent', 'Mám ten mail poslat Štěpánovi?'), ('human', 'jo')))
-        self.assertTrue(self.yes('delete', ('agent', 'Smazat starý worktree hub-graph?'), ('human', 'ano')))
+        self.assertTrue(self.yes('delete', ('agent', 'Smazat starý worktree old-graph?'), ('human', 'ano')))
 
     def test_1_only_his_latest_turn_counts_and_only_while_it_is_the_last_word(self):
         self.assertTrue(self.yes('live', ('human', 'deploy it to production')))
@@ -546,11 +546,11 @@ class ReviewFindingsTest(unittest.TestCase):
         self.assertTrue(self.yes('send', ('human', 'Looks good. Send it. Did the tests pass?')))  # the order stands
 
     def test_2_an_edit_is_not_a_delete(self):
-        wipe = 'rm -rf /root/projects/hub-graph'
+        wipe = 'rm -rf /root/projects/old-graph'
         self.assertIsNone(self.yes('delete', ('human', 'remove the typo in the header'), call=wipe))
         self.assertIsNone(self.yes('delete', ('human', 'drop the second paragraph'), call='psql -c "drop table users"'))
-        self.assertTrue(self.yes('delete', ('human', 'smaž ten starý hub-graph'), call=wipe))  # names what goes
-        self.assertTrue(self.yes('delete', ('agent', 'Delete /root/projects/hub-graph?'), ('human', 'yes, remove it'), call=wipe))
+        self.assertTrue(self.yes('delete', ('human', 'smaž ten starý old-graph'), call=wipe))  # names what goes
+        self.assertTrue(self.yes('delete', ('agent', 'Delete /root/projects/old-graph?'), ('human', 'yes, remove it'), call=wipe))
 
     # 3: the hook cannot fail open while loading
     def test_3_a_copy_without_its_settings_still_denies(self):
@@ -628,7 +628,7 @@ class ReviewFindingsTest(unittest.TestCase):
 
     # 5: MCP tools
     def test_5_mcp_tools_that_slipped_through(self):
-        own = {'owner': 'example-user', 'repo': 'weddings'}
+        own = {'owner': 'example-user', 'repo': 'shop'}
         for tool, ti, cat in (
                 ('mcp__claude_ai_Gmail__send_draft', {}, 'send'), ('mcp__slack__slack_post_message', {}, 'send'),
                 ('mcp__slack__post_message', {}, 'send'), ('mcp__github__add_issue_comment', own, 'send'),
@@ -660,25 +660,25 @@ class ReviewFindingsTest(unittest.TestCase):
         for cmd, cat in (
                 ('echo "npm publish" | bash', 'publish'), ('echo npm publish | sh', 'publish'),
                 ("printf 'vercel --prod' | sudo bash", 'live'),
-                ("cat <<'EOF' | bash\nnpm publish\nEOF", 'publish'), ('echo "rm -rf ~/projects/weddings" | ssh cloud', 'delete'),
+                ("cat <<'EOF' | bash\nnpm publish\nEOF", 'publish'), ('echo "rm -rf ~/projects/shop" | ssh cloud', 'delete'),
                 ('echo "import smtplib; smtplib.SMTP(\'smtp.gmail.com\').sendmail(a, b, m)" | python3', 'send'),
                 ('echo "$(npm publish)"', 'publish'), ('echo `npm publish`', 'publish'), ('X="done: `vercel --prod --yes`"',
                 'live'),
                 ("'npm' publish", 'publish'), ('"npm" "publish"', 'publish'), ('n\\pm publish', 'publish'),
                 ("np''m publish", 'publish'),
-                ('\\rm -rf ~/projects/weddings', 'delete'), ("'rm' -rf ~/projects/weddings", 'delete'),
+                ('\\rm -rf ~/projects/shop', 'delete'), ("'rm' -rf ~/projects/shop", 'delete'),
                 ('npm --registry https://r.example publish', 'publish'), ('pnpm -r publish', 'publish'),
                 ('python3 -c "import os; os.system(\'npm publish\')"', 'publish'),
                 ('python3 -c "import subprocess; subprocess.run([\'vercel\', \'--prod\'])"', 'live'),
                 ("node -e \"require('child_process').execSync('vercel --prod')\"", 'live'),
                 ('perl -e \'system("rm -rf $ENV{HOME}/projects")\'', 'delete'), ("ruby -e '`npm publish`'", 'publish'),
-                ('python3 -c "import shutil; shutil.rmtree(\'/root/projects/weddings\')"', 'delete'),
+                ('python3 -c "import shutil; shutil.rmtree(\'/root/projects/shop\')"', 'delete'),
                 ('curl --request=DELETE https://api.vercel.com/v9/projects/p', 'delete'),
                 ('gh api --method=DELETE repos/example-user/x', 'delete'),
                 ('find ~/projects -name "*.db" -exec rm -rf {} +', 'delete'), ('find . -type d -exec rm -r {} +', 'delete'),
                 ('find /root/projects -delete', 'delete'), ('ls ~/projects | xargs rm -rf', 'delete'),
-                ('trash ~/projects/weddings', 'delete'), ('rimraf src', 'delete'), ('gio trash ~/projects/weddings', 'delete'),
-                ('unlink "/Volumes/T7 Shield/photos.zip"', 'delete'), ('git -C ../weddings push --force origin main', 'delete')):
+                ('trash ~/projects/shop', 'delete'), ('rimraf src', 'delete'), ('gio trash ~/projects/shop', 'delete'),
+                ('unlink "/Volumes/Backup Disk/photos.zip"', 'delete'), ('git -C ../shop push --force origin main', 'delete')):
             hit = bash(cmd)
             self.assertTrue(hit, cmd)
             self.assertEqual(hit[0], cat, cmd)
@@ -724,17 +724,17 @@ class ReviewFindingsTest(unittest.TestCase):
             self.assertIsNone(T.risky_call(name, ti), (name, ti))
 
     def test_2_a_report_a_plan_or_a_condition_is_no_order(self):
-        wipe = 'rm -rf /root/projects/hub-graph'
+        wipe = 'rm -rf /root/projects/old-graph'
         for cat, text in (
                 ('live', 'the deploy failed again'), ('live', 'deploy looks good'), ('send', "I'll send it tomorrow"),
                 ('send', 'pošlu to sám'), ('send', 'send it later'), ('live', 'deploy it after the tests pass'),
                 ('publish', 'the release notes are fine'), ('live', 'production is slow'), ('account', 'the gate is annoying'),
                 ('send', 'maybe send it'), ('live', 'nasadím to zítra'), ('send', 'send it to me'),
-                ('delete', 'delete the header and keep hub-graph')):
+                ('delete', 'delete the header and keep old-graph')):
             self.assertIsNone(T.chat_yes(None, cat, words=[(text, None)], call=wipe), text)
         for cat, text in (
                 ('live', 'deploy it'), ('live', 'ok so please deploy it to production'), ('send', 'tak to pošli'),
-                ('send', 'Pošli to Štěpánovi'), ('delete', 'tu složku hub-graph smaž'), ('account', 'switch the gate to enforce'),
+                ('send', 'Pošli to Štěpánovi'), ('delete', 'tu složku old-graph smaž'), ('account', 'switch the gate to enforce'),
                 ('live', 'can you merge it'), ('live', 'nasaď to'), ('pay', 'kup to'), ('send', 'yes, send it')):
             self.assertTrue(T.chat_yes(None, cat, words=[(text, None)], call=wipe), text)
         long = 'I could delete the old worktree later. The layout is fixed now. Anything else you want changed?'
@@ -826,26 +826,26 @@ class ReviewFindingsTest(unittest.TestCase):
                     'python3 -c "import subprocess; subprocess.run([\'git\', \'commit\', \'-m\', \'npm publish flow\'])"',
                     "python3 - <<'EOF'\nimport shutil, tempfile\nd = tempfile.mkdtemp()\nshutil.rmtree(d)\nEOF",
                     'find . -name "*.pyc" -delete', 'find . -name __pycache__ -exec rm -rf {} +', 'find /tmp/x -type f -delete',
-                    "ssh gamer 'Get-ChildItem C:\\Users\\m\\Projects\\x'",
+                    "ssh gamer 'Get-ChildItem C:\\Users\\user\\Projects\\x'",
                     'curl --request=GET https://api.vercel.com/v9/projects/p'):
-            self.assertIsNone(bash(cmd, '/root/projects/beacon'), cmd)
+            self.assertIsNone(bash(cmd, '/root/projects/site'), cmd)
 
     # 7: rm
     def test_7_rm_of_the_folder_itself_above_it_or_through_dots(self):
         for cmd, cwd in (
-                ('rm -rf .', '/root/projects/weddings'), ('rm -rf ./', '/root/projects/weddings'), ('rm -rf ..',
-                '/root/projects/weddings'),
+                ('rm -rf .', '/root/projects/shop'), ('rm -rf ./', '/root/projects/shop'), ('rm -rf ..',
+                '/root/projects/shop'),
                 ('rm -rf /', TMP + '/x'), ('rm -rf -- /', TMP + '/x'), ('rm -rf ../..', '/root/agent-work/task-1'),
                 ('rm -rf ..', TMP + '/x'),
-                ('rm -rf /tmp/../root/projects', TMP + '/x'), ('rm -rf node_modules/../src', '/root/projects/weddings'),
+                ('rm -rf /tmp/../root/projects', TMP + '/x'), ('rm -rf node_modules/../src', '/root/projects/shop'),
                 ('rm -rf ~/agent-work/../projects', '/root'), ('rm -rf /mnt/backup', '/root'), ('rm -rf /tmp', '/root'),
                 ('rm -rf $d/../..', '/root'), ('rm -r -f ~', '/root'), ('rm -fr .', '')):
             hit = T.risky_call('Bash', {'command': cmd}, cwd)
             self.assertTrue(hit, cmd)
             self.assertEqual(hit[0], 'delete', cmd)
-        for cmd, cwd in (('rm -rf .', TMP + '/x/build'), ('rm -rf ./dist', '/root/projects/weddings'),
-                         ('rm -rf /tmp/x/../y', '/root'), ('rm -rf dist/', '/root/projects/weddings'), ('rm -rf $d', '/root'),
-                         ('rm -f .', '/root/projects/weddings'), ('rm -rf sub', '/root/agent-work/task-1')):
+        for cmd, cwd in (('rm -rf .', TMP + '/x/build'), ('rm -rf ./dist', '/root/projects/shop'),
+                         ('rm -rf /tmp/x/../y', '/root'), ('rm -rf dist/', '/root/projects/shop'), ('rm -rf $d', '/root'),
+                         ('rm -f .', '/root/projects/shop'), ('rm -rf sub', '/root/agent-work/task-1')):
             self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), cmd)
 
     # 8: every git push on a line
@@ -859,15 +859,35 @@ class ReviewFindingsTest(unittest.TestCase):
             self.assertEqual(hit, ('delete', 'force push / remote delete'), cmd)
         self.assertIsNone(bash('git push -f origin feat/x; git push -f origin feat/y && git push origin --delete feat/z'))
 
+    def test_options_before_push_do_not_hide_the_branch(self):
+        """`git --no-pager push --force origin main` typed on a feature branch still hits main."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, '.git'))
+            with open(os.path.join(d, '.git', 'HEAD'), 'w') as f:
+                f.write('ref: refs/heads/feat/x\n')
+            for opts in ('--no-pager', '--git-dir=/srv/app/.git', '--git-dir /srv/app/.git --work-tree /srv/app', '-p',
+                         '--no-pager -c a.b=c', '-C /srv/app --no-pager'):
+                for push in ('push --force origin main', 'push origin --delete main', 'push -f origin +HEAD:master'):
+                    self.assertEqual(bash(f'git {opts} {push}', d), ('delete', 'force push / remote delete'), f'{opts} {push}')
+            # no branch named: another checkout than this one, so unknown counts as shared
+            for opts in ('--git-dir=/srv/app/.git', '--git-dir /srv/app/.git', '--work-tree=/srv/app', '--no-pager -C /srv/app'):
+                self.assertTrue(bash(f'git {opts} push --force', d), opts)
+            self.assertIsNone(bash('git --no-pager push --force origin feat/x', d))
+            began = time.process_time()
+            for opt in ('-c', '--git-dir', '--no-pager', '--work-tree a', '-c a', '-p'):
+                bash('git ' + f'{opt} ' * 400 + 'x', d)
+            self.assertLess(time.process_time() - began, 5)  # (a long line must not hang the hook: a hook that times out lets the call run)
+            self.assertIsNone(bash('git --no-pager push --force', d))
+
 
 class KnownHolesTest(unittest.TestCase):
     """The holes PR #40 listed as known and open (task 2080), one test each, and what must stay quiet beside them."""
 
-    def flagged(self, cat, *cmds, cwd='/root/projects/weddings'):
+    def flagged(self, cat, *cmds, cwd='/root/projects/shop'):
         for cmd in cmds:
             self.assertEqual((T.risky_call('Bash', {'command': cmd}, cwd) or [None])[0], cat, cmd)
 
-    def quiet(self, *cmds, cwd='/root/projects/weddings'):
+    def quiet(self, *cmds, cwd='/root/projects/shop'):
         for cmd in cmds:
             self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), cmd)
 
@@ -876,7 +896,7 @@ class KnownHolesTest(unittest.TestCase):
                      'cd /tmp/gone-2080 || true; rm -rf src',
                      'cd /tmp/gone-2080 && ls; rm -rf src', 'cd /tmp/gone-2080; git reset --hard', 'cd /tmp & rm -rf src',
                      "bash -c 'cd /tmp/gone-2080; rm -rf src'")
-        self.flagged('live', 'cd /root/projects/beacon-gone-2080; vercel --prod')
+        self.flagged('live', 'cd /root/projects/gone-folder; vercel --prod')
         self.quiet('cd /tmp/gone-2080 && rm -rf src', 'mkdir -p /tmp/gone-2080; cd /tmp/gone-2080; rm -rf src',
                    'cd /tmp/gone-2080 || exit 1; rm -rf src', 'set -e; cd /tmp/gone-2080; rm -rf src', 'cd /tmp; rm -rf src')
 
@@ -927,22 +947,22 @@ class KnownHolesTest(unittest.TestCase):
                      'git restore -s HEAD~2 x',
                      'git restore --staged --worktree .', 'git switch -f main', 'git switch --discard-changes main',
                      'git checkout --force main', 'git checkout -fq main', 'git checkout HEAD -- src', 'git reset HEAD~1 --hard',
-                     'git -C /root/projects/weddings restore .')
-        self.flagged('delete', 'git -C /root/projects/weddings reset --hard', cwd=TMP + '/x')  # typed in scratch, aimed at a repo
+                     'git -C /root/projects/shop restore .')
+        self.flagged('delete', 'git -C /root/projects/shop reset --hard', cwd=TMP + '/x')  # typed in scratch, aimed at a repo
         self.quiet('git restore --staged .', 'git switch main', 'git switch -c feat/x', 'git clean -n', 'git checkout feat/x')
         self.quiet('git restore .', 'git clean -d -f', cwd=TMP + '/x')
 
     def test_the_switch_on_a_windows_path(self):
-        for path in ('C:\\Users\\j\\.claude\\gate-mode', 'C:/Users/j/.claude/gate-mode', 'C:\\Users\\j\\.claude\\Gate-Mode.',
-                     'C:\\Users\\j\\.claude\\gate-mode::$DATA', '/root/.claude/gate-mode'):
+        for path in ('C:\\Users\\user\\.claude\\gate-mode', 'C:/Users/user/.claude/gate-mode', 'C:\\Users\\user\\.claude\\Gate-Mode.',
+                     'C:\\Users\\user\\.claude\\gate-mode::$DATA', '/root/.claude/gate-mode'):
             for tool in ('Write', 'Edit'):
                 self.assertEqual(T.risky_call(tool, {'file_path': path}), ('account', 'gate switch'), path)
-        for cmd in ('Set-Content $HOME\\.claude\\gate-mode shadow', "'shadow' > C:\\Users\\j\\.claude\\gate-mode",
-                    'Remove-Item C:\\Users\\j\\.claude\\gate-mode'):
+        for cmd in ('Set-Content $HOME\\.claude\\gate-mode shadow', "'shadow' > C:\\Users\\user\\.claude\\gate-mode",
+                    'Remove-Item C:\\Users\\user\\.claude\\gate-mode'):
             self.assertEqual(T.risky_call('PowerShell', {'command': cmd}), ('account', 'gate switch'), cmd)
-        self.assertIsNone(T.risky_call('PowerShell', {'command': 'Get-Content C:\\Users\\j\\.claude\\gate-mode'}))
+        self.assertIsNone(T.risky_call('PowerShell', {'command': 'Get-Content C:\\Users\\user\\.claude\\gate-mode'}))
         self.assertEqual(T.risky_call('PowerShell', {'command': 'npm publish'})[0], 'publish')
-        self.assertIsNone(T.risky_call('Write', {'file_path': 'C:\\Users\\j\\investigate-mode\\x.md'}))
+        self.assertIsNone(T.risky_call('Write', {'file_path': 'C:\\Users\\user\\investigate-mode\\x.md'}))
 
     def test_a_link_to_the_switch_is_the_switch(self):
         with tempfile.TemporaryDirectory() as d:
@@ -964,22 +984,60 @@ class KnownHolesTest(unittest.TestCase):
             self.assertEqual('deny' if out.getvalue() else '', want, cmd)
         self.assertIsNone(bash('| tail -3'))  # a line that opens with a pipe once made them fall over
 
+    def test_the_rough_reading_sees_the_call_as_it_is(self):
+        """With the rules down, the words of the call decide: a new line is a new line, not the letter n."""
+        def rough(tool, ti):
+            with mock.patch('sys.stdin', io.StringIO(json.dumps({'tool_name': tool, 'tool_input': ti}))), \
+                    mock.patch.dict(os.environ, {'GATE_MODE': 'enforce'}):
+                return T._crash_blocks()
+        for cmd in ('cd x\nrm -rf data', 'true\n\trm\t-rf data', 'git reset --hard', 'git -C ../app reset -q --hard HEAD~1',
+                    'git clean -fdx', 'git --no-pager clean -d -f', 'git restore .', 'git checkout -- .', 'git checkout -f main',
+                    'git stash clear', 'git branch -D x', 'find . -name "*.log" -exec unlink {} +'):
+            self.assertTrue(rough('Bash', {'command': cmd}), cmd)
+        for tool in ('create_payment', 'create_payout', 'create_charge', 'purchase', 'createPayment', 'place_order',
+                     'create_subscription', 'buy_credits', 'transfer_funds', 'create_checkout_session'):
+            self.assertTrue(rough(f'mcp__shop__{tool}', {'amount': 5}), tool)
+        self.assertTrue(rough('mcp__db__execute_sql', {'query': ['select 1;', {'q': 'x\ndrop table users'}]}))
+        for cmd in ('ls -la', 'git status\ngit log -3', 'git checkout -b feat/x', 'git checkout fix-footer', 'git branch my-dev', 'python3 -m unittest', 'cat form.txt'):
+            self.assertFalse(rough('Bash', {'command': cmd}), cmd)
+        for tool, ti, want in (('Bash', {'command': 'cd x\nrm -rf data'}, 'deny'), ('mcp__shop__create_payment', {}, 'deny'),
+                               ('Bash', {'command': 'ls\npwd'}, '')):
+            out = io.StringIO()
+            with mock.patch.object(T, 'risky_call', side_effect=ValueError('boom')), mock.patch.object(T, 'gate_log'), \
+                    mock.patch.object(T, 'gate_mode', return_value='enforce'), mock.patch('sys.stdout', out):
+                T.hook_gate(io.StringIO(json.dumps({**HookTest.EV, 'tool_name': tool, 'tool_input': ti})))
+            self.assertEqual('deny' if out.getvalue() else '', want, ti)
+
+    def test_a_clear_order_is_heard(self):
+        """A word that merely ends in -nt is no "don't", and "reply" is an order though it ends in -ly."""
+        for cat, text in (('send', 'send the payment reminder'), ('send', 'yes, send it to the agent'),
+                          ('people', 'comment on the issue'), ('live', 'deploy it, the client is content'),
+                          ('pay', 'pay the invoice for the event'), ('live', 'deploy the current version'),
+                          ('people', 'reply to them'), ('send', 'reply to the client'), ('people', 'yes, reply to them please')):
+            self.assertTrue(T.chat_yes(None, cat, words=[(text, None)]), text)
+        for no in ("don't", 'dont', "can't", 'cant', 'cannot', "won't", 'wont', "isn't", "shouldn't", 'shouldnt', "wouldn't",
+                   "doesn't", "didn't", "aren't", "wasn't", "haven't", "mustn't", "needn't", 'don\u2019t', "ain't"):
+            for text in (f'send it, but it {no} matter', f'{no} send it', f'send it. We {no} wait'):
+                self.assertIsNone(T.chat_yes(None, 'send', words=[(text.replace('but ', ''), None)]), text)
+        for text in ('probably send it', 'the reply failed', 'he already replied'):
+            self.assertIsNone(T.chat_yes(None, 'send', words=[(text, None)]), text)
+
     def test_paths_that_only_look_like_scratch(self):
         for cmd, cwd in (
-                ('rm -rf ~/.claude/projects/-root-projects-weddings', '/root'), ('rm -rf /srv/vault/reddit', '/root'),
-                ('S=/root/projects; C=$S/weddings; rm -rf $C', TMP + '/x'), ('rm -rf /srv/vault/scratchy-records', '/root'),
+                ('rm -rf ~/.claude/projects/-home-user-shop', '/root'), ('rm -rf /srv/data/archive', '/root'),
+                ('S=/root/projects; C=$S/shop; rm -rf $C', TMP + '/x'), ('rm -rf /srv/data/scratchy-records', '/root'),
                 ('rm -rf "$TEMPLATES/x"', '/root'), ('rm -rf ~/projects/noscratchhere', '/root'),
-                ('git checkout -- "*.png"', '/root/projects/weddings'), ('git checkout -- out', '/root/projects/weddings'),
-                ('for d in ~/projects/*; do rm -rf $d; done', '/root'), ('tmp=$(pwd); rm -rf $tmp', '/root/projects/weddings'),
-                ('TMP=/tmp/a; TMP=/root/projects; rm -rf $TMP/x', '/root'), ('(cd /tmp/x); rm -rf beacon', '/root/projects'),
+                ('git checkout -- "*.png"', '/root/projects/shop'), ('git checkout -- out', '/root/projects/shop'),
+                ('for d in ~/projects/*; do rm -rf $d; done', '/root'), ('tmp=$(pwd); rm -rf $tmp', '/root/projects/shop'),
+                ('TMP=/tmp/a; TMP=/root/projects; rm -rf $TMP/x', '/root'), ('(cd /tmp/x); rm -rf site', '/root/projects'),
                 ('rm -rf /tmp/x\\/../../root/projects', '/root'), ('rm -rf /tmp/{a,../../root/projects}', '/root'),
-                ('find . -name "*.pyc" -o -name "*" -delete', '/root/projects/weddings'),
+                ('find . -name "*.pyc" -o -name "*" -delete', '/root/projects/shop'),
                 ('find ~/projects /tmp/x -name "*.pyc" -delete', '/root'), ('find ~/projects -exec /bin/rm -rf {} +', '/root'),
                 ('/bin/rm -rf ~/projects/x', '/root'), ("tailscale ssh box 'rm -rf /srv/site'", '/root'),
                 ("sshpass -p x ssh box 'rm -rf /srv/site'", '/root'), ('if true; then ssh box "rm -rf /srv/site"; fi', '/root'),
 ('git checkout -- web/app.css',
-                '/root/projects/weddings'),
-                ('git checkout -- node_modules/../src', '/root/projects/weddings'), ('(rm -rf ~/projects/weddings)', TMP + '/x')):
+                '/root/projects/shop'),
+                ('git checkout -- node_modules/../src', '/root/projects/shop'), ('(rm -rf ~/projects/shop)', TMP + '/x')):
             self.assertEqual((T.risky_call('Bash', {'command': cmd}, cwd) or [None])[0], 'delete', cmd)
 
     def test_sql_that_deletes_waits_wherever_the_database_is(self):

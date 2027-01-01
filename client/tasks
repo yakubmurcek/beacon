@@ -43,7 +43,17 @@ import unicodedata
 AS_HOOK = __name__ == '__main__' and sys.argv[1:2] == ['hook-gate']
 # While the hook loads, before its own try/except exists: the roughest reading of a call that could matter.
 CRASH_RISK = re.compile(r'send|mail|smtp|\bsms\b|publish|release|deploy|--prod|\brm\s|delete|remove|\bdrop\s|truncate|trash|'
-                        r'--force|push|merge|stripe|\bpay|refund|post_|reply|comment|invite|gate-mode', re.I)
+                        r'--force|push|merge|stripe|pay|refund|post_|reply|comment|invite|gate-mode|unlink|destroy|purge|'
+                        r'charge|purchase|checkout_|create_?checkout|(place|create)_?order|subscri|buy|transfer|donate|top_?up|invoice|'
+                        r'\bgit\b[^\n]*\b(reset|clean|restore|stash|'
+                        r'branch\b[^\n]*\s-d|(checkout|switch)\b[^\n]*\s(--\s|-f|--force|--discard|\.))', re.I)
+
+
+def _rough_text(x):
+    """Every string in a call, keys too, a line each and as it is: in JSON text a new line would read as the letter n."""
+    if isinstance(x, dict):
+        return '\n'.join(f'{k}\n{_rough_text(v)}' for k, v in x.items())
+    return '\n'.join(map(_rough_text, x)) if isinstance(x, list) else str(x)
 
 
 def _hook_load_crashed(kind, err, tb):
@@ -71,7 +81,7 @@ def _crash_blocks():
                 break
         ev = json.load(sys.stdin)
         on = (words[:1] or [''])[0].startswith('enforce') or os.environ.get('GATE_MODE') == 'enforce'
-        return on and bool(CRASH_RISK.search(json.dumps([ev.get('tool_name'), ev.get('tool_input')], ensure_ascii=False)))
+        return on and bool(CRASH_RISK.search(_rough_text([ev.get('tool_name'), ev.get('tool_input')])))
     except (OSError, ValueError, AttributeError, TypeError):  # nothing readable to judge: the default exit stands
         return False
 
@@ -275,7 +285,9 @@ CLIENT_UNITS = tuple(AGENT_SETTINGS.get('client_units') or ())
 INTERNAL_REPOS = tuple(AGENT_SETTINGS.get('internal_repos') or ())
 
 # git, with any -c name=value or -C folder (the line is lowercased) before its verb
-GIT = r'\bgit\s+(?:(?:-c\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*'
+# (each word reads one way only, option or value: two ways double the time with every word of a long line)
+GIT_OPTS = r'(?:(?:(?:-c|--git-dir|--work-tree|--namespace)\s+(?!--?\w)\S+|--?\w[^\s;|&]*)\s+)*'
+GIT = r'\bgit\s+' + GIT_OPTS
 BASH_RULES = [
     # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Beacon inbox (`notify`) are not sends.
     ('send', 'mail CLI', r'(^|\s)(sendmail|msmtp|mutt|mailx|swaks)\b|(^|\s)mail\s+-s\b'),
@@ -554,15 +566,15 @@ SHARED = re.compile(r'(^|[\s:/+])(main|master|dev|develop|production|prod|releas
 def _shared_branch(cmd, where):
     """Does this force push / delete hit a shared branch? Named in the command, or (none named) the
     branch checked out where it runs. Unknown counts as shared."""
-    m = re.search(r'\bgit\s+((?:-c\s+\S+\s+)*)push\b([^|;&\n]*)', cmd)
+    m = re.search(rf'\bgit\s+({GIT_OPTS})push\b([^|;&\n]*)', cmd)
     args = [a for a in (m.group(2).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
     if any(SHARED.search(' ' + a) for a in args[1:]) or '--mirror' in cmd:
         return True
     # remote + branch(es), none shared (HEAD or @: whatever is checked out, so look)
     if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):
         return False
-    if m and re.search(r'-c\s+[^\s=]+\s', m.group(1)):
-        return True  # git -C <folder> push: another checkout than the one this runs in
+    if m and re.search(r'-c\s+[^\s=]+\s|--(git-dir|work-tree)\b', m.group(1)):
+        return True  # git -C <folder> push, --git-dir: another checkout than the one this runs in
     return _checkout_is_shared(where)
 
 
@@ -1490,7 +1502,9 @@ NOT_YES = re.compile(r'\b(ne\b|nee|nikdy|never|don\'?t|do not|neposil|nepos|nema
 # In the chat more words hold an order back: a condition, a later time, "show me first", "I'll do it myself". Kept
 # apart from NOT_YES, which also reads his answers to cards (there "only", "after" or "right" are part of a choice).
 HOLD_ON = (r'\b(hold (off|on)|nejdriv|nejprve|napred|show me|ukaz mi|send me|send it to me|posli mi|myself|sam\b|'
-                     r'k nahledu|preview|nope|not\b|\w+n\'?t\b|later|tomorrow|zitra|pozdeji|potom\b|az\b|before\b|after\b|until|'
+                     r'k nahledu|preview|nope|not\b|cannot\b|'
+                     r'(ca|wo|sha|ai|do|does|did|is|are|was|were|has|have|had|could|should|would|might|must|need|dare)n\'?t\b|'
+                     r'later|tomorrow|zitra|pozdeji|potom\b|az\b|before\b|after\b|until|'
                      r'dokud|maybe|mozna|but\b|ale\b|unless|pokud|if\b|jestli|kdyz|to me\b|ja\b|i\'?ll\b|i will|let me|necham|'
                      r'nechci|instead|misto|except|krome|skip|cancel|forget|leave|abort|nech\b|kasli|zrus|zastav|rollback|'
                      r'revert|undo|only|jen\b|nothing|none|nic\b|when\b|once\b|next\b|pristi|monday|tuesday|wednesday|thursday|'
@@ -1616,7 +1630,7 @@ def _order(sentence, category, call=''):
     if (NOT_ORDER.search(verb) and verb not in ('mail', 'release', 'pust', 'publish', 'delete', 'remove', 'invite', 'merge',
                                                 'subscribe', 'purchase', 'wipe', 'live', 'enforce', 'disable', 'enable',
                                                 'address', 'post', 'pozvi', 'zverejni', 'posli', 'odesli', 'mergni',
-                                                'production', 'napis', 'zrus')) or after:
+                                                'production', 'napis', 'zrus', 'reply')) or after:
         return False
     if category == 'account':
         return bool(GATE_NOUN.search(sentence))
@@ -1904,7 +1918,7 @@ def hook_gate(stdin):
             hit = risky_call(ev.get('tool_name'), ev.get('tool_input') or {}, ev.get('cwd') or '')
         except Exception:  # silent on purpose: the gate log line below already records the error
             # (the rules themselves fell over: the roughest reading decides, never a pass for want of an answer)
-            rough = json.dumps([ev.get('tool_name'), ev.get('tool_input')], ensure_ascii=False) if isinstance(ev, dict) else ''
+            rough = _rough_text([ev.get('tool_name'), ev.get('tool_input')]) if isinstance(ev, dict) else ''
             hit = ('delete', 'not readable') if CRASH_RISK.search(rough) else None
         gate_log({'ts': time.time(), 'session': ev.get('session_id'), 'tool': ev.get('tool_name'),
                   'error': f'{type(e).__name__}: {e}'[:300], 'category': hit and hit[0]})
