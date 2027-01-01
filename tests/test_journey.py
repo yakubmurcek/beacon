@@ -158,6 +158,14 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(j['steps'][-1]['who'], 'you')  # given back: it is his move
         self.assertEqual(j['steps'][2]['until'], j['steps'][3]['at'])
         self.assertIsNone(self.page().one(999))
+        self.assertIn('gave the task back', j['steps'][3]['title'])
+
+    def test_a_failed_run_that_is_tried_again_is_not_shown_as_given_back(self):
+        tid = self.task([
+            (MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent). x'),
+            (10 * MIN, 'task-agent', '⚠️ The agent stopped without finishing: x.\n\nIt tries again by itself in 5 minutes.')])
+        stopped = next(s for s in self.page().one(tid)['steps'] if s['kind'] == 'stopped')
+        self.assertIn('starts again by itself', stopped['title'])
 
     def test_a_run_told_dead_too_early_ends_when_it_really_stopped(self):
         tid = self.task([

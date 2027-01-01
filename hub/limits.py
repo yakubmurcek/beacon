@@ -33,6 +33,7 @@ from settings import CONFIG, TIMEZONE
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
+AGENTRUN = os.path.join(ROOT, 'client', 'agentrun.py')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 TRIPS = os.path.join(ROOT, 'hub', 'trips.py')
@@ -221,13 +222,17 @@ def worker_caps(text: str) -> str:
 
 
 def at_once(text: str) -> str:
-    """How many runs go side by side: as many as the box has free memory for (client/task-agent `admit`)."""
+    """How many runs go side by side: as many as the day's money (client/task-agent `room`) and the box's free memory
+    (`admit`) have room for."""
     def gb(name: str, var: str, what: str) -> str:
         default = need(env_default(text, name)[0], what)
         return f"{max([float(e[var]) for e in agent_units() if e.get(var)] or [float(default)]) / 1024:.1f} GB"
     share, kept = gb('RUN_MB', 'TASK_AGENT_RUN_MB', 'memory a run'), gb('RESERVE_MB', 'TASK_AGENT_RESERVE_MB', 'memory kept')
-    return (f'as many at once as fit in free memory: each sets aside what runs on its product took ({share} until known), '
-            f'{kept} always stays free')
+    ceiling = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", source_text(AGENTRUN))
+    usd = max([float(e['TASK_AGENT_RUN_USD']) for e in agent_units() if e.get('TASK_AGENT_RUN_USD')]
+              or [float(need(ceiling and ceiling.group(1), 'work a run'))])
+    return (f"as many at once as fit in the day's money (each sets aside the {usd:g} USD it may spend) and in free memory: each "
+            f'sets aside what runs on its product took ({share} until known), {kept} always stays free')
 
 
 def tapped_moves(text: str) -> list[Limit]:

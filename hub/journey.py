@@ -455,7 +455,9 @@ def agent_step(text: str, at: float) -> Obj | None:
     if GATE_NO.match(text):
         return step(CODE, 'gate_no', at, 'Gate says no', 'The gate leaves the click to you', gate_reason(text))
     if STOPPED.match(text):
-        return step(CODE, 'stopped', at, 'Run stops', 'The run stopped and gave the task back',
+        retried = 'tries again by itself' in text or 'one more try' in text
+        return step(CODE, 'stopped', at, 'Run stops',
+                    'The run stopped and starts again by itself' if retried else 'The run stopped and gave the task back',
                     'The reason is on the task.', note=text[:400])
     if text.startswith('⏸️ The plan'):
         return step(CODE, 'stopped', at, 'Pauses', 'The usage limit is reached',

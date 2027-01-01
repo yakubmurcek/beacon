@@ -103,7 +103,7 @@ def runs(folder: str) -> Obj:
                if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1'), default=default)
     return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
             'facts': [['💵', f"${may['usd']} of work a run"],
-                      ['🔁', 'a failed run is yours'],
+                      ['🔁', '3 tries, then it is yours'],
                       ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
             'file': 'client/task-agent'}
 

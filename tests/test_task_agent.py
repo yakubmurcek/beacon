@@ -500,7 +500,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.hand('Vague thing', 'silent')
         self.assertEqual(self.agent.main([]), 1)
         t = self.tasks.get(t['id'])
-        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertEqual(self.agent.may_start(self.agent.queue()), [])  # tried again after a pause, not now
         self.assertIn('without a note on the task', t['comments'][-1]['text'])
 
     def test_a_crash_is_given_back(self):
@@ -697,12 +698,18 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         return end
 
     def launcher(self, runs=None, fits=None):
-        """The launcher with systemd and the memory check swapped out; the ids it starts."""
+        """The launcher with systemd and the memory check swapped out; the ids it starts. A run's ceiling is 1 USD, so only
+        the tests about money meet the day's."""
         started = []
+        self.ceiling(1)
         self.agent.launch_run = lambda t: started.append(t['id']) or True
         self.agent.live_runs = lambda: {} if runs is None else runs
         self.agent.admit = lambda todo, runs: todo[:fits]
         return started
+
+    def ceiling(self, usd):
+        self.addCleanup(setattr, self.agent.agentrun, 'USD', self.agent.agentrun.USD)  # shared module
+        self.agent.agentrun.USD = usd
 
     def tagged(self, n, project='site'):
         return [self.tasks.create({'title': f'{project} {i}', 'tags': ['claude'], 'project': project})['id'] for i in range(n)]
@@ -761,6 +768,190 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         started = self.launcher()
         self.agent.main(['launch'])
         self.assertEqual(started, [])  # the day's money is gone: none
+
+    def test_the_launcher_never_starts_more_than_the_days_money_covers(self):
+        """Each run may spend its whole ceiling, and its cost is known only at its end: what the runs going may still spend
+        is set aside, so spent and set aside together never pass the day's cap."""
+        ids = self.tagged(6)
+        started = self.launcher()
+        self.ceiling(40)
+        self.agent.DAILY_USD = 100
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 2)  # 40 + 40; a third could make it 120
+        going = {f'task-agent-run-{tid}': (500, 'site') for tid in started}
+        started = self.launcher(going)
+        self.ceiling(40)
+        self.agent.main(['launch'])
+        self.assertEqual(started, [])  # started a minute ago and not claimed yet: in no file, but they count
+        going = {f'task-agent-run-{ids[0]}': (500, 'site')}
+        started = self.launcher(going)
+        self.ceiling(40)
+        self.agent.spend(ids[1], 'fixer', 's', 15, 5)
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 1)  # 15 spent, 40 set aside, 40 more
+        self.agent.spend(ids[1], 'fixer', 's', 6, 5)
+        started = self.launcher(going)
+        self.ceiling(40)
+        self.agent.main(['launch'])
+        self.assertEqual(started, [])  # 21 + 40 + 40 is over
+
+    def test_a_run_going_but_not_claimed_takes_one_of_the_days_places(self):
+        self.tagged(4)
+        self.agent.MAX_RUNS_A_DAY = 3
+        self.agent.log_run()
+        started = self.launcher({'task-agent-run-999': (500, 'other')})
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 1)
+
+    def test_runs_asking_for_the_last_money_at_once_never_pass_the_cap(self):
+        """Each real process sets its ceiling aside under one lock, so of five that ask together two fit in 100 USD."""
+        code = ('import importlib.machinery as m, importlib.util as u, sys\n'
+                'l = m.SourceFileLoader("a", sys.argv[1]); a = u.module_from_spec(u.spec_from_loader("a", l)); l.exec_module(a)\n'
+                'print(a.take_slot(int(sys.argv[2])))\n')
+        env = dict(os.environ, TASK_AGENT_RUN_USD='40', TASK_AGENT_DAILY_USD='100')
+        going = [subprocess.Popen([sys.executable, '-c', code, os.path.join(ROOT, 'client', 'task-agent'), str(i)], env=env,
+                                  stdout=subprocess.PIPE, text=True) for i in range(1, 6)]
+        said = [p.communicate(timeout=60)[0].strip() for p in going]
+        self.assertEqual(sorted(said), ['False'] * 3 + ['True'] * 2)
+        self.assertEqual(len(self.agent.runs_today()), 2)
+
+    def test_a_runs_money_is_set_aside_while_it_goes_and_given_back_after(self):
+        t, seen = self.hand('Fix login', 'pr'), []
+        self.ceiling(40)
+        real = self.agent.run_claude
+        def looking(*a, **k):
+            mine, self.agent.SHARE['key'] = self.agent.SHARE['key'], ''  # as another run sees it
+            seen.append(self.agent.money_left())
+            self.agent.SHARE['key'] = mine
+            return real(*a, **k)
+        self.agent.run_claude = looking
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')
+        self.assertEqual(seen, [self.agent.DAILY_USD - 40])
+        self.assertEqual(self.agent.reservations(), {})
+
+    def test_a_killed_runs_share_counts_for_the_rest_of_its_day(self):
+        """Its cost never reached the ledger. A live one still counts after midnight, a dead one of yesterday does not."""
+        self.ceiling(40)
+        self.agent.reserve(7)
+        self.agent.SHARE['key'] = ''
+        self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD - 40)
+        tomorrow = time.time() + 86400
+        self.agent.NOW = lambda: tomorrow
+        self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD)
+        self.held_by_another(7)
+        self.assertEqual(self.agent.money_left(), self.agent.DAILY_USD - 40)
+
+    def test_a_checker_or_a_second_try_starts_only_with_money_for_it(self):
+        self.ceiling(40)
+        self.agent.reserve(7)
+        self.agent.spend(7, 'fixer', 's', 60, 5)
+        self.assertTrue(self.agent.one_more_call())  # its own share is not in its way
+        self.agent.spend(7, 'checker', 's', 1, 5)
+        self.assertFalse(self.agent.one_more_call())
+        self.assertIn('rozpočet', self.agent.checked({'id': 7}, {}, 0, None, 1, None)['why'])
+        self.assertIsNone(self.agent.refix({'id': 7}, {}, 0))
+
+    def fails(self, tid, ago, text='⚠️ The agent stopped without finishing: stopped after 80 min.'):
+        self.tasks.comment(tid, text, 'task-agent', at=time.time() - ago * 60)
+
+    def test_a_failed_run_waits_longer_each_time_and_the_third_one_is_his(self):
+        """Through the launcher and real runs: a tagged task that keeps failing is never started every tick."""
+        t, clock = self.hand('Vague thing', 'silent'), [0]
+        real, self.agent.time = self.agent.time, unittest.mock.Mock(wraps=time, time=lambda: time.time() + clock[0])
+        self.addCleanup(setattr, self.agent, 'time', real)
+        self.agent.note = lambda tid, text: self.tasks.comment(tid, text, 'task-agent', at=time.time() + clock[0])
+        ran = []
+        def tick(minutes):
+            clock[0] = minutes * 60
+            started = self.launcher()
+            self.agent.main(['launch'])
+            for tid in started:
+                ran.append(minutes)
+                self.agent.main(['--id', str(tid)])
+        self.agent.THIS_RUN['by_hand'] = False
+        for minute in range(60):
+            tick(minute)
+        self.assertEqual(ran, [0, 5, 25])  # 5 minutes after the first, 20 after the second, and no fourth
+        now = self.tasks.get(t['id'])
+        self.assertEqual((now['status'], now['tags']), ('todo', []))
+        self.assertIn('Back with you after 3 failed runs in a row', now['comments'][-1]['text'])
+        self.assertEqual(len([m for m in self.messages() if 'stopped short' in m]), 1)  # his phone rings once, at the end
+
+    def test_his_word_or_handing_it_over_again_starts_the_count_anew(self):
+        tid = self.tagged(1)[0]
+        self.fails(tid, 50)
+        self.fails(tid, 30)
+        self.assertEqual(len(self.agent.failed_runs(self.tasks.get(tid)['comments'])), 2)
+        self.fails(tid, 20, '⚠️ The agent stopped without finishing: x.\n\nBack with you after 3 failed runs in a row: a reply …')
+        self.assertEqual(self.agent.failed_runs(self.tasks.get(tid)['comments']), [])
+        self.fails(tid, 1)
+        self.assertEqual(self.agent.may_start(self.agent.queue()), [])
+        self.tasks.comment(tid, 'try the other export', 'owner')
+        self.assertEqual([t['id'] for t in self.agent.may_start(self.agent.queue())], [tid])
+
+    def test_a_run_that_breaks_before_it_claims_waits_too_and_ends_with_him(self):
+        """Killed or crashed before the claim it leaves no word on the task: the launcher remembers its starts."""
+        tid = self.tagged(1)[0]
+        self.launcher()
+        loader = importlib.machinery.SourceFileLoader('task_agent_fresh', os.path.join(ROOT, 'client', 'task-agent'))
+        fresh = importlib.util.module_from_spec(importlib.util.spec_from_loader('task_agent_fresh', loader))
+        loader.exec_module(fresh)
+        cmds, rc, real = [], [0], subprocess.run
+        def fake(cmd, *a, **k):
+            if cmd[0] != 'systemd-run':
+                return real(cmd, *a, **k)
+            cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, rc[0], '', 'refused')
+        def start_unit(t):
+            with unittest.mock.patch.object(subprocess, 'run', fake):
+                return fresh.launch_run(t)
+        self.agent.launch_run = start_unit
+        fresh.STATE = self.agent.STATE
+        rc[0] = 1
+        self.agent.main(['launch'])
+        self.assertEqual(self.agent.broken_starts(tid), [])  # systemd refused it: no try of the task
+        rc[0] = 0
+        for n in (1, 2):
+            self.agent.main(['launch'])
+            self.agent.main(['launch'])  # the next minute: its pause holds it
+            self.assertEqual(len(self.agent.broken_starts(tid)), n)
+            with open(self.agent.starts_file(tid), 'w') as f:  # an hour later
+                f.writelines(f'{time.time() - 3600}\n' for _ in range(n))
+        self.agent.main(['launch'])  # the third
+        self.agent.main(['launch'])
+        now = self.tasks.get(tid)
+        self.assertEqual((now['status'], now['tags'], len(cmds)), ('todo', [], 4))
+        self.assertIn('3 runs broke off before they began', now['comments'][-1]['text'])
+        self.assertEqual(self.agent.broken_starts(tid), [])
+
+    def test_a_quiet_end_or_a_claim_leaves_no_start_behind(self):
+        t = self.tasks.create({'title': 'done already', 'tags': ['claude'], 'status': 'done'})
+        for tid in (t['id'], self.hand('Fix login', 'pr')['id']):
+            os.makedirs(self.agent.STATE, exist_ok=True)
+            with open(self.agent.starts_file(tid), 'w') as f:
+                f.write(f'{time.time()}\n')
+            self.assertEqual(self.launched(tid), 0)
+            self.assertEqual(self.agent.broken_starts(tid), [])
+
+    def test_two_runs_never_add_a_worktree_to_one_repo_at_once(self):
+        """git fails when it reads a worktree another `git worktree add` has half written."""
+        os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.git'))
+        inside, most = [], []
+        def git(*a, **k):
+            if a[:2] == ('worktree', 'add'):
+                inside.append(1)
+                most.append(len(inside))
+                time.sleep(0.2)
+                inside.pop()
+            return subprocess.CompletedProcess(a, 0, '', '')
+        self.agent.git, self.agent.default_branch = git, lambda repo: 'origin/main'
+        both = [threading.Thread(target=self.agent.workdir, args=({'id': i, 'project': 'app'},)) for i in (1, 2, 3)]
+        for x in both:
+            x.start()
+        for x in both:
+            x.join(20)
+        self.assertEqual(most, [1, 1, 1])
 
     def test_a_run_by_hand_never_stalls_the_launcher(self):
         self.tagged(1)
@@ -973,6 +1164,32 @@ sys.exit(subprocess.run(args, env=env).returncode)
             subprocess.run([sys.executable, os.path.join(ROOT, 'client', 'task-agent')], env=env, check=True,
                            capture_output=True, timeout=60)
         self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')
+
+    def test_prs_are_finished_and_merged_while_only_the_old_units_are_installed(self):
+        """Between the merge of the code and the new units: the first old worker still does the chores and takes the work,
+        and the gate (its own unit, `sync-prs`) runs whatever the others do, also while the agents are paused."""
+        merged = self.pr_task('👉 PR https://github.com/o/r/pull/7 (fix/x → main): the fix')
+        os.environ['STUB_GH_STATE'] = 'MERGED'
+        agent = [sys.executable, os.path.join(ROOT, 'client', 'task-agent')]
+        self.agent.pause('pause')
+        def old_unit(*args, **env):
+            subprocess.run([*agent, *args], env=dict(os.environ, **env), check=True, capture_output=True, timeout=60)
+            return self.tasks.get(merged)['status']
+        self.assertEqual(old_unit(TASK_AGENT_SHARD='3/12'), 'doing')  # a retired worker
+        self.assertEqual(old_unit(TASK_AGENT_SHARD='0/12'), 'done')
+        again = self.pr_task('👉 PR https://github.com/o/r/pull/7 (fix/x → main): the fix')
+        old_unit('sync-prs')
+        self.assertEqual(self.tasks.get(again)['status'], 'done')
+
+    def test_the_retired_workers_held_messages_still_go_out(self):
+        old = self.agent.STATE.rstrip('/') + '-3'
+        os.makedirs(old)
+        with open(os.path.join(old, 'held.jsonl'), 'w') as f:
+            f.write(json.dumps({'args': ['🤖 from the old worker']}) + '\n')
+        self.agent.SIBLINGS = self.agent.STATE.rstrip('/') + '*'
+        self.agent.quiet_now = lambda: False
+        self.agent.flush_held()
+        self.assertIn('from the old worker', self.messages()[-1])
 
     def test_runs_side_by_side_lose_none_of_their_counts(self):
         code = ('import importlib.machinery as m, importlib.util as u, sys\n'
@@ -1386,7 +1603,8 @@ sys.exit(subprocess.run(args, env=env).returncode)
         self.agent.workdir = gone
         self.assertEqual(self.agent.main([]), 1)
         t = self.tasks.get(t['id'])
-        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertEqual(self.agent.may_start(self.agent.queue()), [])  # tried again after a pause, not now
         self.assertIn('broke off', t['comments'][-1]['text'])
 
     def test_a_pr_stands_even_if_the_run_errors_after_it(self):
@@ -1508,7 +1726,8 @@ sys.exit(subprocess.run(args, env=env).returncode)
         os.environ['STUB_MODE'] = 'progress'
         self.assertEqual(self.agent.main([]), 1)
         t = self.tasks.get(t['id'])
-        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertEqual(self.agent.may_start(self.agent.queue()), [])  # tried again after a pause, not now
         self.assertIn('without a PR, a question or closing the task', t['comments'][-1]['text'])
 
     def pr_task(self, *notes, status='doing'):
@@ -1829,7 +2048,7 @@ sys.exit(subprocess.run(args, env=env).returncode)
         self.assertEqual([x['id'] for x in self.agent.queue()], [t['id']])
 
     def test_a_run_that_puts_its_own_task_back_is_not_run_again(self):
-        """Only his word keeps the tag: a run that set its task to todo was started again every minute, with no end."""
+        """A run that set its task to todo was started again every minute, with no end: it is a failed run like any."""
         t = self.hand('Loop', 'progress')
         real = self.agent.run_claude
         def back(*a, **k):
@@ -1837,7 +2056,10 @@ sys.exit(subprocess.run(args, env=env).returncode)
             self.tasks.update(t['id'], {'status': 'todo'})
             return got
         self.agent.run_claude = back
-        self.agent.main([])
+        for _ in range(3):
+            with unittest.mock.patch.object(self.agent, 'AGAIN', (0, 0)):  # its pause is over
+                self.agent.main([])
+            self.assertEqual(self.agent.may_start(self.agent.queue()), [])
         self.assertEqual(self.agent.queue(), [])
         self.assertIn('stopped without finishing', self.tasks.get(t['id'])['comments'][-1]['text'])
 

@@ -896,7 +896,17 @@ want any cap like this", 2026-12-13).
 - **One at a time**: a task (`places/<task>.lock`) and a `TASK_AGENT_SERIAL` product (one Studio PC, one shared folder;
   `places/project-<name>.lock`) have one run. The lock goes with the process, so a killed run never reads as a live one.
 - **What holds it**: the pause, the kill switch, the breaker, the plan's limit and the day's caps hold the launcher, and each
-  run asks again right before it starts. Money is counted as runs end, so those going when the day's money runs out finish.
+  run asks again right before it starts.
+- **The day's money**: a run's cost is known only when it ends, so each sets its whole ceiling (`TASK_AGENT_RUN_USD`, 40)
+  aside when it claims its task (`reserved.json`), and another starts only while spent, set aside and its own ceiling stay
+  within `TASK_AGENT_DAILY_USD`: with 100 a day and 40 a run, two at once, and none once more than 60 is gone. A launched
+  run that has not claimed yet counts too, in the money and in the day's runs. A checker or the fixer's retry asks again
+  before it starts. A killed run's cost is unknown, so its whole share counts for the rest of that day. Started by hand
+  (`--id`) a run always may. The tapped-moves instance goes one at a time and only looks at what is spent.
+- **A failed run** is tried again by itself after 5 minutes, then after 20; the third in a row goes back to him, with one
+  message. His word on the task, or handing it over again, starts the count anew. A run that crashes before it claims its
+  task leaves nothing on it, so the launcher remembers its starts (`starts-<task>`) and treats them the same. A repo with
+  its own checker counts its attempts itself, and a move he tapped comes back at the first failure.
 - `task-agent launch --dry-run` says what it would start now and what holds the rest, and changes nothing. A lock in the
   state folder keeps a run by hand (`--id`) and the tapped-moves instance from doubling each other; neither stalls the
   launcher, which has its own. A run that could not start, or crashed, alarms as any failed unit does.
@@ -913,8 +923,8 @@ at an open PR noted on the task (`👉 PR <url>`, left `doing`), work with no co
 closed, and a question for him is a `⏳ Needs you:` note. Afterwards it sends one line to his inbox
 (`notify`): the run's structured `phone` answer (`--json-schema`), never the last line
 of its reply, which his setup fills with a `⏳ Needs you:` block. A task with a `⏳` question, or whose run ended with no outcome on it (no PR, no
-question, not closed), goes back to `todo` without the tag, so it is never retried blind: he answers in a note and hands it over
-again. A run that breaks off (the hub gone mid-run, a bug) gives its task back the same way.
+question, not closed), goes back to `todo`: a question without the tag, for his answer; a failed run or one that broke off
+(the hub gone mid-run, a bug) with the tag, for its next try, and without it after the third ("A failed run" above).
 
 Loose ends, every run, quietly (a task note, no push):
 - **Dead runs**: a `doing` task whose last note is this box's pickup, while no run holds its
@@ -985,8 +995,8 @@ Loose ends, every run, quietly (a task note, no push):
   `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
   his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
-  of 30 runs in 24 h and $100 a day at API prices for all runs together (past either no new
-  run starts, the ones going finish; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  of 30 runs in 24 h and $100 a day at API prices for all runs together (a run's whole
+  ceiling is set aside while it goes; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
   a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
   runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
