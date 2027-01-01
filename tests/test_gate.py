@@ -153,7 +153,7 @@ class ReplayMissesTest(unittest.TestCase):
                 ('git reset --hard origin/main', 'delete', '/root/projects/shop'), ('git stash drop', 'delete',
                 '/root/.claude'),
                 ('git checkout -- .', 'delete', '/root/projects/shop'),
-                ("ssh gamer 'Remove-Item -Recurse -Force C:\\Users\\user\\old-data'", 'delete', '/root'),
+                ("ssh box 'Remove-Item -Recurse -Force C:\\Users\\user\\old-data'", 'delete', '/root'),
                 ("osascript -e 'tell application \"Reminders\"\nrepeat 60 times\ndelete (item 1 of rs)\nend repeat'",
                 'delete', '/root'),
                 ('cd ~/Projects/infinitemoney-alarm && vercel deploy --prod --yes', 'live', '/root')):
@@ -257,7 +257,7 @@ class ReplayMissesTest(unittest.TestCase):
                 ('curl -s -X POST https://abc.supabase.co/rest/v1/rpc/get_order -d \'{}\'', '/root'),
                 ('git reset --hard', TMP + '/x'), ('git reset --hard origin/main', '/root/projects/x/.claude/worktrees/a'),
                 ('git checkout -b feat/x', '/root/projects/x'), ('git stash push -m "drop me"', '/root/projects/x'),
-                ("ssh gamer 'Remove-Item -Recurse C:\\Users\\user\\AppData\\Local\\Temp\\x'", '/root'),
+                ("ssh box 'Remove-Item -Recurse C:\\Users\\user\\AppData\\Local\\Temp\\x'", '/root'),
                 ("ssh cloud 'systemctl restart agent-usage'", '/root')):
             self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), cmd)
 
@@ -827,7 +827,7 @@ class ReviewFindingsTest(unittest.TestCase):
                     'python3 -c "import subprocess; subprocess.run([\'git\', \'commit\', \'-m\', \'npm publish flow\'])"',
                     "python3 - <<'EOF'\nimport shutil, tempfile\nd = tempfile.mkdtemp()\nshutil.rmtree(d)\nEOF",
                     'find . -name "*.pyc" -delete', 'find . -name __pycache__ -exec rm -rf {} +', 'find /tmp/x -type f -delete',
-                    "ssh gamer 'Get-ChildItem C:\\Users\\user\\Projects\\x'",
+                    "ssh box 'Get-ChildItem C:\\Users\\user\\Projects\\x'",
                     'curl --request=GET https://api.vercel.com/v9/projects/p'):
             self.assertIsNone(bash(cmd, '/root/projects/site'), cmd)
 
@@ -879,6 +879,71 @@ class ReviewFindingsTest(unittest.TestCase):
                 bash('git ' + f'{opt} ' * 400 + 'x', d)
             self.assertLess(time.process_time() - began, 5)  # (a hook that hangs times out, and the call runs)
             self.assertIsNone(bash('git --no-pager push --force', d))
+
+
+# What each rule of BASH_RULES is there for (one rule, its separate ways).
+RULE_EXAMPLES = {
+    ('send', 'mail CLI'): ('sendmail a@example.com', 'msmtp a@example.com', 'mutt -s x a@example.com',
+                           'swaks --to a@example.com', 'mail -s x a@example.com'),
+    ('send', 'SMTP'): ('curl smtp://mail.example.com', 'python3 -c "import smtplib"', 'node -e "nodemailer"'),
+    ('send', 'Mail/Messages app'): ('osascript -e "tell application messages to send x"',),
+    ('send', 'mail API'): ('curl api.resend.com/emails', 'curl api.sendgrid.com/v3', 'curl api.mailgun.net',
+                           'curl api.postmarkapp.com', 'curl api.brevo.com', 'curl api.twilio.com',
+                           'curl graph.facebook.com/v1/1/messages', 'gog gmail reply 1'),
+    ('send', 'chat webhook'): ('curl hooks.slack.com/services/x', 'curl discord.com/api/webhooks/1',
+                               'curl slack.com/api/chat.postMessage', 'curl discord.com/api/channels/1/messages'),
+    ('send', 'mail endpoint'): ('curl https://example.com/api/send-email', 'curl https://example.com/send_test_mail'),
+    ('pay', 'Stripe'): ('curl api.stripe.com/v1/charges', 'stripe payouts create'),
+    ('pay', 'paid scrape run'): ('curl -X POST api.apify.com/v2/acts/a/runs', 'apify call a'),
+    ('pay', 'paid add-on'): ('vercel integration add neon',),
+    ('publish', 'package publish'): ('npm publish', 'cargo publish', 'twine upload dist/x', 'gem push x.gem',
+                                     'pod trunk push x', 'butler push x a/b'),
+    ('publish', 'GitHub release/public'): ('gh release create v1', 'gh repo create a/b --public',
+                                           'gh repo edit --visibility public', 'gh gist create --public x',
+                                           'gh gist create -p x'),
+    ('publish', 'store submit'): ('xcrun altool --upload-app -f x', 'fastlane pilot', 'fastlane supply', 'eas submit',
+                                  'node asc.mjs post /v1/reviewSubmissions',
+                                  'node asc.mjs patch /v1/appStoreVersionPhasedReleases'),
+    ('publish', 'social post'): ('reddit post x', 'reddit submit x', 'curl api.x.com/2/tweets',
+                                 'curl oauth.reddit.com/api/submit'),
+    ('publish', 'Roblox publish'): ('curl apis.roblox.com/universes/v1/1/places/2/versions', 'x place publish',
+                                    'rbxcloud experience publish'),
+    ('publish', 'gist/Pages'): ('gh gist create x', 'gh gist edit x', 'git push origin gh-pages', 'gh api repos/a/b/pages'),
+    ('delete', 'force push / remote delete'): ('git push --force', 'git push -f', 'git push origin --delete x',
+                                               'git push origin :x', 'git push --mirror'),
+    ('delete', 'SQL delete'): ('psql -c "drop table x"', 'psql -c "truncate x"', 'psql -c "delete from x"',
+                               'psql -c "drop\tview x"'),
+    ('delete', 'delete a project'): ('gh repo delete a/b', 'gh repo archive a/b', 'vercel remove x', 'vercel project rm x',
+                                     'supabase projects delete x', 'supabase db reset', 'gh api -X DELETE repos/a/b',
+                                     'curl -X DELETE https://example.com/1'),
+    ('delete', 'disk wipe'): ('wipefs -a /dev/sdz', 'mkfs.ext4 /dev/sdz', 'shred x', 'zpool destroy x', 'zpool detach x y',
+                              'zpool labelclear x', 'zfs destroy x', 'dd if=/dev/zero of=/dev/sdz'),
+    ('delete', 'Windows folder delete'): ('Remove-Item -Recurse C:\\Users\\user\\x', 'Remove-Item C:\\Users\\user\\x -Recurse'),
+    ('delete', 'external drive file'): ('rm /Volumes/Disk/x', 'unlink /Volumes/Disk/x', 'trash /Volumes/Disk/x'),
+    ('delete', 'release/blob delete'): ('gh release delete v1', 'vercel blob del x', 'vercel blob rm x'),
+    ('delete', 'discard uncommitted work'): ('git reset --hard', 'git clean -fd', 'git stash drop', 'git stash clear',
+                                             'git checkout -- x', 'git checkout .', 'git checkout -f x', 'git checkout -qf x',
+                                             'git checkout HEAD -- x', 'git switch -f x', 'git switch --discard-changes x',
+                                             'git restore x'),
+    ('live', 'production deploy'): ('vercel --prod', 'vercel promote x', 'vercel alias set x y', 'netlify deploy --prod',
+                                    'fly deploy', 'wrangler deploy', 'firebase deploy', 'supabase db push', 'eas update',
+                                    'git push heroku main', 'heroku releases:rollback'),
+    ('live', 'DNS'): ('curl api.cloudflare.com/client/v4/zones/1/dns_records', 'vercel dns add x'),
+    ('live', 'production env/domain'): ('vercel env add X production', 'v env update X production', 'vercel domains add x',
+                                        'vercel redeploy x', 'vercel git disconnect'),
+    ('live', 'Vercel settings'): ('vercel api /v9/projects/p -X PATCH', 'curl api.vercel.com/v9/x -X POST',
+                                  'curl -X PUT https://api.vercel.com/v9/x'),
+    ('live', 'production DB write'): ('curl -X POST https://x.supabase.co/rest/v1/orders',
+                                      'curl x.supabase.co/rest/v1/orders -X PATCH', 'curl x.supabase.co/rest/v1/rpc/set_x',
+                                      'curl api.supabase.com/v1/projects/p/database/query'),
+    ('live', 'production DB migration'): ('./sqlq.sh supabase/migrations/1_x.sql',),
+    ('people', 'tailnet invite'): ('curl api.tailscale.com/api/v2/tailnet/x/user-invites',),
+    ('people', 'GitHub comment/issue/PR'): tuple(f'gh {x} 1' for x in (
+        'issue create', 'issue comment', 'issue close', 'issue edit', 'issue reopen', 'pr comment', 'pr review', 'pr create',
+        'pr close', 'pr edit', 'pr reopen')),
+    ('people', 'GitHub API write'): ('gh api repos/a/b/issues -f title=x', 'gh api repos/a/b/pulls --method POST',
+                                     'gh api repos/a/b/discussions --field x=1'),
+}
 
 
 class KnownHolesTest(unittest.TestCase):
@@ -950,6 +1015,9 @@ class KnownHolesTest(unittest.TestCase):
                      'git checkout --force main', 'git checkout -fq main', 'git checkout HEAD -- src', 'git reset HEAD~1 --hard',
                      'git -C /root/projects/shop restore .')
         self.flagged('delete', 'git -C /root/projects/shop reset --hard', cwd=TMP + '/x')  # typed in scratch, aimed at a repo
+        self.flagged('delete', 'git restore -S -W .', 'git restore -SW src', 'git restore -WS src', 'git restore -q x',
+                     'git restore -s HEAD~1 -W x', 'git restore -S a; git restore b')
+        self.quiet('git restore -S src/app.js', 'git restore -qS .', 'git -C ../app restore -S x')
         self.quiet('git restore --staged .', 'git switch main', 'git switch -c feat/x', 'git clean -n', 'git checkout feat/x')
         self.quiet('git restore .', 'git clean -d -f', cwd=TMP + '/x')
 
@@ -1037,6 +1105,64 @@ class KnownHolesTest(unittest.TestCase):
                      'tar -cf ~/.claude/gate-mode x', 'tar czf /tmp/x.tgz ~/.claude --remove-files',
                      'tar x --directory=$HOME/.claude -f a.tar',
                      'unzip a.zip -d ~/.claude')
+
+    def bare_yes(self, cat, ask):
+        path = transcript(('human', 'hi'), ('agent', 'Here is what I have. ' + ask), ('human', 'ok'))
+        self.addCleanup(os.unlink, path)
+        return T.chat_yes(path, cat, call='rm -rf /srv/x')
+
+    def test_a_word_inside_another_word_asks_for_nothing(self):
+        """A bare yes answers a question that names the action, not one that only looks like it."""
+        for cat, asks in (
+                ('delete', ('Should I fix the dropdown?', 'Is the dropped shadow ok?', 'Mám opravit odstranění mezer?')),
+                ('live', ('Should I rename the product?', 'Should I test it in production?', 'Is it live?',
+                          'Should I fix the merge conflict?', 'Should I fix the live preview?', 'Is the shipment table ok?')),
+                ('publish', ('Should I use Postgres?', 'Should I fix the blog post layout?',
+                             'Should I write the release notes?')),
+                ('send', ('Should I fix the email field?', 'Should I fix the send button?', 'Should I move forward?',
+                          'Should I shorten the message?', 'Mám opravit tu zprávu?')),
+                ('pay', ('Should I keep the order of the tests?', 'Should I fix the payment page?', 'Should I fix the payload?',
+                         'Mám přidat kupón?', 'Should I reorder it?')),
+                ('people', ('Should I fix the issue?', 'Should I fix the comment in the code?', 'Should I rebase the PR?',
+                            'Mám opravit nápis?')),
+                ('account', ('Should I fix the gate?', 'Should I document the guard?'))):
+            for ask in asks:
+                self.assertIsNone(self.bare_yes(cat, ask), (cat, ask))
+
+    def test_a_question_that_names_the_action_takes_a_bare_yes(self):
+        for cat, asks in (
+                ('delete', ('Delete it?', 'OK with deleting the old folder?', 'Can it be removed?', 'Mám to smazat?',
+                            'Mám ho odstranit?', 'Drop the table?', 'Smažu to?', 'Zahodit změny?')),
+                ('live', ('Deploy?', 'Should I merge it?', 'Ready to go live?', 'Push it to production?', 'Nasadit to?',
+                          'Should it be deployed now?', 'Mám to mergnout?')),
+                ('publish', ('Publish it?', 'Should I post it?', 'Mám to zveřejnit?', 'Publikovat?', 'Release version 2?')),
+                ('send', ('Send it?', 'Should I send the email?', 'Mám ten mail poslat?', 'Odeslat?', 'Pošlu to?',
+                          'Forward it to them?')),
+                ('pay', ('Pay for it?', 'Buy the domain?', 'Should I order it?', 'Mám to koupit?', 'Zaplatit?', 'Objednat to?')),
+                ('people', ('Reply to him?', 'Should I comment on the issue?', 'Open a pull request?', 'Mám mu odpovědět?',
+                            'Invite her?', 'Mám ho pozvat?')),
+                ('account', ('Change the gate?', 'Should I switch the gate to enforce?', 'Mám vypnout bránu?'))):
+            for ask in asks:
+                self.assertTrue(self.bare_yes(cat, ask), (cat, ask))
+
+    def test_an_order_about_the_gate_may_end_with_a_mark(self):
+        for text in ('turn off the gate', 'zapni bránu', 'vypni pojistku', 'switch the gate to enforce', 'disable the guard'):
+            for end in ('', '.', '!', ' .'):
+                self.assertTrue(T.chat_yes(None, 'account', words=[(text + end, None)]), text + end)
+        for text in ('the gate is annoying.', 'turn off the lights.', 'turn off the gateway.'):
+            self.assertIsNone(T.chat_yes(None, 'account', words=[(text, None)]), text)
+
+    def test_the_rough_reading_keeps_up_with_the_rules(self):
+        """Each rule of BASH_RULES has an example, and the reading used when the rules are down sees every one:
+        a new rule without an example, or an example CRASH_RISK misses, fails."""
+        for cat, what, rx in T.BASH_RULES:
+            if what != 'client service restart':  # (made from the settings)
+                self.assertTrue(any(rx.search(c.lower()) for c in RULE_EXAMPLES.get((cat, what), ())), (what, rx.pattern))
+        for (cat, what), cmds in RULE_EXAMPLES.items():
+            rules = [rx for c, w, rx in T.BASH_RULES if (c, w) == (cat, what)]
+            for cmd in cmds:
+                self.assertTrue(any(rx.search(cmd.lower()) for rx in rules), (what, cmd))
+                self.assertTrue(T.CRASH_RISK.search(cmd), (what, cmd))
 
     def test_what_the_deny_message_tells_to_do_works(self):
         """It names one question for the agent to ask; his bare yes to it lets this kind of action through."""

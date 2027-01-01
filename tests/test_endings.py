@@ -40,6 +40,13 @@ class EndingsStoreTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_a_line_of_stars_is_read_at_once(self):
+        """`**` could be read two ways, so 36 stars took over three seconds and each one more made it worse."""
+        began = time.process_time()
+        cli.NEXT_LEAD.search('*' * 36 + 'x')
+        self.assertLess(time.process_time() - began, 1)
+        self.assertEqual(cli.NEXT_LEAD.sub('', '- **Next step: ship it'), 'ship it')
+
     def test_the_mark_is_the_state(self):
         self.assertEqual([state_of(x) for x in ('✅ Done', '⚠️ Not yet', '❓ Need you', '**✅ Done**', 'Just chat')],
                          ['done', 'stuck', 'needs', 'done', 'done'])
