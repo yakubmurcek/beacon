@@ -171,7 +171,7 @@ class FactoryTest(unittest.TestCase):
     def test_a_source_that_fails_turns_grey_never_green(self):
         with self.assertLogs('beacon.factory', 'WARNING'):
             v = self.page(featuremap=Down(), loose=Down(), endings=Down(), journey=Down(), machines=Down()).view(self.now)
-        for pid in ('workers', 'router', 'dispatcher', 'gate', 'ending', 'task-list', 'agent-pr', 'no-way', 'stuck', 'queue'):
+        for pid in ('workers', 'sweeper', 'dispatcher', 'gate', 'ending', 'task-list', 'agent-pr', 'no-way', 'stuck', 'queue'):
             self.assertEqual('unknown', v['parts'][pid]['lamp'], pid)
         self.assertEqual({'tasks': 'unknown', 'agents': 'unknown', 'merging': 'unknown', 'answers': 'unknown'},
                          {s['id']: s['lamp'] for s in v['stages'] if s['id'] in ('tasks', 'agents', 'merging', 'answers')})
@@ -187,10 +187,10 @@ class FactoryTest(unittest.TestCase):
         failed = self.parts(featuremap=Jobs(task_agent_0=[('failed', True)], task_agent_1=[('ok', True)]))['workers']
         self.assertEqual(('bad', '1 of 2 did not run well'), (failed['lamp'], failed['now']))
 
-    def test_a_switch_stops_the_workers_not_the_router_and_an_old_report_says_nothing(self):
+    def test_a_switch_stops_the_runs_not_the_sweep_and_an_old_report_says_nothing(self):
         off = self.parts(machines=Machines(stopped='by hand'))
         self.assertEqual(('bad', 'All agents are stopped'), (off['workers']['lamp'], off['workers']['now']))
-        self.assertEqual('ok', off['router']['lamp'])
+        self.assertEqual('ok', off['sweeper']['lamp'])
         self.assertEqual('bad', self.parts(machines=Machines(paused=True))['workers']['lamp'])
         old = self.parts(machines=Machines(ago=DAY, stopped='by hand', repos={'o/r': {'merged_24h': 3}}))
         self.assertEqual(('ok', 'unknown'), (old['workers']['lamp'], old['merged']['lamp']))
@@ -204,7 +204,7 @@ class FactoryTest(unittest.TestCase):
 
     def test_each_source_down_alone_never_reads_as_none(self):
         for name, pids in (('journey', ('workers', 'agent-chats', 'gate')), ('loose', ('agent-pr', 'no-way', 'task-list')),
-                           ('machines', ('merged',)), ('endings', ('ending',)), ('featuremap', ('router', 'dispatcher'))):
+                           ('machines', ('merged',)), ('endings', ('ending',)), ('featuremap', ('sweeper', 'dispatcher'))):
             with self.assertLogs('beacon.factory', 'WARNING'):
                 parts = self.parts(**{name: Down()})
             for pid in pids:

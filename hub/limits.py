@@ -198,21 +198,36 @@ def day_words(runs: float, usd: float) -> str:
     return f"{many or 'no limit on runs'} · {much or 'no limit on work'}"
 
 
+def agent_units() -> list[dict[str, str]]:
+    """The settings of the general agent's units (not the one for tapped moves), from the setup repo's `apps/task-agent`."""
+    return [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+
+
 def worker_caps(text: str) -> str:
-    """The workers' caps as their units set them (the setup repo's `apps/task-agent`, what systemd runs), else the
-    code's defaults. No unit to read here: the defaults, and that the machine's own are not known. Workers that differ:
-    the highest, the one that still runs when the others have stopped."""
+    """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
+    defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the
+    others have stopped."""
     runs, usd, week = (float(need(env_default(text, name)[0], what)) for name, what in (
         ('MAX_RUNS_A_DAY', 'runs a day'), ('DAILY_USD', 'work a day'), ('WEEK_PCT', 'share of the week')))
-    units = [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+    units = agent_units()
     if not units:
         return f'Its caps are not known here · without its own: {day_words(runs, usd)}'
     words = day_words(max(float(e.get('TASK_AGENT_MAX_RUNS') or runs) for e in units),
                       max(float(e.get('TASK_AGENT_DAILY_USD') or usd) for e in units))
     pct = max(float(e.get('TASK_AGENT_WEEK_PCT') or week) for e in units)
-    whose = '' if words.startswith('no daily') else ', all workers together'
+    whose = '' if words.startswith('no daily') else ', all runs together'
     return (f'{words[0].upper()}{words[1:]}{whose} · stops when '
             f"{'the' if pct >= 100 else f'{pct:g} % of the'} week's plan is used up")
+
+
+def at_once(text: str) -> str:
+    """How many runs go side by side: as many as the box has free memory for (client/task-agent `admit`)."""
+    def gb(name: str, var: str, what: str) -> str:
+        default = need(env_default(text, name)[0], what)
+        return f"{max([float(e[var]) for e in agent_units() if e.get(var)] or [float(default)]) / 1024:.1f} GB"
+    share, kept = gb('RUN_MB', 'TASK_AGENT_RUN_MB', 'memory a run'), gb('RESERVE_MB', 'TASK_AGENT_RESERVE_MB', 'memory kept')
+    return (f'as many at once as fit in free memory: each sets aside what runs on its product took ({share} until known), '
+            f'{kept} always stays free')
 
 
 def tapped_moves(text: str) -> list[Limit]:
@@ -239,7 +254,8 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'{worker_caps(text)} · a run that could not start is tried again at most {retries} times in 24 h',
+             'rule': f'{worker_caps(text)} · {at_once(text)} · a run that could not start is tried again '
+                     f'at most {retries} times in 24 h',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
                                       if week else ''), 'source': 'client/task-agent'}, *tapped_moves(text)]
 

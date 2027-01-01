@@ -79,10 +79,10 @@ class Safety(unittest.TestCase):
 
     def test_the_boxs_own_values_win(self):
         self.assertIn('30 runs a day', self.rows('task-agent')['limit']['text'])
-        self.put('apps/task-agent/task-agent-2.service', '[Service]\nEnvironment=TASK_AGENT_SHARD=1/2\n'
+        self.put('apps/task-agent/task-agent.service', '[Service]\n'
                  'Environment=TASK_AGENT_MAX_RUNS=100000\n'
                  'Environment=TASK_AGENT_DAILY_USD=100000\nEnvironment=TASK_AGENT_TIMEOUT=600\n')
-        text = self.rows('task-agent-2')['limit']['text']
+        text = self.rows('task-agent')['limit']['text']
         self.assertIn('10 min', text)
         self.assertIn('no daily limit', text)
         self.put('apps/claude-remote-control/answer-dispatcher.service', 'Environment=APPLIER_RUNS_PER_HOUR=7\n'

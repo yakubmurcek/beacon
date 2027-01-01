@@ -73,6 +73,9 @@ class Limits(unittest.TestCase):
         self.assertIn('At most 12 runs in 24 h · stops for the day past 100 USD', got['agent-cap']['rule'])
         self.assertIn('90 % of the week', got['agent-cap']['rule'])
         self.assertNotIn('agent-moves', got)
+        self.assertIn('as many at once as fit in free memory: each sets aside what runs on its product took '
+                      '(2.0 GB until known), 1.5 GB always stays free', got['agent-cap']['rule'])
+        self.assertIn('3.0 GB until known', self.agent_lines(task_agent={'RUN_MB': 3072})['agent-cap']['rule'])
         self.assertIn('No limit on runs', self.agent_lines(task_agent={'MAX_RUNS': 100000})['agent-cap']['rule'])
 
     def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):

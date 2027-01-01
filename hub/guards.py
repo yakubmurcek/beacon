@@ -12,7 +12,7 @@ import re
 from typing import Any, cast
 
 import limits
-from featuremap import unit_env
+from featuremap import WORKER, unit_env
 
 log = logging.getLogger('beacon.guards')
 Obj = dict[str, Any]
@@ -86,29 +86,24 @@ def checks() -> Obj:
 
 
 def run_limits() -> Obj:
-    """What one run may use: minutes, dollars of work at list prices, and the most failed runs a task can get before it
-    is the owner's (one more than the pauses between them; most go back to him after the first). What a file does not
-    say is left out."""
+    """What one run may use: minutes and dollars of work at list prices. What a file does not say is left out."""
     agent, run = limits.source_text(limits.TASK_AGENT), limits.source_text(AGENTRUN)
     minutes = re.search(r"'TASK_AGENT_TIMEOUT', str\((\d+) \* 60\)", agent)
     usd = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", run)
-    pauses = re.search(r'^AGAIN = \((.+)\)$', agent, re.M)
     out: Obj = {'minutes': int(minutes.group(1))} if minutes else {}
     if usd:
         out['usd'] = int(usd.group(1))
-    if pauses:
-        out['tries'] = len(pauses.group(1).split(',')) + 1
     return out
 
 
 def runs(folder: str) -> Obj:
     text, may = limits.source_text(limits.TASK_AGENT), run_limits()
     default = int(limits.need(limits.env_default(text, 'MAX_RUNS_A_DAY')[0], 'runs a day'))
-    cap = max((int(e.get('TASK_AGENT_MAX_RUNS') or default) for e in unit_env(folder).values() if 'TASK_AGENT_SHARD' in e),
-              default=default)
+    cap = max((int(e.get('TASK_AGENT_MAX_RUNS') or default) for name, e in unit_env(folder).items()
+               if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1'), default=default)
     return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
             'facts': [['💵', f"${may['usd']} of work a run"],
-                      *([['🔁', f"{may['tries']} failed runs at most, then it is yours"]] if 'tries' in may else []),
+                      ['🔁', 'a failed run is yours'],
                       ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
             'file': 'client/task-agent'}
 

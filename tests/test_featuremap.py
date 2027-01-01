@@ -475,14 +475,11 @@ workflow = "disk-watch"
 class Readers(unittest.TestCase):
     TEXT = ("MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard\n"
             "TIMEOUT = int(os.environ.get('TASK_AGENT_TIMEOUT', str(80 * 60)))\n"
-            "ROUTE_MODEL = os.environ.get('TASK_AGENT_ROUTE_MODEL', 'sonnet')\n"
-            "    cmd = [CLAUDE, '-p', x, '--model', ROUTE_MODEL]\n"
             "    subprocess.run([CLAUDE, '-p', 'ok', '--model', 'haiku'])\n")
 
     def test_code_defaults(self):
         self.assertEqual(featuremap.code_default(self.TEXT, 'MAX_RUNS_A_DAY'), '15')
         self.assertEqual(featuremap.code_default(self.TEXT, 'TIMEOUT'), '4800')
-        self.assertEqual(featuremap.code_default(self.TEXT, 'ROUTE_MODEL'), 'sonnet')
         self.assertEqual(featuremap.env_name(self.TEXT, 'MAX_RUNS_A_DAY'), 'TASK_AGENT_MAX_RUNS')
 
     def test_worker_model_only_when_pinned(self):
@@ -492,7 +489,7 @@ class Readers(unittest.TestCase):
     def test_the_real_agent_reads(self):
         with open(featuremap.TASK_AGENT, encoding='utf-8') as f:
             text = f.read()
-        for name in ('MAX_RUNS_A_DAY', 'TIMEOUT', 'ROUTE_MODEL'):
+        for name in ('MAX_RUNS_A_DAY', 'TIMEOUT', 'RUN_MB', 'RESERVE_MB'):
             with self.subTest(name):
                 self.assertIsNotNone(featuremap.code_default(text, name), 'client/task-agent changed shape: fix the reader')
 

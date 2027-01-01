@@ -114,7 +114,7 @@ def answers_limit(job: Job) -> str:
             f"closed after {number(live, 'IDLE_H', env):g} h idle")
 
 
-# ------------------------------------------------------------ the task agent's workers
+# ------------------------------------------------------------ the task agent's runs
 
 def for_later(bodies: list[str]) -> int:
     """How many of these tasks name a `Not before` still ahead (`tasks handoff --at`): no worker takes them yet."""
@@ -130,24 +130,20 @@ def tasks_queue(job: Job) -> str:
         rows = con.execute("SELECT body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
                            "AND tags NOT LIKE '%\"parked\"%' AND tags NOT LIKE '%\"needs-spec\"%'").fetchall()
     held = for_later([r[0] or '' for r in rows])
-    workers = sum('TASK_AGENT_SHARD' in e for e in unit_env(os.path.join(job.setup, 'apps', 'task-agent')).values()) or 1
-    return (waiting(len(rows) - held) + (f', {held} for later' if held else '')
-            + (f', {workers} workers' if workers > 1 else '') + ', one task each')
+    return waiting(len(rows) - held) + (f', {held} for later' if held else '') + ', one run each'
 
 
 def tasks_once(_job: Job) -> str:
     proof(limits.source_text(limits.TASK_AGENT), "{'status': 'doing', 'if_status': 'todo', 'claim':")
     proof(limits.source_text(TASKS), 'WHERE id = ? AND status = ifnull(?, status)')
-    return 'A task is taken once, by one worker'
+    return 'A task is taken once, by one run'
 
 
 def tasks_again(_job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
-    proof(text, 'again = (died == 0', "if len(failed_runs(task.get('comments') or [])) > len(AGAIN):",
+    proof(text, 'again = (died == 0', "    tags = [t for t in now['tags'] if t != TAG]\n",
           'if len(seen.get(str(tid), [])) >= RETRIES_A_DAY:')
-    pauses = [f'{product(x) / 60:g}' for x in guards.found(r'^AGAIN = \((.+)\)$', text).split(',')]
-    return (f"Failed: back to you, or again after {', then '.join(pauses)} min, {len(pauses) + 1} runs at most. "
-            f"Cut off: once more. Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day")
+    return f"Failed: back to you. Cut off: once more. Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day"
 
 
 def tasks_limit(job: Job) -> str:
@@ -158,7 +154,7 @@ def tasks_limit(job: Job) -> str:
     day = [words for n, words in ((number(text, 'MAX_RUNS_A_DAY', env), '{:g} runs a day'),
                                   (number(text, 'DAILY_USD', env), '${:g} of work a day')) if n < guards.NO_CAP
            for words in [words.format(n)]]
-    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all workers together'
+    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all runs together'
     week = number(text, 'WEEK_PCT', env)
     caps = (' and '.join(day) or 'no daily limit') + whose
     return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {caps}. "

@@ -4199,7 +4199,7 @@ def cmd_add(a):
         body['body'] = read_text(a.body)
     body.update({k: v for k, v in (('priority', a.priority), ('due', a.due)) if v})
     guard_progress(body)
-    if a.doing:  # in the same request: a todo task, even for a second, is the router's to hand out
+    if a.doing:  # in the same request: nobody else reads it as waiting, even for a second
         body['status'] = 'doing'
     sid = None if a.no_link else session_id()
     if sid:  # the session link is the provenance (source is unique, a session files many)
@@ -4216,7 +4216,7 @@ def cmd_add(a):
 
 
 def cmd_idea(a):
-    """An agent's follow-up, kept so nothing useful is lost, but not a task: the router never runs it, the
+    """An agent's follow-up, kept so nothing useful is lost, but not a task: no agent runs it, the
     lists hide it, and it expires unless he picks it (2026-12-13: hundreds of agent follow-ups buried his work)."""
     a.tag, a.where, a.priority, a.due, a.doing, a.no_link = [IDEA], None, None, None, False, False
     cmd_add(a)
