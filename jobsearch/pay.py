@@ -305,13 +305,20 @@ def _market(base):
     return data.profile(base).get('market') or {}
 
 
-NOT_A_MONTH = re.compile(r'chyb|hodin|hour|/\s*(h|md|day)\b|man-?day|rozpočet|budget|jednorázov|mil\.|\bnad\b', re.IGNORECASE)
+NOT_A_MONTH = re.compile(
+    r'chyb|hodin|hour|/\s*(h|md|day)\b|man-?day|rozpočet|budget|jednorázov|mil\.|\bnad\b'
+    r'|\bročn|\brok\b|\broku\b|/\s*(rok|year)\b|\byear|\bannual|\bp\.\s?a\.|(?<!\+)(?<!\+\s)(?:bonus|příspěv|odměn)', re.IGNORECASE)
 AMOUNT = r'\d{1,3}[ .,\u00a0]\d{3}|\d{2,6}'
 STATED = re.compile(
     rf'(\b(?:až|do)\s+)?(?<!\d)(?<!\d[ .,\u00a0])({AMOUNT})'
     rf'(?:\s*(?:tis\.?|Kč|CZK)?\s*(?:[-\u2013]|až|do)\s*({AMOUNT}))?\s*(tis|Kč|CZK)',
     re.IGNORECASE,
 )
+
+# a clause of the scout's note that is the ad's pay and nothing else: "under your 80 000 Kč floor" is a remark
+ONLY_PAY = re.compile(
+    rf'(?:(?:the )?ad (?:says|states)|inzerát uvádí|pay|salary|plat|mzda|od|from|states?)?[\s:]*(?:{STATED.pattern})\.?(?:\s*(?:Kč|CZK))?'
+    r'(?:\s*(?:/|a|per)?\s*(?:month|měs\w*\.?|gross|hrubého|hrubá|hpp))*(?:\s*\+.*)?', re.IGNORECASE)
 
 
 def monthly(text):
@@ -360,7 +367,8 @@ def finds(picks, live):
     jobs = {x['url'] or x['title']: x for x in picks if not x['company'].lower().startswith('webtrh')}
     rows = []
     for url, x in jobs.items():
-        pay = monthly(x['pay']) or monthly(re.split(r'[;,]', x['why'])[0])
+        said = re.split(r'[;,]', x['why'])[0]
+        pay = monthly(x['pay']) or (monthly(said) if ONLY_PAY.fullmatch(said.strip()) else None)
         if pay:
             row = {k: x[k] for k in ('company', 'title', 'url', 'date')}
             row |= {'role': role_named(x['title']), 'region': region_named(x['where'])}

@@ -169,6 +169,7 @@ class View(unittest.TestCase):
             'až 65 000 Kč': None, 'do 65 000 Kč': None,  # the most it pays says nothing about the least
             'nad 200 000 Kč': None, '9\u201312 mil. Kč/měs (asi chyba)': None,
             '60\u2013100 tis. (za hodinu)': None, '6 000 Kč/MD': None, '': None,
+            '480 000 Kč ročně': None, '900 000 CZK per year': None, 'náborový příspěvek 50 000 Kč': None, '50 000 Kč bonus': None,
         }.items():
             with self.subTest(text):
                 self.assertEqual(pay.monthly(text), want)
@@ -222,6 +223,15 @@ class View(unittest.TestCase):
     def test_the_finds_say_how_fresh_they_are(self):
         old = {'company': 'Acme', 'title': 'Assistant', 'url': 'u', 'date': '2026-12-02', 'pay': '', 'why': '', 'where': ''}
         self.assertEqual(pay.finds([old, old | {'url': 'v', 'date': '2026-12-09'}], {})['last'], '2026-12-09')
+
+    def test_a_remark_about_money_is_not_the_ads_pay(self):
+        pick = {'company': 'Acme', 'title': 'Assistant', 'url': 'u', 'date': '2026-12-02', 'pay': '', 'where': ''}
+        for why, want in {'under your 80 000 Kč floor': None, 'good team': None, '55 000 Kč': 55000,
+                          '45 tis. Kč + bonus až 20 tis. za projekt; near you': 45000, 'pay 55 000 Kč a month; near you': 55000,
+                          'plat 55 000 Kč hrubého, blízko': 55000}.items():
+            with self.subTest(why):
+                rows = pay.finds([pick | {'why': why}], {})['rows']
+                self.assertEqual(rows[0]['from'] if rows else None, want)
 
     def test_labs_names_the_survey_the_people_and_what_the_ads_median_covers(self):
         summary = {
