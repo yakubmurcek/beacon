@@ -67,7 +67,7 @@ def call(path, body, token=None):
     req = urllib.request.Request(HUB + path, data=json.dumps(body).encode(), method='POST',  # NOSONAR
                                  headers={'Content-Type': 'application/json',
                                           'Authorization': 'Bearer ' + (token or TOKEN)})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:  # a full CI box took over 10 s for one push (2027-01-01)
         return json.load(r)
 
 
