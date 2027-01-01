@@ -529,6 +529,16 @@ class QuestionsApiTest(LiveHub, unittest.TestCase):
         code, out = self.call(f"/api/questions/{q['id']}/withdraw", {}, self.AGENT)  # an agent tidying up needs no answer to that
         self.assertEqual((code, out['status'], out['answer']), (200, 'answered', 'No'))
 
+    def test_an_open_card_says_how_urgent_its_task_is(self):
+        body = '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Disks back', 'body': body, 'priority': 1}, self.AGENT)
+        _, plain = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+        for tid in (t['id'], plain['id']):
+            ask = {'question': f'Go on with {tid}?', 'options': ['Yes', 'No'], 'task_id': tid}
+            self.assertEqual(self.call('/api/questions', ask, self.AGENT)[0], 201)
+        got = {q['task_id']: q['task_priority'] for q in self.call('/api/questions?status=open')[1]['questions']}
+        self.assertEqual(got, {t['id']: 1, plain['id']: None})
+
     def test_closing_a_task_through_the_api_withdraws_its_question(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
         self.call(f"/api/tasks/{t['id']}/comments", {'text': '⏳ Needs you: monthly or yearly?', 'author': 'task-agent'}, self.AGENT)

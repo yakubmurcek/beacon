@@ -4,6 +4,7 @@ import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, mar
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, draftLeft, drafting, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
+import { cardOrder } from './first.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 import { projectLink } from './project-parts.js';
@@ -49,7 +50,7 @@ async function load() {
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
-const sigOf = (qs) => qs.map((q) => `${q.id}:${q.updated_at || ''}:${q.blocking ? 1 : 0}:${(q.see || []).length}:${resting(q) ? 1 : 0}`).join(',');
+const sigOf = (qs) => qs.map((q) => `${q.id}:${q.updated_at || ''}:${q.blocking ? 1 : 0}:${q.task_priority || ''}:${(q.see || []).length}:${resting(q) ? 1 : 0}`).join(',');
 // The open list changed here (an answer, a dismissal): the hub's next answer is then no change.
 // The feed's cards change the page too (task 1857): one signature for both.
 const endSig = (es) => (es || []).map((e) => `${e.id}:${e.updated_at}:${e.open_question || ''}`).join(',');
@@ -257,16 +258,16 @@ function viewFinished() {
 // ------------------------------------------------------------------ views
 
 // The deck (2026-11-22): one card at a time instead of a long list, every question in one pile,
-// newest first, no sections. Swipes and ← → only move between cards, like photos: only a tapped button answers
+// what matters most first (first.js), no sections. Swipes and ← → only move between cards, like photos: only a tapped button answers
 // (he swiped to browse and sent 4 answers by mistake, 2026-11-22). Every answer gets the toast's undo.
-const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, back: null, fresh: new Set(), primed: false };
+const deck = { cur: null, filter: 'all', proj: null, sort: 'first', more: null, allNext: false, dragging: false, busy: false, done: 0, back: null, fresh: new Set(), primed: false };
 // New decisions while he is on another card: a pill over the deck jumps to them (hub.js does it on the other pages).
 const SEEN_KEY = 'hub.decisionsSeen';
 const seenId = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } };
 function markSeen(id) { if (id > seenId()) try { localStorage.setItem(SEEN_KEY, String(id)); } catch { /* blocked */ } }
 function noteFresh() {
   const top = Math.max(0, ...awake().map((q) => q.id));
-  if (!deck.primed) {  // the page just opened: the deck starts on the newest, or on the card the pill named
+  if (!deck.primed) {  // the page just opened: the deck starts on its first card, or on the one the pill named
     deck.primed = true;
     const want = Number(new URLSearchParams(location.search).get('new'));
     if (want) { deck.cur = want; history.replaceState(null, '', location.pathname + location.hash); state.sig = null; }
@@ -288,9 +289,10 @@ function jumpFresh() {
   void render();
 }
 function pile() {
-  const old = deck.sort === 'old';
+  const order = { first: cardOrder(Date.now() / 1000), new: (a, b) => b.created_at - a.created_at || b.id - a.id,
+    old: (a, b) => a.created_at - b.created_at || a.id - b.id }[deck.sort];
   return awake().filter((q) => (deck.filter === 'all' || q.blocking) && (!deck.proj || projKey(q) === deck.proj))
-    .sort((a, b) => (old ? a.created_at - b.created_at || a.id - b.id : b.created_at - a.created_at || b.id - a.id));
+    .sort(order);
 }
 
 // Which projects the waiting decisions come from (2026-11-24: "all of them are Beacon, and I want to focus on the
@@ -610,7 +612,7 @@ function viewOpen() {
   return h('div', { class: 'dl' }, h('section', { class: 'dmain' }, head, body), sideColumn(p, i));
 }
 
-// What comes after this card, in the deck's order (newest first, or the longest waiting first): a tap shows it.
+// What comes after this card, in the deck's order (most important, newest or longest waiting first): a tap shows it.
 function nextList(p, i) {
   const rows = p.length > 1 ? [...p.slice(i + 1), ...p.slice(0, i)] : [];
   const sortBtn = (key, label) => h('button', { class: deck.sort === key ? 'on' : '', 'aria-pressed': String(deck.sort === key),
@@ -620,7 +622,7 @@ function nextList(p, i) {
   deck.proj === 'personal' ? 'Personal' : pname(deck.proj), h('span', { 'aria-hidden': 'true' }, '✕'));
   return [
     h('div', { class: 'nhead' }, h('span', { class: 'lab' }, 'Next'), filterChip,
-      h('div', { class: 'seg', role: 'group', 'aria-label': 'Order' }, sortBtn('new', 'Newest'), sortBtn('old', 'Waiting longest'))),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Order' }, sortBtn('first', 'Top'), sortBtn('new', 'Newest'), sortBtn('old', 'Oldest'))),
     h('div', { class: 'queue' }, rows.length ? rows.slice(0, nextShown()).map((r, k) => {
       const pic = (r.see || []).find((x) => x.picture);
       return h('button', { class: 'qi', style: `--pc:${projectColor(projKey(r))};--i:${Math.min(k, 12)}`,

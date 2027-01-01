@@ -156,6 +156,13 @@ def brief(rows):
     return out
 
 
+def task_priorities(tasks, ids):
+    """{task id: 1 urgent .. 4 low} of these tasks, the ones with a priority."""
+    with tasks.store.connect() as con:
+        return dict(con.execute('SELECT id, priority FROM tasks WHERE priority IS NOT NULL '
+                                'AND id IN (SELECT value FROM json_each(?))', (json.dumps(sorted(ids)),)).fetchall())
+
+
 LONG = ('body', 'last_note', 'sessions', 'next_step')
 
 
@@ -1134,6 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
         if q.get('brief') in ('1', 'true'):  # the header's count on every page: which cards wait, and what the newest asks
             return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows],
                                         'on_him': on_him})
+        rank = task_priorities(self.tasks, {x['task_id'] for x in rows if x['status'] == 'open' and x['task_id']})
+        rows = [dict(x, task_priority=rank.get(x['task_id'])) for x in rows]  # the deck puts an urgent task's card first
         return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows, 'on_him': on_him})
 
     def get_question(self, path, q):
