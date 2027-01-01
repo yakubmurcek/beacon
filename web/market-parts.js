@@ -60,6 +60,9 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   fit: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
   funnel: '<path d="M4 5h16l-6 7.500V19l-4 1.500v-8z"/>',
+  calculator: '<rect x="5" y="3" width="14" height="18" rx="2.500"/><path d="M8.500 7h7M8.500 12h.01M12 12h.01M15.500 12h.01M8.500 16.500h.01M12 16.500h.01M15.500 16.500h.01"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  cube: '<path d="m12 3 8 4.500v9L12 21l-8-4.500v-9z"/><path d="m4 7.500 8 4.500 8-4.500M12 12v9"/>',
   bolt: '<path d="M13 3 5 13.500h6L10.500 21 19 10.500h-6z"/>',
   expand: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
 };
@@ -164,6 +167,9 @@ export function madeWith(name) {
   const key = String(name || '').toLowerCase(), path = LOGO[MADE[key] || key.replaceAll(/[^a-z0-9]/g, '')];
   return path ? h('span', { class: 'ic mk-logo', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="${path}"/></svg>` }) : ic('code');
 }
+
+/** What a visitor can play with on a site, by kind (hub/sitetools.py). @type {Record<string, string>} */
+export const KIND_ICON = { calculator: 'calculator', configurator: 'sliders', viewer3d: 'cube', tour: 'door', visualizer: 'camera', picker: 'fit' };
 
 /** Seconds on a slow phone connection until something shows: up to 1.8 is good, over 3 is slow (web.dev's own lines for a phone). */
 export const SLOW = 3;
