@@ -205,9 +205,9 @@ def draft_said(q):
         return (f"The card carried a draft, but this answer came without its text (spoken, recorded by an agent, or he "
                 f"emptied the box), so he approved no text: send nothing. If he wants it out, ask again with `tasks ask … "
                 f"--draft <file>`, starting from this one:\n--- draft ---\n{q['draft']}\n--- end of draft ---")
-    return (f"{'He edited the draft on the card' if final != q['draft'] else 'He read the draft on the card and left it as it was'}. "
-            f"If his answer means it goes out, send exactly the text below, word for word, never an older copy from a file. "
-            f"If he asks for changes, start from it, then ask again with `tasks ask … --draft <file>`.\n"
+    did = 'He edited the draft on the card' if final != q['draft'] else 'The draft was on the card and he left it as it was'
+    return (f"{did}. If his answer means it goes out, send exactly the text below, word for word, never an older copy "
+            f"from a file. If he asks for changes, start from it, then ask again with `tasks ask … --draft <file>`.\n"
             f"--- his text ---\n{final}\n--- end of his text ---")
 
 

@@ -871,8 +871,9 @@ class Questions:
         line = f"✅ He decided ?{q['id']} „{q['question'][:160]}“: {q['answer']}"
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
-        if q.get('draft_final'):
-            line += f"\nThe draft as he left it on the card:\n{q['draft_final']}"
+        if q.get('draft'):  # the task agent reads his answer here, so the note also says when no text is approved
+            line += (f"\nThe draft as he left it on the card:\n{q['draft_final']}" if q.get('draft_final') else
+                     '\nHis answer came without the draft from the card, so he approved no text: send nothing.')
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
         if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the work goes on there, not on this task
             self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)

@@ -170,7 +170,8 @@ class TalkTest(unittest.TestCase):
         self.assertNotIn('Send the mail', self.labs.open_decisions())
 
     def test_a_spoken_yes_never_approves_a_text_he_was_not_shown(self):
-        q = self.qs.create({'question': 'Is the note to Anna fine?', 'options': ['Yes', 'No'], 'kind': 'naming', 'draft': 'Hi Anna'})
+        q = self.qs.create({'question': 'Is the note to Anna fine?', 'options': ['Yes', 'No'], 'kind': 'naming',
+                            'draft': 'Hi Anna'})
         with self.assertRaises(talk.VoiceError):
             self.talk.act({'do': 'answer', 'decision': q['id'], 'answer': 'Yes'})
         self.assertEqual(self.qs.get(q['id'])['status'], 'open')

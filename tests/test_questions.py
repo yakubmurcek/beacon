@@ -92,6 +92,7 @@ class QuestionsStoreTest(unittest.TestCase):
         self.qs.applied(q['id'])
         note = self.tasks.get(q['task_id'])['comments'][-1]['text']
         self.assertIn('Skip', note)
+        self.assertIn('send nothing', note)
         self.assertNotIn('his edit', note)
 
     def test_a_card_without_a_draft_ignores_a_stray_one(self):
