@@ -33,7 +33,7 @@ say([shareOf(all), shareOf({ n: 5 }, all), shareOf({ n: 40 }, all), shareOf({ n:
 
     LIST = """
 const { firmList, best } = await web('market-list.js');
-const list = firmList({ onOpen() {}, onSort() {}, href: (id) => id, niche: () => null, agent: () => '',
+const list = firmList({ onOpen() {}, onSort() {}, href: (id) => id, niche: () => null, agent: () => '', refused: () => false,
   bar: new El('div'), empty: () => new El('p') });
 const firm = (i, more = {}) => ({ id: `f${i}`, name: `Firm ${i}`, segment: 'first', state: 'works', ...more });
 const rows = () => list.el.querySelectorAll('.mk-row');
@@ -144,11 +144,94 @@ row(0); row(1); close();
 say([linked, shut, [steps, backs]]);                                                         // opened here: one step, one Back
 """), ['?firm=b', [0, 0, ''], [1, 1]])
 
-    def test_two_numbers_are_two_links_and_one_with_a_slash_stays_one(self):
+    def test_a_number_is_a_link_only_when_the_hub_gives_one(self):
         self.assertEqual(self.run_js("""
-const { phones } = await web('market-firm.js');
-say(['602/123 456', '602123456/603123456', '+420 1; +420 2; +420 3', null].map((phone) => phones({ phone })));
-"""), [['602/123 456'], ['602123456', '603123456'], ['+420 1', '+420 2'], []])
+const { callLine } = await web('market-firm.js');
+const line = (call, url) => { const el = callLine({ call, phones: [{ text: '601 000 001', url }] });
+  return [el.text.includes('601 000 001'), el.all.filter((e) => String(e.attrs.href).startsWith('tel:')).length,
+    el.text.includes(call?.word || 'Can\\u2019t check')]; };
+say([line({ state: 'check', word: 'Check first', from: 'Google Maps' }, 'tel:601000001'),
+  line({ state: 'no', word: "Don't call", said: 'no', note: 'never', at: 1 }, ''), line(null, ''), callLine({ phones: [] })]);
+"""), [[True, 1, True], [True, 0, True], [True, 0, True], None])
+
+    def test_a_firm_that_said_no_says_so_in_the_list(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('');
+say(document.getElementById('list').querySelectorAll('.mk-row').map((r) => r.text.includes('Don\\u2019t call')));
+"""), [False, True, False])
+
+    PLACES = """
+const law = (email, phone) => ({ email, phone, email_sole_trader: 'no', post: 'yes', visit: 'unclear', how: 'How',
+  basis: 'law read', unsure: '', url: '' });
+const spot = (id, price, hours, tone, more) => ({ id, kind: 'city', name: id, country: 'NL', country_name: 'N',
+  place: 1, price, hours, how: hours ? 'car' : 'overseas',
+  firms: 100, why: `why ${id}`, against: `against ${id}`, pick: '', cut: '', next: null,
+  verdict: { word: tone === 'bad' ? 'Leave it' : 'Good', tone },
+  contact: law('yes', 'no'), years: [2024], missing: [], range: null, trades: { list: [] }, test: null,
+  facts: [{ id: 'price', text: `About ${price}`, value: price, url: 'https://example.com/p', year: 2024,
+    unsure: 'Asking prices' }], ...more });
+const cities = [spot('a', 900, 3, 'good'), spot('b', 2100, null, 'good', { contact: law('yes', 'yes') }),
+  spot('c', 1200, 1, 'bad'), spot('d', 1000, 2, 'go', { next: 1 })];
+const world = { made: '2030-01-01', warn: { email: 'W', answers: '', price: 'P' }, cities,
+  countries: [spot('n', 900, 3, 'good', { kind: 'country', best: 'a' })] };
+const cards = () => document.getElementById('view-places').querySelectorAll('.mk-place')
+  .map((c) => c.dataset.k.slice(3)).join('');
+const start = async (search) => { await open(search); calls[1].say(200, world); await later(); };
+"""
+
+    def test_places_the_picks_first_and_the_ruled_out_as_names(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+await start('?tab=places');
+tap('places:cities');
+const names = document.getElementById('view-places').querySelectorAll('.mk-nb').map((c) => c.text.trim()), first = cards();
+tap('places-sort:price'); const paid = cards();
+tap('places-sort:hours'); const near = cards();
+tap('places-sort:best'); tap('ask:call'); const call = cards();
+say([calls[1].url, views(), rows(), first, names, paid, near, call]);
+"""), ['http://hub/api/market/places', 'places', 'abc', 'dab', ['c'], 'bcda', 'cdab', 'b'])
+
+    def test_a_place_opens_with_its_reasons_and_its_source_and_its_address_keeps_it(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+await start('?tab=places&place=b');
+const text = () => document.getElementById('view-places').text;
+const has = ['why b', 'against b', 'Asking prices', 'Source, 2024', 'W'].map((x) => text().includes(x));
+tap('place:close'); const closed = location.search;
+tap('go:n'); const there = location.search;
+tap('tab:map');
+say([has, closed, there, location.search]);
+"""), [[True] * 5, '?tab=places', '?tab=places&place=n', '?tab=map'])
+
+    def test_a_card_marks_an_unsure_law_as_its_place_does(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+cities[0].contact.unsure = 'Not certain: check before you send';
+await start('?tab=places');
+tap('places:cities');
+say(document.getElementById('view-places').querySelectorAll('.mk-place').map((c) => c.text.includes('Not certain')));
+"""), [False, True, False])
+
+    def test_the_doubts_about_every_place_are_few_and_short(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+await start('?tab=places');
+say(document.getElementById('view-places').querySelectorAll('.mk-doubt').map((x) => x.text.trim()));
+"""), ['W', 'P'])
+
+    def test_a_place_in_words(self):
+        self.assertEqual(self.run_js("""
+const { nine, standing, strip, way } = await web('market-places.js');
+const line = strip([{ name: 'Low', n: 1 }, { name: 'Me', n: 10, me: true }, { name: 'High', n: 100 }], String, true);
+say([[-1, 1, -6, 12].map(nine), [null, 0, 1.5, 6.9].map((hours) => way({ hours, how: 'plane, no fare' })),
+  [{ place: 1, range: [1, 1] }, { place: 12, range: [3, 22] }, { place: 2, range: null }].map((p) => standing(p, 92)),
+  line.attrs['aria-label'], line.all.filter((e) => e.classList.contains('me')).map((e) => e.attrs.style),
+  strip([{ name: 'One', n: 1 }], String, false)]);
+"""), [['10:00', '8:00', '15:00', '21:00'], ['Overseas', 'At home', '1.5 h by plane', '7 h by plane'],
+       ['1st of 92, whatever counts more', '12th of 92, 3rd to 22nd when other things count more', '2nd of 92'],
+       'From Low, 1, to High, 100', ['left:50%'], None])
+
+    def test_every_flag_draws(self):
+        self.assertEqual(self.run_js("""
+const { flag } = await web('flags.js');
+say(['IE', 'UK', 'NZ', 'HR', 'NO', 'EL', 'XX'].map((c) => Boolean(flag(c)?.all.length)));
+"""), [True] * 6 + [False])
 
     def test_a_site_nobody_scored_is_never_called_ugly(self):
         self.assertEqual(self.run_js("""

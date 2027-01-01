@@ -300,6 +300,73 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertEqual(self.m.view()['firms'], good)
 
 
+class CallTest(Brain, unittest.TestCase):
+    """May he call a firm: Market says what Outreach says, out of the same answers (hub/callrules.py)."""
+
+    def setUp(self):
+        super().setUp()
+        self.first['phone'] = '+420 601 000 001; 602000002'
+        fixture.write(self.brain, self.doc)
+        self.lead = {'name': 'Somebody Else', 'project': 'business', 'town': 'Elsewhere', 'phone_from': 'directory',
+                     'detail': [{'title': 'The firm', 'rows': [{'label': 'Phone', 'text': '601 000 001'}]}]}
+        self.outreach = self.leads(self.lead)
+        self.m = MarketMap(self.brain, self.outreach)
+
+    def leads(self, *rows):
+        with open(os.path.join(self.brain, 'knowledge/reference/outreach/leads.json'), 'w', encoding='utf-8') as f:
+            json.dump({'leads': rows}, f)
+        return Outreach(self.brain, self.brain).keep_calls(Store(os.path.join(self.brain, 'calls.db')))
+
+    def firm(self):
+        return self.m.firm(self.first['id'])
+
+    def say(self, name, say, note=''):
+        self.outreach.call(next(x['id'] for x in self.outreach.view()['leads'] if x['name'] == name), say, note)
+
+    def test_a_no_said_on_outreach_leaves_nothing_to_dial_here(self):
+        before = self.firm()
+        self.assertEqual((before['call']['state'], self.m.view()['refused']), ('check', []))
+        self.assertEqual([n['url'] for n in before['phones']], ['tel:+420601000001', 'tel:602000002'])
+        self.say('Somebody Else', 'no', 'asked us to stop')
+        got = self.firm()
+        self.assertEqual([got['call'][k] for k in ('state', 'via', 'note')], ['no', 'Somebody Else', 'asked us to stop'])
+        self.assertEqual([n['text'] for n in got['phones']], ['+420 601 000 001', '602000002'])
+        self.assertNotIn('tel:', json.dumps(got))
+        self.assertEqual(self.m.view()['refused'], [self.first['id']])
+        self.say('Somebody Else', '')
+        self.assertEqual(self.firm()['call']['state'], 'check')
+
+    def test_a_firm_that_is_a_lead_too_says_the_same_on_both_pages(self):
+        mine = {**self.lead, 'name': self.first['name'], 'town': 'Exampleton'}
+        for more, state in (({}, 'consent'), ({'status': 'client'}, 'ok')):
+            with self.subTest(state=state):
+                self.outreach = self.leads({**mine, **more})
+                self.m = MarketMap(self.brain, self.outreach)
+                lead = next(x for x in self.outreach.view()['leads'] if x['name'] == self.first['name'])
+                self.assertEqual((self.firm()['call']['state'], lead['call']['state']), (state, state))
+        self.say(self.first['name'], 'no')
+        self.assertEqual(self.firm()['call']['why'], 'They said no.')
+
+    def test_a_yes_of_another_firm_is_no_yes_here(self):
+        self.say('Somebody Else', 'yes', 'the owner, in the shop')
+        self.assertEqual(self.firm()['call']['state'], 'check')
+
+    def test_a_number_nobody_can_check_is_never_a_link(self):
+        for phone, m in (('12 34', self.m), ('601 000 001', MarketMap(self.brain)),
+                         ('601 000 001', MarketMap(self.brain, Outreach(self.brain, self.brain)))):
+            self.first['phone'] = phone
+            fixture.write(self.brain, self.doc)
+            got = m.firm(self.first['id'])
+            self.assertEqual(([n['url'] for n in got['phones']], got['call']), ([''], None))
+            self.assertNotIn('phone', got)
+
+    def test_a_no_finds_a_number_written_with_a_slash(self):
+        self.first['phone'] = '601/000 001'
+        fixture.write(self.brain, self.doc)
+        self.say('Somebody Else', 'no')
+        self.assertEqual(self.firm()['call']['state'], 'no')
+
+
 class RoutesTest(Brain, LiveHub, unittest.TestCase):
     def setUp(self):
         super().setUp()
@@ -313,7 +380,7 @@ class RoutesTest(Brain, LiveHub, unittest.TestCase):
         )
 
     def test_strangers_get_nothing_and_the_token_reads(self):
-        for path in ('', f"/firm?id={self.first['id']}", '/base', f"/shot?id={self.first['id']}"):
+        for path in ('', f"/firm?id={self.first['id']}", '/base', '/places', f"/shot?id={self.first['id']}"):
             with self.subTest(path=path):
                 self.assertEqual(self.call('/api/market' + path)[0], 401)
                 self.assertEqual(self.call('/api/market' + path, headers=TOKEN)[0], 200)
@@ -335,7 +402,7 @@ class PageTest(unittest.TestCase):
 
     def test_nothing_is_loaded_from_elsewhere(self):
         self.assertNotRegex(read('web/market.html'), r'(src|href)="(https?:)?//')
-        for name in ('market', 'market-charts', 'market-firm', 'market-list', 'market-map', 'market-niches', 'market-parts'):
+        for name in ('market', *(f'market-{x}' for x in ('charts', 'firm', 'list', 'map', 'niches', 'parts', 'places'))):
             with self.subTest(name=name):
                 self.assertNotRegex(read(f'web/{name}.js'), r"(from|import\(|fetch\(|src:)\s*['\"`]https?:")
 
@@ -349,6 +416,8 @@ class PageTest(unittest.TestCase):
             'web/market-list.js',
             'web/market-niches.js',
             'web/market-parts.js',
+            'web/market-places.js',
+            'hub/places.py',
             'web/market.html',
         ):
             with self.subTest(path=path):

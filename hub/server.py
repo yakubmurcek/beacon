@@ -1669,6 +1669,7 @@ MARKET_VIEWS = {
     'firm': lambda h, q: h.send_json(200, h.market.firm(q.get('id') or '', q.get('city') or '')),
     'base': lambda h, q: h.send_json(200, h.market.base(q.get('city') or '') or {'features': []}),
     'shot': send_shot,
+    'places': lambda h, q: h.send_json(200, h.market.places()),
 }
 
 
@@ -1761,6 +1762,7 @@ GET_ROUTES = {
     '/api/market/firm': ('market', Handler.get_market),
     '/api/market/base': ('market', Handler.get_market),
     '/api/market/shot': ('market', Handler.get_market),
+    '/api/market/places': ('market', Handler.get_market),
     '/api/eventscout/event.ics': ('eventscout', Handler.get_event_file),
     '/api/eventscout/way': ('trips', Handler.get_way),  # rides and beds for one trip (hub/trips.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)

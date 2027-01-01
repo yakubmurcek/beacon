@@ -13,11 +13,16 @@ with the most firms is shown. Files are read again when they change.
 GET  /api/market            everything but the firms' details: each firm is a short row under `cols`
 GET  /api/market/firm?id=   one whole firm, with the agent on its letter
 GET  /api/market/base       the map under the pins
+GET  /api/market/places     the countries and cities to sell in next (hub/places.py)
 GET  /api/market/shot?id=   the picture of one firm's site; &view=desk or phone is that screen alone, &view=stale the
                             outdated notice on it
 POST /api/market/letter     {"id", "note"}: his tap files the approach letter as a task for the task agent (a draft; the
                             agent sends nothing), through the same door as a lead's next move (hub/outreach.py hand)
 Reads need his login or the token: the list says whom he is about to approach.
+
+May he call a firm: hub/callrules.py says so, from the same answers as on Outreach. The raw `phone` never leaves the hub: a
+firm has `phones`, each with its text and the link that dials it. The link is '' once the firm said no, and for a number
+the rules can't look up, so nothing on the page can dial either.
 """
 import json
 import logging
@@ -26,6 +31,9 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from typing import Any, cast
+
+import places
+from callrules import number_key
 
 log = logging.getLogger('beacon.marketmap')
 Obj = dict[str, Any]
@@ -45,9 +53,11 @@ UNSAFE = {'lost': 'Old address, not theirs any more', 'hacked': 'Site somebody b
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
         'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link')
 VIEWS = ('desk', 'phone')
+PLACES = '_places.json'      # where to sell next: countries and cities, not one city's firms
 PROBLEMS = '_problems.json'  # what troubles the owners, per niche: the same in every city
 LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
 WEB_BEGAN = 1995
+DIGITS = 9        # a whole phone number has this many or more
 HALF_EMPTY = 0.6  # this share of its places taken, or less: the firm has room for more clients
 MOVE = 'approach-letter'
 
@@ -113,6 +123,16 @@ def short(firm: Obj, screens: bool = False, made: object = '') -> list[Any]:
     while row and row[-1] in (None, '', []):
         row.pop()
     return row
+
+
+def phones(firm: Obj) -> list[str]:
+    """The numbers in a firm's one phone field, each by itself. A slash parts two whole numbers; inside one
+    ("602/123 456") it is only how it is written."""
+    found: list[str] = []
+    for part in re.split(r'[;,]', str(firm.get('phone') or '')):
+        halves = part.split('/')
+        found += halves if all(len(re.sub(r'\D', '', x)) >= DIGITS for x in halves) else [part]
+    return list(dict.fromkeys(x.strip() for x in found if x.strip()))
 
 
 def clean(doc: object) -> Obj:
@@ -202,8 +222,33 @@ class MarketMap:
         return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug, 'problems': self.problems(),
                 'cities': [{'slug': s, 'city': c['city'], 'firms': len(c['firms'])} for s, c in self.cities()],
                 'firms': [short(f, self.screens(f), d['made']) for f in d['firms'].values()],
-                'agents': on,
+                'agents': on, 'refused': self.refused(d),
                 'base': os.path.isfile(os.path.join(self.folder, f'{slug}.base.json'))}
+
+    def may_call(self, firms: list[Obj], city: str) -> list[Obj]:
+        """The firms as leads that carry `call` (hub/callrules.py), in the same order; [] where no answers are kept."""
+        if not self.outreach:
+            return []
+        return self.outreach.may_call([{**self.lead(f, city), 'phone_from': f.get('phone_from') or '', 'detail': [
+            {'rows': [{'text': n, 'url': 'tel:' + re.sub(r'[^\d+]', '', n)} for n in phones(f)]}]} for f in firms])
+
+    def call(self, firm: Obj, city: str) -> Obj:
+        """{phones: [{text, url}], call}: url is '' for a number nothing may dial."""
+        lead = next(iter(self.may_call([firm], city)), obj(None))
+        if 'call' not in lead:
+            return {'phones': [{'text': n, 'url': ''} for n in phones(firm)], 'call': None}
+        return {'call': lead['call'], 'phones': [
+            {'text': r['text'], 'url': r['url'] if len(number_key(r['text'])) == DIGITS else ''}
+            for r in lead['detail'][0]['rows']]}
+
+    def refused(self, d: Obj) -> list[str]:
+        """The ids of the firms that said no to calls, for their rows in the list."""
+        firms = [f for f in d['firms'].values() if f.get('phone')]
+        return [f['id'] for f, x in zip(firms, self.may_call(firms, d['city']), strict=False)
+                if obj(x.get('call')).get('state') == 'no']
+
+    def places(self) -> Obj:
+        return self.read(PLACES, places.clean) or {'countries': [], 'cities': []}
 
     def problems(self) -> Obj:
         return self.read(PROBLEMS, troubles) or {}
@@ -219,7 +264,8 @@ class MarketMap:
     def firm(self, firm_id: str, city: str = '') -> Obj:
         firm, d = self.find(firm_id, city)
         agent = self.agents().get(self.mark(firm, d['city']))
-        return {**firm, 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
+        known = {k: v for k, v in firm.items() if k not in ('phone', 'phone_from')}
+        return {**known, **self.call(firm, d['city']), 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
                 'screens': self.screens(firm), 'age': age(firm, d['made']), 'room': room(firm),
                 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
@@ -304,7 +350,8 @@ class MarketMap:
         return {'kind': 'items', 'items': items, 'count': len(first), 'city': d['city'], 'made': d['made'],
                 'firms': len(d['firms']), 'ai_built': {k: d['ai'].get(k) for k in ('proven', 'likely', 'maybe', 'read')},
                 'niches': [{'niche': n.get('label'), 'money': n.get('money'), 'need': n.get('need'), 'go_first': n.get('first'),
-                            'verdict': n.get('verdict')} for n in best]}
+                            'verdict': n.get('verdict')} for n in best],
+                'places': places.brief(self.places())}
 
 
 def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:

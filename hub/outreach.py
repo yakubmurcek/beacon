@@ -36,7 +36,7 @@ from collections import Counter
 
 import settings
 from apps import NET_ERRORS
-from callrules import CallRules
+from callrules import CallRules, numbers
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
 jobcards = importlib.import_module('jobsearch.cards')
@@ -461,6 +461,24 @@ class Outreach:
         if via and say != 'no':  # kept, it would end that no once the other firm leaves the page
             raise ValueError(f'{via} said no on the same number: take it back there')
         self.calls.answer(lead, say, note)
+
+    def may_call(self, leads):
+        """The same firms with `call` on them, for a page whose firms are no leads (hub/marketmap.py): the one table and the
+        one set of rules. A firm that is a lead here too takes over what its lead knows: a client, and where the number
+        came from when it is the same number. [] without a store for the answers: nobody can say then who said no."""
+        if not self.calls:
+            return []
+        known = {x['id']: x for x in self.leads_view()['leads']}
+        firms = []
+        for x in leads:
+            firm = dict(x, id=lead_id(_mark(x)))
+            lead = known.get(firm['id'])
+            if lead:
+                firm['status'] = lead.get('status')
+                if not firm.get('phone_from') and set(numbers(firm)) & set(numbers(lead)):
+                    firm['phone_from'] = lead.get('phone_from')
+            firms.append(firm)
+        return self.calls.mark(firms, listed=known)
 
     def hand(self, lead, mv, note='', author=None):
         """The same for a firm that is no lead yet (hub/marketmap.py): its page built the lead and the move."""
