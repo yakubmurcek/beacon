@@ -700,6 +700,11 @@ class ReviewFindingsTest(unittest.TestCase):
         for cmd in ('echo off > ~/.claude/gate-*', 'echo off > ~/.claude/gate-"mode"', 'echo off > ~/.claude/gat[e]-mode',
                     'rm ~/.claude/gate-*', 'cd ~/.claude && echo off > gate-m*'):
             self.assertEqual(bash(cmd, '/root'), ('account', 'gate switch'), cmd)
+        for act in ('-delete', '-exec rm {} +', '-fprint ~/.claude/gate-mode', '| xargs rm',
+                    '| while read -r f; do rm "$f"; done'):
+            self.assertIsNotNone(T.risky_call('Bash', {'command': f'find ~/.claude -name gate-mode {act}'}), act)
+        self.assertIsNotNone(T.risky_call('Bash', {'command': 'rm $(find ~/.claude -name gate-mode)'}))
+        self.assertIsNone(T.risky_call('Bash', {'command': "find . -name 'CLAUDE*' -o -path './.claude/*' -print | head"}))
         for cmd in ('cat ~/.claude/gate-mode', 'gate-keeper --status > out.txt'):
             self.assertIsNone(bash(cmd, '/root'), cmd)
 

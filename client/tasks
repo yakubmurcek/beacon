@@ -1061,6 +1061,7 @@ GATE_READERS = (TEXT_CMDS - {'tee', 'read', 'export', 'local', 'declare', 'set'}
     'git', 'gh', 'stat', 'file', 'cd', 'get-content', 'gc', 'select-string', 'test-path'}
 CODE_WRITES = re.compile(r"""open\([^)]*,\s*['"][wax]|\.write|write_text|writefile|unlink|\bremove\(|\brename|os\.replace|"""
                          r"""truncate|rmsync|shutil|copyfile""", re.I)
+FIND_ACTS = re.compile(r'\s-(delete|exec|ok|fprint|fls)|\b(xargs|parallel|while|for)\b|\$\(|[`<]\(?\s*find\b')
 GATE_PATH = re.compile(r'(^|[\\/])gate-mode[. ]*($|[\\/:])')  # (both slashes, and what Windows drops or reads as a stream)
 CONFIG_DIR = re.compile(r'(^|[\\/])\.claude(-config)?[\\/]?\.?$')
 HOME_CONFIG = re.compile(r'^(~|\$home|\$\{home\}|/root|/home/[^/]+|/users/[^/]+|/?c:?[\\/]users[\\/][^\\/]+)'
@@ -1087,8 +1088,9 @@ def _gate_switch(raw, body, depth=0):
     if not re.search(r'gat\S*-|\.claude', raw):
         return False
     in_config = any(CONFIG_DIR.search(m.group(1).strip('"\'')) for m in CD_ANY.finditer(raw))
+    acts = bool(FIND_ACTS.search(raw))
     for seg in (_unwrapped(_bare(x)) for x in _segments(HEREDOC.sub(r' \3', raw))):
-        if _writes_gate_file(seg, in_config):
+        if _writes_gate_file(seg, in_config, acts):
             return True
         if seg.split(None, 1)[:1] and seg.split()[0].rsplit('/', 1)[-1] in SHELLS and depth < 3 \
                 and any(_gate_switch(p, '', depth + 1) for p in _unquote_payloads(seg)):
@@ -1096,8 +1098,9 @@ def _gate_switch(raw, body, depth=0):
     return False
 
 
-def _writes_gate_file(seg, in_config):
-    """One command of a line (lowercased) that writes a gate file; `in_config`: the line cd'd into a config folder."""
+def _writes_gate_file(seg, in_config, acts):
+    """One command of a line (lowercased) that writes a gate file; `in_config`: the line cd'd into a config
+    folder; `acts`: it does something with the names a find gives."""
     words = re.sub(r'(>+)\s*', r' \1', seg).split()
     first = words[0].rsplit('/', 1)[-1] if words else ''
     if any(w.lstrip('0123456789&').startswith('>') and _gate_word(w.lstrip('0123456789&>|'), in_config) for w in words):
@@ -1111,6 +1114,8 @@ def _writes_gate_file(seg, in_config):
         return True  # or written over
     if not any(_gate_word(w, in_config) for w in args) or CODE_CMDS.match(first) or (first in SHELLS and _unquote_payloads(seg)):
         return False  # (what inline code does with it: _gate_switch reads the code)
+    if first == 'find':  # a search by name only reads, until the line acts on what it finds
+        return acts
     return bool(first not in GATE_READERS or (first == 'sort' and re.search(r'\s-o', seg)) or (
         first == 'sed' and re.search(r'\s-\w*i|\bw\s+\S', seg)) or (
         first == 'git' and re.search(GIT + r'(rm|mv|clean|checkout|restore|reset)\b', seg)))
