@@ -31,6 +31,9 @@ FEEDS = [  # the jobs that keep the cards fresh, by their names on /machines
 ]
 FILES = ['applications.md', 'scout/found.md', 'ads-live.json', 'ai-levels.json', 'companies.json', 'drafts', 'profile.toml']
 
+# one pick in scout/found.md: "- 4/5 Firm: Title (Place) pay - why link", the pay only when the ad states it
+PICK = re.compile(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+(?:([^\W_][^|]*?)\s+)?'
+                  r'-\s+(.*?)\s*(https?://\S+)?\s*$')
 AI_RANK = ['native', 'daily', 'mentioned', 'none']
 AI_WORD = {'native': 'AI-native', 'daily': 'AI daily', 'mentioned': 'AI mentioned', 'none': 'No AI'}
 FIRM_STATUS = {  # a firm list's status -> (lead status, next step)
@@ -133,7 +136,7 @@ class Cards:
             if d:
                 date = d.group(1)
                 continue
-            m = re.match(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+(?:([^\W_][^|]*?)\s+)?-\s+(.*?)\s*(https?://\S+)?\s*$', line)
+            m = PICK.match(line)
             if m:
                 out.append(
                     {

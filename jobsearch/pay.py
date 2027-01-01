@@ -28,7 +28,8 @@ import zipfile
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from statistics import median
-from xml.etree import ElementTree
+from xml.etree.ElementTree import TreeBuilder
+from xml.parsers import expat
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
 from jobsearch import data
@@ -116,12 +117,33 @@ def place_of(ad):
     return region, town
 
 
+def _no_entities(name, *_):
+    raise ValueError(f'an XML entity ({name}) in a downloaded table: a real one has none, and a few can fill the memory')
+
+
+def xml_tree(raw):
+    """The element tree of a downloaded file's XML, names as {namespace}tag; a file that declares entities is refused."""
+
+    def full(name):
+        return '{' + name if '}' in name else name
+
+    tree = TreeBuilder()
+    parser = expat.ParserCreate(namespace_separator='}')
+    parser.buffer_text = True
+    parser.StartElementHandler = lambda tag, attrs: tree.start(full(tag), {full(k): v for k, v in attrs.items()})
+    parser.EndElementHandler = lambda tag: tree.end(full(tag))
+    parser.CharacterDataHandler = tree.data
+    parser.EntityDeclHandler = _no_entities
+    parser.Parse(raw, True)
+    return tree.close()
+
+
 def sheet_rows(path, name):
     """The rows of one sheet of an .xlsx, each {column letters: text}."""
     with zipfile.ZipFile(path) as z:
 
         def xml(part):
-            return ElementTree.fromstring(z.read(part))
+            return xml_tree(z.read(part))
 
         shared = [''.join(t.text or '' for t in x.iter(f'{SHEET}t')) for x in xml('xl/sharedStrings.xml')]
         link = next(x.get(LINK) for x in xml('xl/workbook.xml').iter(f'{SHEET}sheet') if x.get('name') == name)
@@ -136,6 +158,7 @@ def sheet_rows(path, name):
 
 
 POINTS = ('1. decil', '1. kvartil', 'medián', '3. kvartil', '9. decil')  # the survey's own column names, low to high
+RSCP_POINTS = ('diferenciaceD1M', 'diferenciaceQ1M', 'medianMzda', 'diferenciaceQ3M', 'diferenciaceD9M')  # the same five
 
 
 def survey_table(path, roles):
@@ -176,7 +199,7 @@ def survey(raw, roles):
             rows = json.load(f)['polozky']
         for x in rows:
             role, region = (x.get('czIsco') or '')[7:], (x.get('kraj') or '')[5:]
-            points = [x.get(k) for k in ('diferenciaceD1M', 'diferenciaceQ1M', 'medianMzda', 'diferenciaceQ3M', 'diferenciaceD9M')]
+            points = [x.get(k) for k in RSCP_POINTS]
             if x.get('sfera') == 'MZDOVA' and role in out and region in REGIONS and all(points):
                 people = round((x.get('pocetZamestnancuMzda') or 0) * 1000)
                 out[role][region].setdefault(x['obdobi'], [people, *map(round, points)])
@@ -282,7 +305,7 @@ def _market(base):
 
 NOT_A_MONTH = re.compile(r'chyb|hodin|hour|/\s*(h|md|day)\b|man-?day|rozpočet|budget|jednorázov|mil\.|\bnad\b', re.IGNORECASE)
 AMOUNT = r'\d{1,3}[ .,\u00a0]\d{3}|\d{2,3}'
-STATED = re.compile(rf'(?<!\d)({AMOUNT})(?:\s*[-–]\s*({AMOUNT}))?\s*(tis|Kč|CZK)', re.IGNORECASE)
+STATED = re.compile(rf'(?<!\d)({AMOUNT})(?:\s*[-\u2013]\s*({AMOUNT}))?\s*(tis|Kč|CZK)', re.IGNORECASE)
 
 
 def monthly(text):
