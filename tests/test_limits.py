@@ -82,6 +82,9 @@ class Limits(unittest.TestCase):
         cap = limits.constants(limits.TRIPS)['DAILY']
         self.assertIn(f'At most {cap} questions a day', by_id(at(12))['event-rides']['rule'])
 
+    def test_the_job_market_says_when_a_missing_file_alarms(self):
+        self.assertIn('not here by 4:00 · or when no change file came for over 2 days', by_id(at(12))['job-market']['rule'])
+
     def test_the_job_scout_shows_its_nightly_caps(self):
         scout = by_id(at(12))['job-scout']
         self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
