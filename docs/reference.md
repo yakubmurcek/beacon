@@ -822,8 +822,12 @@ one database (replacing an outside tracker).
 that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet name is set up in
 .
 
+- **Your move** (the board's left column): what waits on him, in the order of `web/first.js`: urgent first, with a day
+  or without, then today's, late ones, high priority, the rest; one put off waits for its day, and what is late by more
+  than two weeks comes last under "Waiting for weeks". Until 2027-01-01 it was the oldest day first, so a task 35 days
+  late led every visit and an urgent one with no day sat last.
 - **Today** (the home screen, capped so it never becomes a wall): **Do now**, one big card (the
-  oldest overdue or started task, else the most urgent) with Done / Tomorrow; **Your call**, one
+  first of Your move) with Done / Tomorrow; **Your call**, one
   open question answerable in a tap (the rest on `/decisions`) and up to 2 tasks an agent asked
   something on (latest note starts with `⏳`); **Today** (overdue, due, started; 6); **Up next** (5);
   **With the agent** (3); then one line each to Backlog, Late, Clean up and idle agent sessions.
@@ -1125,6 +1129,9 @@ asking ([hub/questions.py](../hub/questions.py), [web/questions.html](../web/que
 Any name serves the decisions page at `/decisions`; the old path `/questions` redirects there (the API keeps `/api/questions`).
 `tasks decide` is `tasks ask` under the page's new name.
 
+- **What comes first** (`web/first.js`, task 2861): the deck opens on *Top*: the card of an urgent task, then the ones an
+  agent paused its work for, by their task's priority (`task_priority` in the list), the newest first; a card up for
+  more than two weeks lets newer ones go first. *Newest* and *Oldest* are one tap away.
 - **A question is a state of its task** (task 1776, 2026-11-22, after ?139 fell between two pickers): every
   question belongs to a task, the asking session's own, else a small `decision` task the hub files (dropped
   again when the question is withdrawn); a task with a blocking question open shows `waiting_on_him`.

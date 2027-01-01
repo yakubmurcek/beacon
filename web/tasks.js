@@ -8,6 +8,7 @@ import './viewer.js';
 import { mountMoves } from './moves.js';
 import { shownValue } from './outcomes.js';
 import { projectLink } from './project-parts.js';
+import { isLongLate, moveOrder } from './first.js';
 import { dueOf, parseCapture } from './tasks-capture.js';
 import { isAside, isIdea, isParked, isStale, STALE_DAYS } from './tasks-rules.js';
 
@@ -363,7 +364,6 @@ const isDecision = (t) => t.waiting_on_him || agentAsks(t) || /^decide\b/i.test(
   || (t.next_step && t.next_step.mine && SAYS.test(t.next_step.label));
 // The words he acts on: his step, else the task itself.
 const moveText = (t) => t.next_step && t.next_step.mine ? t.next_step.label : shortTitle(t);
-const mineOrder = (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b);
 
 // Due as a pill with an icon, red when late, so the line reads at a glance, not as three plain words.
 const duePill = (due) => due && h('span', { class: `tpill due${due.overdue ? ' overdue' : due.today ? ' today' : ''}` },
@@ -384,7 +384,7 @@ const OTHER = '_other';
 function piles(today = pragueToday()) {
   const pile = { mine: [], agents: [], later: [], late: [] };
   for (const t of state.tasks) { const w = whose(t, today); if (pile[w]) pile[w].push(t); }
-  pile.mine.sort(mineOrder);
+  pile.mine.sort(moveOrder(today));
   pile.later.sort(byUrgency);
   return pile;
 }
@@ -509,11 +509,15 @@ function boardJumps(pile) {
     link('#/search/', 'search', 'Search', null));
 }
 
+/** Over the ones whose day passed weeks ago: they come last, and the line says why. @param {number} n */
+const oldLine = (n) => divider('Waiting for weeks', h('span', { class: 'tk-more' }, String(n)));
+
 function boardList(pile) {
   const top = topSet(pile.mine);
   const mine = pile.mine.filter((t) => !isGoal(t) && inFilter(t, top));
   const [hero, ...rest] = mine;
   const shown = rest.slice(0, board.rows);
+  const old = rest.findIndex((t) => t.priority !== 1 && isLongLate(t, pragueToday()));
   const agents = board.project ? pile.agents.filter((t) => inFilter(t, top)) : [];
   const chip = board.project && h('button', { class: 'tk-fchip', style: `--pc:${filterColor(board.project)}`, onclick: () => setFilter(board.project),
     'aria-label': `Show every project, not only ${filterName(board.project)}` }, h('i', {}), filterName(board.project), icon('x'));
@@ -522,7 +526,7 @@ function boardList(pile) {
       h('div', {}, h('b', {}, board.project ? `Nothing from ${filterName(board.project)} on you` : 'Nothing on you'),
         h('span', {}, pile.agents.length ? 'The agents have it.' : 'All clear.'))),
     (rest.length > 0 || chip) && divider('Then', chip, h('span', { class: 'tk-more' }, rest.length ? `${rest.length} more` : 'nothing more')),
-    h('div', { class: 'tk-list' }, shown.map((t, i) => taskRow(t, i))),
+    h('div', { class: 'tk-list' }, shown.flatMap((t, i) => [i === old && oldLine(rest.length - old), taskRow(t, i)])),
     rest.length > shown.length && h('button', { class: 'tk-showmore', onclick: () => { board.rows += 30; drawBoard(false); } },
       `Show ${Math.min(30, rest.length - shown.length)} more`),
     agents.length > 0 && [divider(`Agents on ${filterName(board.project)}`, h('span', { class: 'tk-more' }, String(agents.length))),
@@ -848,7 +852,7 @@ function closePanel() {
 // his moves first; a project: its tasks split by whose move it is, parked ones folded at the bottom.
 const WHOSE_RANK = { goal: 0, mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
 const SORTS = {
-  whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || mineOrder(a, b) },
+  whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || moveOrder(pragueToday())(a, b) },
   due: { label: 'Due date', cmp: (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b) },
   touched: { label: 'Last touched', cmp: (a, b) => b.updated_at - a.updated_at },
   new: { label: 'Newest', cmp: (a, b) => b.created_at - a.created_at },
