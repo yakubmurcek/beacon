@@ -44,8 +44,8 @@ AS_HOOK = __name__ == '__main__' and sys.argv[1:2] == ['hook-gate']
 # While the hook loads, before its own try/except exists: the roughest reading of a call that could matter.
 CRASH_RISK = re.compile(r'send|mail|smtp|\bsms\b|publish|release|deploy|--prod|\brm\s|delete|remove|\bdrop\s|truncate|trash|'
                         r'--force|push|merge|stripe|pay|refund|post_|reply|comment|invite|gate-mode|unlink|destroy|purge|'
-                        r'charge|purchase|checkout_|create_?checkout|(place|create)_?order|subscri|buy|transfer|donate|top_?up|invoice|'
-                        r'\bgit\b[^\n]*\b(reset|clean|restore|stash|'
+                        r'charge|purchase|checkout_|create_?checkout|(place|create)_?order|subscri|buy|transfer|donate|'
+                        r'top_?up|invoice|\bgit\b[^\n]*\b(reset|clean|restore|stash|'
                         r'branch\b[^\n]*\s-d|(checkout|switch)\b[^\n]*\s(--\s|-f|--force|--discard|\.))', re.I)
 
 

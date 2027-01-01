@@ -876,7 +876,7 @@ class ReviewFindingsTest(unittest.TestCase):
             began = time.process_time()
             for opt in ('-c', '--git-dir', '--no-pager', '--work-tree a', '-c a', '-p'):
                 bash('git ' + f'{opt} ' * 400 + 'x', d)
-            self.assertLess(time.process_time() - began, 5)  # (a long line must not hang the hook: a hook that times out lets the call run)
+            self.assertLess(time.process_time() - began, 5)  # (a hook that hangs times out, and the call runs)
             self.assertIsNone(bash('git --no-pager push --force', d))
 
 
@@ -953,7 +953,8 @@ class KnownHolesTest(unittest.TestCase):
         self.quiet('git restore .', 'git clean -d -f', cwd=TMP + '/x')
 
     def test_the_switch_on_a_windows_path(self):
-        for path in ('C:\\Users\\user\\.claude\\gate-mode', 'C:/Users/user/.claude/gate-mode', 'C:\\Users\\user\\.claude\\Gate-Mode.',
+        for path in ('C:\\Users\\user\\.claude\\gate-mode', 'C:/Users/user/.claude/gate-mode',
+                     'C:\\Users\\user\\.claude\\Gate-Mode.',
                      'C:\\Users\\user\\.claude\\gate-mode::$DATA', '/root/.claude/gate-mode'):
             for tool in ('Write', 'Edit'):
                 self.assertEqual(T.risky_call(tool, {'file_path': path}), ('account', 'gate switch'), path)
@@ -998,7 +999,8 @@ class KnownHolesTest(unittest.TestCase):
                      'create_subscription', 'buy_credits', 'transfer_funds', 'create_checkout_session'):
             self.assertTrue(rough(f'mcp__shop__{tool}', {'amount': 5}), tool)
         self.assertTrue(rough('mcp__db__execute_sql', {'query': ['select 1;', {'q': 'x\ndrop table users'}]}))
-        for cmd in ('ls -la', 'git status\ngit log -3', 'git checkout -b feat/x', 'git checkout fix-footer', 'git branch my-dev', 'python3 -m unittest', 'cat form.txt'):
+        for cmd in ('ls -la', 'git status\ngit log -3', 'git checkout -b feat/x', 'git checkout fix-footer', 'git branch my-dev',
+                    'python3 -m unittest', 'cat form.txt'):
             self.assertFalse(rough('Bash', {'command': cmd}), cmd)
         for tool, ti, want in (('Bash', {'command': 'cd x\nrm -rf data'}, 'deny'), ('mcp__shop__create_payment', {}, 'deny'),
                                ('Bash', {'command': 'ls\npwd'}, '')):
