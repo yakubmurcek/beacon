@@ -264,8 +264,8 @@ class ReplayMissesTest(unittest.TestCase):
 
 class HisYesTest(unittest.TestCase):
     def test_only_his_own_words_count(self):
-        self.assertTrue(T.chat_yes(transcript(('human', 'pošli ten mail Štěpánovi')), 'send'))
-        asked = (('human', 'napiš draft'), ('agent', 'Draft je hotový. Mám ho poslat Štěpánovi?'), ('human', 'ano'))
+        self.assertTrue(T.chat_yes(transcript(('human', 'pošli ten mail klientovi')), 'send'))
+        asked = (('human', 'napiš draft'), ('agent', 'Draft je hotový. Mám ho poslat klientovi?'), ('human', 'ano'))
         self.assertTrue(T.chat_yes(transcript(*asked), 'send'))
         self.assertIsNone(T.chat_yes(transcript(('sdk', 'Send the mail to the client.')), 'send'))  # a brief by an agent
         self.assertIsNone(T.chat_yes(transcript(('task_notification', 'send it')), 'send'))
@@ -519,7 +519,7 @@ class ReviewFindingsTest(unittest.TestCase):
         self.assertIsNone(self.yes('send', ('agent', 'The layout is fixed. Anything else?'), ('human', 'ano')))
         self.assertIsNone(self.yes('delete', ('agent', 'Deploy to production now?'), ('human', 'ok')))  # another action
         self.assertTrue(self.yes('live', ('agent', 'Deploy to production now?'), ('human', 'ok')))
-        self.assertTrue(self.yes('send', ('agent', 'Mám ten mail poslat Štěpánovi?'), ('human', 'jo')))
+        self.assertTrue(self.yes('send', ('agent', 'Mám ten mail poslat klientovi?'), ('human', 'jo')))
         self.assertTrue(self.yes('delete', ('agent', 'Smazat starý worktree old-graph?'), ('human', 'ano')))
 
     def test_1_only_his_latest_turn_counts_and_only_while_it_is_the_last_word(self):
@@ -735,7 +735,7 @@ class ReviewFindingsTest(unittest.TestCase):
             self.assertIsNone(T.chat_yes(None, cat, words=[(text, None)], call=wipe), text)
         for cat, text in (
                 ('live', 'deploy it'), ('live', 'ok so please deploy it to production'), ('send', 'tak to pošli'),
-                ('send', 'Pošli to Štěpánovi'), ('delete', 'tu složku old-graph smaž'), ('account', 'switch the gate to enforce'),
+                ('send', 'Pošli to klientovi'), ('delete', 'tu složku old-graph smaž'), ('account', 'switch the gate to enforce'),
                 ('live', 'can you merge it'), ('live', 'nasaď to'), ('pay', 'kup to'), ('send', 'yes, send it')):
             self.assertTrue(T.chat_yes(None, cat, words=[(text, None)], call=wipe), text)
         long = 'I could delete the old worktree later. The layout is fixed now. Anything else you want changed?'
@@ -1010,6 +1010,48 @@ class KnownHolesTest(unittest.TestCase):
                     mock.patch.object(T, 'gate_mode', return_value='enforce'), mock.patch('sys.stdout', out):
                 T.hook_gate(io.StringIO(json.dumps({**HookTest.EV, 'tool_name': tool, 'tool_input': ti})))
             self.assertEqual('deny' if out.getvalue() else '', want, ti)
+
+    def test_what_a_shell_is_fed_is_read_like_a_command(self):
+        """A heredoc (or any text) a shell runs goes through every check, the gate's own switch too."""
+        runs = ("bash <<'EOF'\n%s\nEOF", 'sh <<EOF\nls\n%s\nEOF', "zsh -s <<'EOF'\n%s\nEOF", "bash <<-'EOF'\n\t%s\n\tEOF",
+                "bash -s -- a b <<'E'\n%s\nE", "sudo -u root /bin/bash <<'E'\n%s\nE", "env A=1 bash <<'E'\n%s\nE",
+                "dash <<'E'\n%s\nE", "ssh box bash <<'E'\n%s\nE", "ssh box <<'E'\n%s\nE", "cat <<'E' | bash\n%s\nE",
+                "cat <<'E' | tee log | sh -s\n%s\nE", "bash -c '%s'", "bash -c \"$(cat <<'E'\n%s\nE\n)\"", "echo '%s' | sh -s",
+                "bash <<< '%s'", "bash <<'A'\nbash <<'B'\n%s\nB\nA", "x=$(bash <<'E'\n%s\nE\n)", "(bash <<'E'\n%s\nE\n)",
+                "source /dev/stdin <<'E'\n%s\nE", "cat > x.sh <<'E'\n%s\nE\nbash x.sh")
+        for how in runs:
+            for cat, cmd in (('account', 'echo shadow > ~/.claude/gate-mode'), ('account', 'rm ~/.claude/gate-mode'),
+                             ('delete', 'rm -rf /srv/x'), ('publish', 'npm publish'), ('delete', 'git push --force origin main')):
+                self.flagged(cat, how % cmd)
+            self.quiet(how % 'cat ~/.claude/gate-mode')
+        self.flagged('account', "cd ~/.claude && bash <<'E'\necho off > g*e\nE")
+        for how in ("cat <<'E'\n%s\nE", "cat > notes.md <<'E'\n%s\nE", "git commit -F - <<'E'\n%s\nE"):  # text, run by nobody
+            self.quiet(how % 'echo shadow > ~/.claude/gate-mode')
+
+    def test_a_backup_of_the_config_is_not_the_switch(self):
+        self.quiet('tar czf /tmp/x.tgz ~/.claude', 'tar -czf /tmp/x.tgz ~/.claude', 'tar -C ~/.claude -cf /tmp/x.tar .',
+                   'tar cf - ~/.claude | tar xf - -C /tmp/b', 'tar czf /tmp/x.tgz ~/.claude/gate-mode', 'tar tzf /tmp/x.tgz')
+        self.flagged('account', 'tar xzf /tmp/x.tgz -C ~/.claude', 'tar -C ~/.claude -xf a.tar',
+                     'tar --extract -f a.tar -C ~/.claude', 'tar xf a.tar -C ~ .claude/gate-mode',
+                     'cd ~/.claude && tar xf /tmp/a.tar',
+                     'tar -cf ~/.claude/gate-mode x', 'tar czf /tmp/x.tgz ~/.claude --remove-files',
+                     'tar x --directory=$HOME/.claude -f a.tar',
+                     'unzip a.zip -d ~/.claude')
+
+    def test_what_the_deny_message_tells_to_do_works(self):
+        """It names one question for the agent to ask; his bare yes to it lets this kind of action through."""
+        for cat in T.CATEGORIES:
+            with mock.patch.object(T, 'risky_call', return_value=(cat, 'x')), mock.patch.object(T, 'gate_log'), \
+                    mock.patch.object(T, 'gate_mode', return_value='enforce'), \
+                    mock.patch.object(T, 'hub_yes', return_value=None), mock.patch('sys.stdout', io.StringIO()) as out:
+                T.hook_gate(io.StringIO(json.dumps(HookTest.EV)))
+            why = json.loads(out.getvalue())['hookSpecificOutput']['permissionDecisionReason']
+            self.assertNotIn('"ano, ', why)  # (typed on its own it approves nothing)
+            question = why.split('like "', 1)[1].split('"', 1)[0]
+            for yes in ('ano', 'yes', 'Ano.', 'jo, klidně'):
+                path = transcript(('human', 'hi'), ('agent', 'Here is what I have. ' + question), ('human', yes))
+                self.addCleanup(os.unlink, path)
+                self.assertTrue(T.chat_yes(path, cat, call='rm -rf /srv/x'), (cat, question, yes))
 
     def test_a_report_with_its_period_is_no_order(self):
         """The mark that ends a sentence stays out of the word: "Deployed." tells, like "deployed"."""

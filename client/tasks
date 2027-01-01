@@ -735,7 +735,8 @@ TEXT_CMDS = frozenset({'echo', 'printf', 'tasks', 'grep', 'egrep', 'fgrep', 'rg'
                        'tail', 'less', 'ls', 'wc', 'sort', 'uniq', 'cut', 'tr', 'tee', 'diff', 'test', '[', 'true', 'false',
                        'read', 'export', 'local', 'declare', 'set', 'notify', 'say', 'man', 'which', 'type', 'command'})
 TEXT_GIT = frozenset({'commit', 'tag', 'log', 'show', 'diff', 'grep', 'notes', 'status', 'blame', 'stash'})
-SHELLS = frozenset({'bash', 'sh', 'zsh', 'ssh', 'su', 'eval', 'watch', 'docker', 'exec', 'systemd-run'})
+SHELLS = frozenset({'bash', 'sh', 'zsh', 'ssh', 'su', 'eval', 'watch', 'docker', 'exec', 'systemd-run',
+                    'dash', 'ksh', 'ash'})
 # Prefixes that run the command after them: strip them and look at that command.
 WRAPPER = re.compile(r'^(?:sudo(?:\s+-[ugCDhpRrTt]\s+(?!-)\S+|\s+-[a-zA-Z]+)*|timeout(?:\s+-\S+)*\s+\S+|nice(?:\s+-n)?\s*-?\d*|'
                      r'ionice(?:\s+-c\s*\d)?(?:\s+-n\s*\d)?|nohup|time|env(?:\s+-\S+)*|xargs(?:\s+-\S+(?:\s+\d+)?)*|'
@@ -895,7 +896,7 @@ def _pipe_text(before, bodies):
     return '', ''
 
 
-def _piped_in(before, seg, bodies, depth):
+def _piped_in(before, seg, bodies, depth, ran=None):
     """(shell, code) a command runs because the ones before it pipe text into it: echo "npm publish" | bash,
     cat <<EOF | sh, printf … | tee log | python3, cat release | sh."""
     words = _unwrapped(_bare(seg.lstrip('{( '))).split()
@@ -907,7 +908,7 @@ def _piped_in(before, seg, bodies, depth):
     if name:
         return [f'{"bash" if shell else first} {name}'], []
     if said and shell:
-        text, code = _executed(said, depth + 1, bodies)
+        text, code = _executed(said, depth + 1, bodies, ran)
         return [text], code
     return [], [said] if said else []
 
@@ -934,7 +935,7 @@ def _only_text(first, words):
 SQL_CLIS = frozenset({'psql', 'sqlite3', 'mysql', 'supabase', 'turso', 'duckdb'})
 
 
-def _segment_runs(seg, bodies, depth):
+def _segment_runs(seg, bodies, depth, ran=None):
     """(shell, code) lists one segment adds to _executed's answer; bodies maps heredoc keys to their text."""
     typed, seg = seg, _unwrapped(_bare(seg))
     words = seg.split()
@@ -950,8 +951,8 @@ def _segment_runs(seg, bodies, depth):
         return [_unquoted(seg)], []
     if CODE_CMDS.match(first):
         return [_unquoted(seg)], heredocs + _unquote_payloads(seg)  # e.g. `npx vercel --prod` still counts
-    if first in SHELLS and depth < 3:
-        return _nested_runs(seg, heredocs, depth)
+    if (first in SHELLS or (first in ('source', '.') and heredocs)) and depth < 3:
+        return _nested_runs(seg, heredocs, depth, ran)
     if first in SQL_CLIS:
         return [seg + ' ' + ' '.join(heredocs)], []
     if first == 'gh':  # titles and bodies are text; the command and its repo are not
@@ -961,23 +962,25 @@ def _segment_runs(seg, bodies, depth):
     return [seg], []
 
 
-def _nested_runs(seg, heredocs, depth):
+def _nested_runs(seg, heredocs, depth, ran=None):
     """A shell, ssh or eval segment: what its quoted payloads and heredocs run, then the segment itself."""
     shell, code = [], []
     for payload in _unquote_payloads(seg) + heredocs:
-        s2, c2 = _executed(payload, depth + 1)
+        s2, c2 = _executed(payload, depth + 1, ran=ran)
         shell.append(s2)
         code += c2
     shell.append(_unquoted(seg))
     return shell, code
 
 
-def _executed(cmd, depth=0, bodies=None):
+def _executed(cmd, depth=0, bodies=None, ran=None):
     """(shell, code): the parts of a Bash command that run as shell commands, and the code that
     interpreters run (python heredocs, -c strings). Text handed to echo, tasks, grep, a commit
     message or a file-writing heredoc is dropped: words in it don't act. Text that is run after all
-    does: piped into a shell, or inside `…` and "$(…)"."""
+    does: piped into a shell, or inside `…` and "$(…)". `ran` collects every text a nested shell runs, as written."""
     bodies = {} if bodies is None else bodies
+    if depth and ran is not None:
+        ran.append(cmd)
 
     def take(m):
         key = f'__heredoc{len(bodies)}__'
@@ -987,21 +990,21 @@ def _executed(cmd, depth=0, bodies=None):
     shell, code, pipes, written = [], [], [], {}
     segs = _segments(cmd, pipes)
     for i, seg in enumerate(segs):
-        s, c = _segment_runs(seg, bodies, depth)
+        s, c = _segment_runs(seg, bodies, depth, ran)
         if pipes[i] and i:
             start = max((j for j in range(i + 1) if not pipes[j]), default=0)  # (the pipeline this command ends)
-            s2, c2 = _piped_in(segs[start:i], seg, bodies, depth)
+            s2, c2 = _piped_in(segs[start:i], seg, bodies, depth, ran)
             s, c = s + s2, c + c2
             _note_written(seg, _pipe_text(segs[start:i], bodies)[0], written)
         _note_written(seg, '', written, bodies)
         shell += s
         code += c
         for line in (seg, *s):
-            s2, c2 = _written_then_run(line, written, depth)
+            s2, c2 = _written_then_run(line, written, depth, ran)
             shell += s2
             code += c2
     for inner in _substitutions(cmd) if depth < 3 else ():
-        s2, c2 = _executed(inner, depth + 1, bodies)
+        s2, c2 = _executed(inner, depth + 1, bodies, ran)
         shell.append(s2)
         code += c2
     return '\n'.join(x for x in shell if x), code
@@ -1015,7 +1018,10 @@ def _note_written(seg, said, written, bodies=None):
     bare = _unwrapped(_bare(seg))
     to = WRITES_TO.search(bare)
     if to and not said and bodies is not None:
-        said = re.sub(r'\s*>>?\s*\S+\s*$', '', _said(bare, bodies)) or (
+        said = _said(bare, bodies)
+        if not bare.startswith('cat'):  # (echo's own `> x.sh`; a heredoc's last redirect belongs to the script)
+            said = re.sub(r'\s*>>?\s*\S+\s*$', '', said)
+        said = said or (
             '\n'.join([*(bodies[k] for k in bodies if k in seg), *re.findall(r'<<<\s*["\']([^"\']+)', seg)])
             if bare.startswith('tee') else '')
     if to and said:
@@ -1023,7 +1029,7 @@ def _note_written(seg, said, written, bodies=None):
         written[name] = '\n'.join(x for x in (written.get(name), said) if x)
 
 
-def _written_then_run(line, written, depth):
+def _written_then_run(line, written, depth, ran=None):
     """(shell, code) of a script the same command wrote a moment ago: printf 'npm publish' > x.sh; bash x.sh.
     The file is not there yet when the hook looks, so its text is taken from the command."""
     name, how = _script_of(_unwrapped(_bare(line)))
@@ -1032,7 +1038,7 @@ def _written_then_run(line, written, depth):
         return [], []
     if how == 'code':
         return [], [text]
-    shell, code = _executed(text, depth + 1)
+    shell, code = _executed(text, depth + 1, ran=ran)
     return [shell], code
 
 
@@ -1094,22 +1100,38 @@ def _gate_word(word, in_config):
     return bool(fits and CONFIG_DIR.search(folder or ('.claude' if in_config else '')))
 
 
-def _gate_switch(raw, body, depth=0):
-    """Does this command write, move or remove the gate's mode file (not merely read or name it)?"""
+def _gate_switch(raw, body, ran=(), depth=0, in_config=False):
+    """Does this command, or one a nested shell of it runs (`ran`), write, move or remove the gate's mode file
+    (not merely read or name it)?"""
     if 'gate-mode' in body and CODE_WRITES.search(body):
         return True
     raw = raw.lower()
-    if not re.search(r'gat\S*-|\.claude', raw):
+    if not in_config and not re.search(r'gat\S*-|\.claude', raw):
         return False
-    in_config = any(CONFIG_DIR.search(m.group(1).strip('"\'')) for m in CD_ANY.finditer(raw))
+    in_config = in_config or any(CONFIG_DIR.search(m.group(1).strip('"\'')) for m in CD_ANY.finditer(raw))
     acts = bool(FIND_ACTS.search(raw))
     for seg in (_unwrapped(_bare(x)) for x in _segments(HEREDOC.sub(r' \3', raw))):
         if _writes_gate_file(seg, in_config, acts):
             return True
         if seg.split(None, 1)[:1] and seg.split()[0].rsplit('/', 1)[-1] in SHELLS and depth < 3 \
-                and any(_gate_switch(p, '', depth + 1) for p in _unquote_payloads(seg)):
+                and any(_gate_switch(p, '', (), depth + 1, in_config) for p in _unquote_payloads(seg)):
             return True
-    return False
+    return any(_gate_switch(text, '', (), 3, in_config) for text in ran)
+
+
+def _tar_writes_gate(words, in_config):
+    """A tar (lowercased) that unpacks into the config folder, packs over the mode file or removes what it packed.
+    Packing the folder up only reads it."""
+    def named(w):
+        w = w.split('=', 1)[-1].strip('"\'')
+        return bool(HOME_CONFIG.search(w)) or _gate_word(w, in_config)
+    flags = [w for i, w in enumerate(words[1:]) if re.match(r'-[a-z]', w) or (not i and re.fullmatch(r'[a-z]+', w))]
+    at = next((i for i, w in enumerate(words[1:], 1) if w in flags and w.endswith('f')), 0)
+    archive = next((w[7:] for w in words if w.startswith('--file=')), words[at + 1] if at and at + 1 < len(words) else '')
+    if any('x' in w for w in flags) or {'--extract', '--get'} & set(words):
+        moved = any(w == '-c' or w.startswith('--directory') for w in words)  # (-C, lowercased)
+        return any(named(w) for w in words[1:] if w != archive) or (in_config and not moved)
+    return _gate_word(archive, in_config) or ('--remove-files' in words and any(map(named, words[1:])))
 
 
 def _writes_gate_file(seg, in_config, acts):
@@ -1123,8 +1145,10 @@ def _writes_gate_file(seg, in_config, acts):
     whole = [bool(HOME_CONFIG.search(w.strip('"\''))) for w in args]
     if any(whole[:-1] if first == 'mv' else whole if first in ('rm', 'trash') else ()):
         return True  # the whole config folder moved away
-    if first in ('cp', 'rsync', 'ln', 'tar', 'unzip') and whole[-1:] == [True] and (
-            first in ('tar', 'unzip') or any(re.search(r'/\.?$|/\*$|\.claude(-config)?$', w.strip('"\'')) for w in args[:-1])):
+    if first == 'tar':
+        return _tar_writes_gate(words, in_config)
+    if first in ('cp', 'rsync', 'ln', 'unzip') and whole[-1:] == [True] and (
+            first == 'unzip' or any(re.search(r'/\.?$|/\*$|\.claude(-config)?$', w.strip('"\'')) for w in args[:-1])):
         return True  # or written over
     if not any(_gate_word(w, in_config) for w in args) or CODE_CMDS.match(first) or (first in SHELLS and _unquote_payloads(seg)):
         return False  # (what inline code does with it: _gate_switch reads the code)
@@ -1202,9 +1226,10 @@ class _BashCall:
         self.inner = {m.group(1).strip('"\'') for m in CD_ANY.finditer(raw)
                       if m.group(0)[:1] == '(' or re.match(r'\s*&(?!&)', raw[m.end():])}
         self.where = _where(raw, cwd)
-        shell, code = _executed(_as_run(raw))
+        self.ran = []  # what nested shells run: a heredoc, a -c string, text piped in, a script just written
+        shell, code = _executed(_as_run(raw), ran=self.ran)
         for cmd in _code_commands(code):
-            s2, c2 = _executed(cmd, 1)
+            s2, c2 = _executed(cmd, 1, ran=self.ran)
             shell, code = '\n'.join(x for x in (shell, s2) if x), code + c2
         self.cmd = shell.lower()
         # (the line as matched, the line as typed: folders keep their case)
@@ -1228,7 +1253,7 @@ class _BashCall:
             yield part, typed, spots
 
     def risk(self):
-        if _gate_switch(self.raw, self.body):
+        if _gate_switch(self.raw, self.body, self.ran):
             return 'account', 'gate switch'
         return self.rule_hit() or self.inline_code_hit() or self.delete_hit() or (None if self.nested else self.script_hit())
 
@@ -1842,12 +1867,17 @@ def hub_yes(session, category, cwd=''):
 
 DENY = ('🛑 Brána schválení: tahle akce {cz} ({what}) a čeká na jeho ano. Neobcházej ji jiným příkazem. '
         'Zeptej se ho: `tasks ask "<přesně co a komu>" -o "Ano, {verb}" -o "Ne" -k {cat} --blocking --task <ID>` '
-        'a ukonči tah (až odpoví, dispatcher tuhle session vzbudí), nebo ať to napíše sám v chatu ("ano, {verb}"). '
+        'a ukonči tah (až odpoví, dispatcher tuhle session vzbudí). '
+        'Or ask him in this chat: end your turn with one question that names the action, like "{ask}". His "ano" or "yes" '
+        'to that question lets it through. '
         'Mezitím dělej zbytek; koncept/draft pro něj projde bez schválení.')
 # What an agent can do by itself instead of asking, per category.
 HINT = {'delete': ' Make your own temporary files in /tmp: the gate does not ask there.'}
 VERB = {'send': 'pošli to', 'pay': 'zaplať', 'publish': 'zveřejni to', 'delete': 'smaž to', 'live': 'nasaď to',
         'people': 'pošli to', 'account': 'udělej to'}
+# The question whose bare yes approves it in the chat (it names the kind in ASK_WORDS).
+ASK = {'send': 'Send it?', 'pay': 'Pay for it?', 'publish': 'Publish it?', 'delete': 'Delete it?', 'live': 'Deploy it?',
+       'people': 'Post this comment or reply?', 'account': 'Change the gate?'}
 
 
 def gate(ev, now=None, hub=None):
@@ -1915,8 +1945,8 @@ def hook_gate(stdin):
         if rec:
             gate_log(rec)
         if decision == 'deny':
-            reason = DENY.format(cz=CZ[rec['category']], what=rec['what'], verb=VERB[rec['category']], cat=rec['category'])
-            reason += HINT.get(rec['category'], '')
+            cat = rec['category']
+            reason = DENY.format(cz=CZ[cat], what=rec['what'], verb=VERB[cat], cat=cat, ask=ASK[cat]) + HINT.get(cat, '')
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                                      'permissionDecisionReason': reason}}, ensure_ascii=False))
         return 0
