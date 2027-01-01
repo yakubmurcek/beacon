@@ -1326,7 +1326,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 | `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. Every city with a file is a button on the page; the one with the most firms comes first |
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
 | `_problems.json` | what troubles the owners of each niche, the same for every city: `{niche: [{problem, cost, fix, measure, ask, proof, sources}]}`. Shown on the niche and the firm, and the letter starts from it. May be a link to the research file |
-| `_places.json` | where to sell next: `{made, countries, cities, next, head_to_head, limits, warn}`, each fact with its own source and year. The whole format is in the docstring of `hub/places.py`; only the names are needed |
+| `_places.json` | where to sell next: `{made, countries, cities, next, head_to_head, warn}`, each fact with its own source and year. The whole format is in the docstring of `hub/places.py`; only the names are needed |
 | `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
 
 - `GET /api/market` (every firm as a short row under `cols`, and `refused`: the firms that said no to calls), `/api/market/firm?id=`,
@@ -1341,7 +1341,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 - Places (`hub/places.py`, `web/market-places.js`): countries and cities, best first. Each says in words whether to go, why and
   what is against it; a tap opens whether a firm that never asked may be written to or called, do they answer, do they
   speak English, prices, firms, rivals, paying on time, each against the other places and with its source and year. An
-  uncertain answer says so, one not found is never filled in. The file's `score` only sorts and never reaches the page.
+  uncertain answer says so (a fact's `note`), one not found is never filled in; only the three doubts in `warn` stand under them all. The file's `score` only sorts and never reaches the page.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the

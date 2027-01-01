@@ -41,7 +41,7 @@ function card(p, most, i, open) {
     h('span', { class: 'mk-stats' }, stat('coins', p.price ? `${euro(p.price)} a site` : 'Price unknown', p.price / most.price),
       stat('people', p.firms ? `${compact(p.firms)} firms` : 'Firms unknown', Math.sqrt(p.firms / most.firms)), stat(p.how.startsWith('car') ? 'car' : 'plane', way(p), p.hours / most.hours)),
     says('check', p.why, 'for'), says('alert', p.against, 'against'),
-    h('span', { class: 'mk-place-f' }, may(p, 'email', 'mail', 'E-mail'), may(p, 'phone', 'phone', 'Calls'), p.years.length ? h('small', null, `Data ${[...new Set(p.years)].join(' to ')}`) : null));
+    h('span', { class: 'mk-place-f' }, may(p, 'email', 'mail', 'E-mail'), may(p, 'phone', 'phone', 'Calls'), maybe(p.contact.unsure.split(':')[0]), p.years.length ? h('small', null, `Data ${[...new Set(p.years)].join(' to ')}`) : null));
 }
 const small = (p, open) => h('button', { type: 'button', class: 'mk-nb', 'data-k': `go:${p.id}`, title: p.against, onclick: () => open(p.id) }, pic(p), p.name);
 
@@ -55,6 +55,8 @@ export function strip(all, word, wide) {
     h('div', null, sorted.map((p) => h('i', { class: p.me ? 'me' : null, style: `left:${x(p.n)}%` }))), h('p', null, end(lo), end(hi)));
 }
 
+/** What nobody knows about any of the places: the few doubts that change what he does. */
+const DOUBTS = [['email', 'mail'], ['answers', 'people'], ['price', 'coins']];
 const maybe = (text) => (text ? h('span', { class: 'mk-unsure' }, ic('alert'), text) : null);
 function source(f) {
   if (f.url) return outLink(f.url, 'out', f.year ? `Source, ${f.year}` : 'Source');
@@ -100,12 +102,12 @@ export function standing(p, of) {
 /** One place, open. @param {any} p @param {any} data @param {(id: string) => void} open */
 function placeView(p, data, open) {
   const city = p.kind === 'city', all = city ? data.cities : data.countries, near = data.cities.filter((x) => x.country === p.country && x !== p);
-  const facts = [city ? p.country_name : `Start in ${p.best}`, standing(p, all.length), way(p), p.fare ? `Flights from €${num(p.fare)}` : '', p.clock ? `Their 9:00 is your ${nine(p.clock)}` : ''];
+  const facts = [city ? p.country_name : `Start in ${p.best}`, standing(p, all.length), way(p), p.fare ? `Flights from €${num(p.fare)}, cheapest day, one airline` : '', p.clock ? `Their 9:00 is your ${nine(p.clock)}` : ''];
   return h('div', { class: 'mk-one', id: 'place' },
     h('header', null, h('button', { type: 'button', class: 'mk-back', 'data-k': 'place:close', onclick: () => open('') }, ic('back'), 'All places'), pic(p), h('h3', null, p.name), pill(p.verdict)),
     h('div', { class: 'mk-sum' }, h('p', { class: 'mk-small' }, facts.filter(Boolean).join(' · ')), h('p', { class: 'mk-say' }, p.why), says('star', p.pick, 'for'), says('alert', p.against, 'against'),
       says('ban', p.cut.replace(/^Dropped: /, 'Left out: '), 'against')),
-    law(p, data.warn), h('div', { class: 'mk-factgrid' }, p.facts.map((f) => factBox(f, p, all))), trial(p.test),
+    law(p, data.warn.email), h('div', { class: 'mk-factgrid' }, p.facts.map((f) => factBox(f, p, all))), trial(p.test),
     h('div', { class: 'mk-two' }, trades(p.trades), near.length ? h('section', null, h('h3', null, city ? `Also in ${p.country_name}` : 'Its cities, best first'), h('div', { class: 'mk-smalls' }, near.map((x) => small(x, open)))) : null),
     p.missing.length ? h('p', { class: 'mk-small' }, `Not found here: ${p.missing.join(', ')}. Each counts as average.`) : null);
 }
@@ -145,7 +147,8 @@ export function placesBoard({ onPlace }) {
     const part = (title, some) => (some.length ? h('section', null, h('h3', null, title), grid(some)) : null);
     return [part('Go here next, in this order', picks), part(picks.length ? 'After that, best first' : 'Best first', good),
       h('div', { class: 'mk-areas' }, [...rest].map(([word, some]) => h('section', { class: 'mk-area' }, h('h3', null, word), h('div', { class: 'mk-smalls' }, some.map((p) => small(p, open)))))),
-      data.limits.length ? h('section', null, h('h3', null, 'What nobody knows for sure'), h('ul', { class: 'mk-limits' }, data.limits.map((x) => h('li', null, x))), h('p', { class: 'mk-small' }, `Compared ${dayMonth(data.made)}`)) : null];
+      h('section', null, h('h3', null, 'Not sure anywhere'), h('div', { class: 'mk-doubts' }, DOUBTS.filter(([k]) => data.warn[k]).map(([k, icon]) => h('p', { class: 'mk-doubt' }, ic(icon), data.warn[k]))),
+        h('p', { class: 'mk-small' }, `Compared ${dayMonth(data.made)}`))];
   }
 
   function paint() {

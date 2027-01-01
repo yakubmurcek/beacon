@@ -9,7 +9,8 @@ the answer is not certain, a word that says so. A score only sorts: it never rea
 The file: {made, countries: [{code, name, score, language, facts: {<question>: {text, value, url, year, ...}},
 contact: {email, email_sole_trader, phone, post, visit, how, law, fine, basis, url, read}}], cities: [{slug, name, country,
 score, gate, why, catch, cut, price_eur, firms, travel, ...}], next: [{slug, why}], head_to_head: [{slug, wins_if,
-killed_by, test}], limits: [text], warn: {email: text}}. Every part but the names is optional.
+killed_by, test}], warn: {email, answers, price: a short doubt that holds everywhere and changes a decision}}. A fact's `note`
+is a doubt about that one answer. Every part but the names is optional.
 """
 import re
 from typing import Any, cast
@@ -18,6 +19,8 @@ Obj = dict[str, Any]
 WEB = re.compile(r'https?://[^\s/]', re.IGNORECASE)  # http(s) only, so a link never runs script
 SHAKY = re.compile(r'secondary|not settled|disagree|older|blocked|summary', re.IGNORECASE)  # a law nobody here read in full
 CHANNELS = ('email', 'email_sole_trader', 'phone', 'post', 'visit')
+DOUBTS = ('email', 'answers', 'price')
+MONEY = re.compile(r'\bEUR (?=\d)')
 SAYS = ('yes', 'no')        # anything else is unclear
 STRONG, FAIR = 75, 65       # a place nobody rules out: how good in words
 LIKELY = 60                 # this share of the best answer or more: they probably answer, or speak, English
@@ -81,7 +84,7 @@ def fact(key: str, text: object, source: Obj, *, value: object = None, unsure: s
     """One answer; '' as its text means nobody found it. `more` is a second line under it."""
     said = '' if re.match(r'(website share )?not found|no evidence', str(text or ''), re.IGNORECASE) else str(text or '')
     return {'id': key, 'text': said, 'value': number(value), 'url': link(source.get('url')), 'year': source.get('year'),
-            'unsure': unsure if said else '', 'more': more}
+            'unsure': str(source.get('note') or unsure) if said else '', 'more': more}
 
 
 def asked(f: Obj, place: Obj) -> list[Obj]:
@@ -144,14 +147,24 @@ def city_row(c: Obj, land: Obj, picks: dict[str, Obj], tests: dict[str, Obj]) ->
 
 def country_row(land: Obj, cities: list[Obj]) -> Obj:
     """A country, told by the city to go to first: its verdict, reasons and the way there; law and language are the same."""
-    f, best = obj(land.get('facts')), cities[0]
-    small = number(obj(f.get('demand')).get('small_firms'))
-    facts = asked(f, {'price': best['price'], 'firms': small, 'pays': obj(f.get('payment')).get('value')})
-    pick = next((c for c in cities if c['next']), best)
+    f, demand = obj(land.get('facts')), obj(obj(land.get('facts')).get('demand'))
+    small, counted = number(demand.get('small_firms')), demand.get('small_firms_url')
+    pick = min((c for c in cities if c['next']), key=lambda c: c['next'], default=cities[0])
+    facts = asked(f, {'price': pick['price'], 'firms': small, 'pays': obj(f.get('payment')).get('value'), 'firms_source': {
+        'url': counted or demand.get('url'), 'year': demand.get('small_firms_year') if counted else demand.get('year')}})
     return {**pick,
             'id': str(land['code']).lower(), 'kind': 'country', 'name': str(land['name']), 'best': pick['name'], 'firms': small,
             'firms_what': 'small firms in the country', 'people': None, 'range': None, 'test': None, 'trades': {'list': []},
             'facts': facts, 'years': span(facts), 'cities': [c['id'] for c in cities]}
+
+
+def euros(v: Any) -> Any:
+    """The same with every amount written the way the page writes its own: €900, not EUR 900."""
+    if isinstance(v, dict):
+        return {k: euros(x) for k, x in cast(Obj, v).items()}
+    if isinstance(v, list):
+        return [euros(x) for x in cast(list[Any], v)]
+    return MONEY.sub('€', v) if isinstance(v, str) else v
 
 
 def clean(doc: object) -> Obj:
@@ -171,8 +184,8 @@ def clean(doc: object) -> Obj:
     for kind in (cities, whole):
         for i, x in enumerate(kind):
             x['place'] = i + 1
-    return {'made': str(d.get('made') or ''), 'countries': whole, 'cities': cities, 'limits': words(d.get('limits')),
-            'warn': str(obj(d.get('warn')).get('email') or '')}
+    return euros({'made': str(d.get('made') or ''), 'countries': whole, 'cities': cities,
+                  'warn': {k: str(obj(d.get('warn')).get(k) or '') for k in DOUBTS}})
 
 
 def brief(d: Obj) -> list[Obj]:

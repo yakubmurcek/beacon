@@ -302,7 +302,7 @@ def _source(text, year, **more):
 
 # Where to sell next (hub/places.py): two invented countries, one with every answer, one where much was not found.
 PLACES = {
-    'made': '2030-01-01', 'warn': {'email': 'The law at home may count too.'}, 'limits': ['Every place here is invented.'],
+    'made': '2030-01-01', 'warn': {'email': 'The law at home may count too.', 'price': 'Asking prices.'}, 'limits': ['Every place here is invented.'],
     'countries': [
         _country('HL', 'Hillland', 40, {'answers': 30, 'speaks': 20},
                  contact={'email': 'no', 'phone': 'no', 'post': 'yes', 'how': 'Letters only.', 'basis': 'secondary source'},
@@ -321,7 +321,7 @@ PLACES = {
          'price_eur': 2105, 'firms': 50000, 'firms_year': 2028, 'rank_range': [1, 3], 'time_difference_h': -1,
          'travel': {'hours': 7.2, 'how': 'plane', 'fare_one_way_eur': 25}, 'trade_counts': {'builder': 900, 'dental': 90},
          'trade_counts_basis': 'estimate'},
-        {'slug': 'southport', 'name': 'Southport', 'country': 'NL', 'score': 70, 'gate': 'open', 'why': 'Near', 'catch': 'Small',
+        {'slug': 'southport', 'name': 'Southport', 'country': 'NL', 'score': 70, 'gate': 'open', 'why': 'Near, EUR 1,500 a site', 'catch': 'Small',
          'price_eur': 1500, 'firms': 9000, 'travel': {'hours': 3.5, 'how': 'car'}},
         {'slug': 'hilltown', 'name': 'Hilltown', 'country': 'HL', 'score': 45, 'gate': 'no cold mail', 'why': 'Close',
          'catch': 'No mail', 'travel': {'hours': 1, 'how': 'car'}, 'missing': ['price']},

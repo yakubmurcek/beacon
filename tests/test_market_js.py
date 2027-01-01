@@ -172,7 +172,7 @@ const spot = (id, price, hours, tone, more) => ({ id, kind: 'city', name: id, co
     unsure: 'Asking prices' }], ...more });
 const cities = [spot('a', 900, 3, 'good'), spot('b', 2100, null, 'good', { contact: law('yes', 'yes') }),
   spot('c', 1200, 1, 'bad'), spot('d', 1000, 2, 'go', { next: 1 })];
-const world = { made: '2030-01-01', limits: ['L'], warn: 'W', cities,
+const world = { made: '2030-01-01', warn: { email: 'W', answers: '', price: 'P' }, cities,
   countries: [spot('n', 900, 3, 'good', { kind: 'country', best: 'a' })] };
 const cards = () => document.getElementById('view-places').querySelectorAll('.mk-place')
   .map((c) => c.dataset.k.slice(3)).join('');
@@ -200,6 +200,20 @@ tap('go:n'); const there = location.search;
 tap('tab:map');
 say([has, closed, there, location.search]);
 """), [[True] * 5, '?tab=places', '?tab=places&place=n', '?tab=map'])
+
+    def test_a_card_marks_an_unsure_law_as_its_place_does(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+cities[0].contact.unsure = 'Not certain: check before you send';
+await start('?tab=places');
+tap('places:cities');
+say(document.getElementById('view-places').querySelectorAll('.mk-place').map((c) => c.text.includes('Not certain')));
+"""), [False, True, False])
+
+    def test_the_doubts_about_every_place_are_few_and_short(self):
+        self.assertEqual(self.run_js(self.CITY + self.PLACES + """
+await start('?tab=places');
+say(document.getElementById('view-places').querySelectorAll('.mk-doubt').map((x) => x.text.trim()));
+"""), ['W', 'P'])
 
     def test_a_place_in_words(self):
         self.assertEqual(self.run_js("""

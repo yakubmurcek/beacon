@@ -40,6 +40,42 @@ class PlacesTest(unittest.TestCase):
                          ('Southport', 'Go next', 3.5, 'Small'))
         self.assertEqual((north['firms'], north['cities']), (90000, ['northport', 'southport']))
 
+    def test_the_first_of_the_picks_tells_the_country_not_the_best_scored(self):
+        self.doc['next'].append({'slug': 'northport', 'why': 'Rich'})
+        self.assertEqual(places.clean(self.doc)['countries'][0]['best'], 'Southport')
+
+    def test_a_country_is_sorted_by_the_price_it_shows(self):
+        north = places.clean(self.doc)['countries'][0]
+        shown = next(f for f in north['facts'] if f['id'] == 'price')
+        self.assertEqual((north['price'], shown['value'], shown['text']), (1500, 1500, 'About €1,500'))
+
+    def test_how_many_firms_a_country_has_says_where_from(self):
+        demand = self.doc['countries'][1]['facts']['demand']
+
+        def source():
+            firms = next(f for f in places.clean(self.doc)['countries'][0]['facts'] if f['id'] == 'firms')
+            return firms['url'], firms['year']
+        self.assertEqual(source(), ('https://example.com/facts', 2028))
+        demand.update(small_firms_url='https://example.com/count', small_firms_year=2026)   # counted elsewhere than the websites
+        self.assertEqual(source(), ('https://example.com/count', 2026))
+
+    def test_money_is_written_one_way(self):
+        self.doc['countries'][1]['contact']['fine'] = 'EUR 200 to EUR 5,000'
+        said = json.dumps(places.clean(self.doc), ensure_ascii=False)
+        self.assertNotIn('EUR', said)
+        self.assertIn('€200 to €5,000', said)
+        self.assertEqual(self.city('southport')['why'], 'Near, €1,500 a site')
+
+    def test_a_doubt_about_one_answer_stands_on_it(self):
+        self.assertIn('Asking prices', self.fact('northport', 'price')['unsure'])
+        self.doc['countries'][1]['facts']['money']['note'] = 'The lowest price each asks'
+        self.assertEqual(self.fact('northport', 'price')['unsure'], 'The lowest price each asks')
+
+    def test_the_page_gets_the_doubts_that_change_a_decision_and_no_long_list(self):
+        d = places.clean(self.doc)
+        self.assertEqual(d['warn'], {'email': 'The law at home may count too.', 'answers': '', 'price': 'Asking prices.'})
+        self.assertNotIn('limits', d)
+
     def test_the_law_is_told_channel_by_channel_and_a_doubt_is_marked(self):
         sure, shaky = self.city('northport')['contact'], self.city('hilltown')['contact']
         self.assertEqual([sure[k] for k in places.CHANNELS], ['yes', 'no', 'yes', 'yes', 'unclear'])
