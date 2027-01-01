@@ -3,7 +3,7 @@
 // they never share a chart, and each has its own colour: surveyed = the accent, advertised = violet. Only the scout's
 // picks carry a line in the survey's colour: the middle pay of the job their title names.
 // Data: GET /api/outreach?part=pay (jobsearch/pay.py).
-import { against, ALL, earnLess, steps } from './pay-math.js';
+import { against, ALL, earnLess, linePath, steps } from './pay-math.js';
 import { api, dayMonth, h, num, s, showError } from './shared.js';
 
 /** @typedef {import('./pay-math.js').Row} Row */
@@ -45,8 +45,12 @@ function card(ic, { kind, title, kids }) {
 }
 const source = (...words) => h('p', { class: 'pay-src' }, words.flat());
 const link = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener' }, text);
+/** @param {Row} row */
+const heads = (row) => `${num(row[0] < 100 ? row[0] : Math.round(row[0] / 10) * 10)} people`;
 /** Which survey a figure is from and how many people it stands for. @param {string} years  @param {Row} row */
-const survey = (years, row, where = '') => [link(SURVEY_URL, `State pay survey ${years}`), `, about ${num(Math.round(row[0] / 10) * 10)} people${where}.`];
+const survey = (years, row, where = '') => [link(SURVEY_URL, `State pay survey ${years}`), `, about ${heads(row)}${where}.`];
+/** The same for one mark, on hover. @param {string} year  @param {Row} row  @param {string} where */
+const cite = (year, row, where) => `State pay survey ${year}, ${where}: about ${heads(row)}, half earn over ${kc(row[3])}`;
 
 /** Bars that stand side by side: the country's faint, this region's part solid; the one under the pointer says its words. */
 function bars(list, { label, tell, first }) {
@@ -109,8 +113,8 @@ function regionsCard(ic, d, p, pick) {
   const hi = Math.max(...list.map((x) => x.row[5])), x = (v) => `${100 * v / hi}%`, line = st.ask || p.ask[st.role];
   return card(ic, { kind: 'survey', title: 'By region', kids: [
     h('p', { class: 'pay-note' }, 'The dot is the middle pay, the bar holds 8 of 10 people.', line ? [' The line is ', h('b', null, kc(line)), '.'] : null),
-    h('div', { class: 'pay-rows', role: 'group', 'aria-label': 'Pick a region' }, list.map(({ k, row }) => h('button', { type: 'button', class: `pay-row${k === st.region ? ' on' : ''}`, 'aria-pressed': String(k === st.region), 'data-k': `pay:region:${k}`, onclick: () => pick(k) },
-      h('span', { class: 'pay-name' }, h('b', null, d.regions[k][0]), h('small', null, row[0] < FEW ? `only ${num(row[0])} people` : k === ALL || d.regions[k][0] === d.regions[k][1] ? '' : d.regions[k][1])),
+    h('div', { class: 'pay-rows', role: 'group', 'aria-label': 'Pick a region' }, list.map(({ k, row }) => h('button', { type: 'button', class: `pay-row${k === st.region ? ' on' : ''}`, 'aria-pressed': String(k === st.region), title: cite(year, row, d.regions[k][0]), 'data-k': `pay:region:${k}`, onclick: () => pick(k) },
+      h('span', { class: 'pay-name' }, h('b', null, d.regions[k][0]), h('small', null, `${row[0] < FEW ? 'only ' : k === ALL || d.regions[k][0] === d.regions[k][1] ? '' : `${d.regions[k][1]}, `}${heads(row)}`)),
       h('span', { class: 'pay-range' }, h('i', { style: `left:${x(row[1])};right:calc(100% - ${x(row[5])})` }), line && line <= hi ? h('em', { style: `left:${x(line)}` }) : null,
         h('u', { class: row[0] < FEW ? 'few' : '', style: `left:${x(row[3])}` })),
       h('strong', null, kc(row[3]))))),
@@ -126,15 +130,13 @@ function yearsCard(ic, d) {
   if (got.length < 2) return null;
   const hi = Math.max(...years.flatMap((y) => [all[y]?.[3] || 0, here?.[y]?.[3] || 0])) * 1.12;
   const x = (i) => 100 * (i + 0.5) / years.length, y = (v) => 100 - 100 * v / hi;
-  const path = (from) => {  // a year without a figure breaks the line instead of being guessed
-    let pen = 'M';
-    return years.map((k, i) => { if (!from[k]) { pen = 'M'; return ''; } const go = `${pen}${x(i)} ${y(from[k][3])}`; pen = 'L'; return go; }).join('');
-  };
+  const path = (from) => linePath(years.map((k, i) => (from[k] ? [x(i), y(from[k][3])] : null)));
   const say = h('p', { class: 'pay-say', 'aria-live': 'polite' });
-  const cols = years.map((k, i) => h('button', { type: 'button', 'aria-label': tell(k), onpointerenter: () => pick(i), onfocus: () => pick(i), onclick: () => pick(i) }, h('small', null, `’${k.slice(2)}`),
+  const cols = years.map((k, i) => h('button', { type: 'button', 'aria-label': tell(k), title: main[k] ? cite(k, main[k], here ? d.regions[st.region][0] : 'whole country') : null, onpointerenter: () => pick(i), onfocus: () => pick(i), onclick: () => pick(i) }, h('small', null, `’${k.slice(2)}`),
     h('span', null, all[k] && here ? h('u', { class: 'all', style: `top:${y(all[k][3])}%` }) : null, main[k] ? h('u', { style: `top:${y(main[k][3])}%` }) : null)));
   function tell(k) {
-    return [`${k}:`, main[k] ? kc(main[k][3]) : 'no figure', here ? `here, ${all[k] ? kc(all[k][3]) : 'no figure'} in the whole country` : ''].filter(Boolean).join(' ');
+    const said = (row, where) => (row ? `${kc(row[3])}${where} (${heads(row)})` : `no figure${where}`);
+    return `${k}: ${here ? `${said(here[k], ' here')}, ${said(all[k], ' in the whole country')}` : said(all[k], '')}`;
   }
   function pick(at) { cols.forEach((c, i) => { c.classList.toggle('on', i === at); }); say.textContent = tell(years[at]); }
   pick(years.length - 1);
@@ -188,7 +190,7 @@ function filedCard(ic, d) {
 function market(d, r) {
   const rows = d.survey.rows[r.role], own = rows?.[r.region]?.[d.survey.year], far = own && own[0] >= FEW ? r.region : ALL;
   const row = rows?.[far]?.[d.survey.year];
-  return row ? { half: row[3], words: `${against(r.from, r.to, row[3])} of ${kc(row[3])}`, job: `${nameOf(d, r.role)}, ${d.regions[far][0]}` } : null;
+  return row ? { half: row[3], words: `${against(r.from, r.to, row[3])} of ${kc(row[3])}`, job: `${nameOf(d, r.role)}, ${d.regions[far][0]}, ${heads(row)}`, cite: `${nameOf(d, r.role)}: ${cite(d.survey.year, row, d.regions[far][0])}` } : null;
 }
 
 /** The openings the nightly scout picked that say what they pay, each against the surveyed middle of its job. */
@@ -199,7 +201,7 @@ function findsCard(ic, d, p, redraw) {
   const hi = Math.max(1, ...list.flatMap((r) => [r.to, r.mid?.half || 0])) * 1.1, x = (v) => `${100 * v / hi}%`;
   return card(ic, { kind: 'finds', title: 'Picks that say their pay', kids: [
     h('p', { class: 'pay-big' }, h('b', null, `${num(rows.length)} of ${num(of)}`), ' openings picked for you state a monthly pay'),
-    h('div', { class: 'pay-rows' }, list.slice(0, st.finds).map((r) => h(r.url ? 'a' : 'div', { class: `pay-row${r.state === 'closed' ? ' gone' : ''}`, ...(r.url ? { href: r.url, target: '_blank', rel: 'noopener' } : {}) },
+    h('div', { class: 'pay-rows' }, list.slice(0, st.finds).map((r) => h(r.url ? 'a' : 'div', { class: `pay-row${r.state === 'closed' ? ' gone' : ''}`, title: r.mid?.cite, ...(r.url ? { href: r.url, target: '_blank', rel: 'noopener' } : {}) },
       h('span', { class: 'pay-name' }, h('b', null, r.title), h('small', null, [r.company, r.state === 'closed' ? 'ad closed' : `found ${dayMonth(r.date)}`].join(' · ')),
         ...(r.mid ? [h('small', { class: 'pay-vs' }, r.mid.words), h('small', null, r.mid.job)] : [])),
       h('span', { class: 'pay-range' }, r.mid ? h('em', { class: 'half', style: `left:${x(r.mid.half)}` }) : null, h('i', { style: `left:${x(r.from)};right:calc(100% - ${x(r.to)})` }), h('u', { style: `left:${x(r.from)}` }), r.to > r.from ? h('u', { style: `left:${x(r.to)}` }) : null),
@@ -221,7 +223,8 @@ export function payTile({ ic, go }) {
     const years = Object.entries(rows[home] || {}).sort(([a], [b]) => a.localeCompare(b));
     if (years.length < 2) return;
     const last = years[years.length - 1], most = Math.max(...years.map(([, x]) => x[3])), from = Number(years[0][0]), span = Number(last[0]) - from;
-    const path = years.map(([y, x], i) => `${i ? 'L' : 'M'}${100 * (Number(y) - from) / span} ${96 - 90 * x[3] / most}`).join('');
+    const row = (i) => rows[home][String(from + i)];
+    const path = linePath(Array.from({ length: span + 1 }, (_, i) => (row(i) ? [100 * i / span, 96 - 90 * row(i)[3] / most] : null)));
     tile.hidden = false;
     const line = survey(`${years[0][0]} to ${last[0]}`, last[1], ` in ${last[0]}`);
     tile.replaceChildren(h('div', { class: 'thead' }, h('span', { class: 'lab' }, ic('chart'), 'What the work pays'), h('button', { type: 'button', class: 'btn sm', 'data-k': 'pay:open', onclick: go }, 'Open', ic('arrow'))),

@@ -31,10 +31,12 @@ FEEDS = [  # the jobs that keep the cards fresh, by their names on /machines
 ]
 FILES = ['applications.md', 'scout/found.md', 'ads-live.json', 'ai-levels.json', 'companies.json', 'drafts', 'profile.toml']
 
-# one pick in scout/found.md: "- 4/5 Firm: Title (Place) pay - why link", the pay only when the ad states it
-# ("55 000 - 65 000 Kč" is one pay: a hyphen between two amounts does not end it)
+# one pick in scout/found.md: "- 4/5 Firm: Title (Place) pay - why link". The pay only when the ad states it, and only
+# text with an amount of money is one: "(m/f) Senior (Ostrava)" is still the title. A hyphen between two amounts
+# ("55 000 - 65 000 Kč") does not end it.
+MONEY = r'(?:\d[\d .,\u00a0\u2013-]*(?:k\b|tis|mil|Kč|CZK|EUR|USD|€|\$)|(?:CZK|EUR|USD|€|\$)\s?\d)'
 PICK = re.compile(r'-\s*(\d)/5\s+([^:]+):\s*(.+?)\s+\(([^)]*)\)\s+'
-                  r'(?:((?:\d[\d .,\u00a0]*(?:tis\.?|Kč|CZK)?\s+-\s+(?=\d[\d .,\u00a0]*(?:tis|Kč|CZK)))?[^\W_][^|]*?)\s+)?'
+                  rf'(?:((?!-)(?:(?!\s-\s)[^|(])*?{MONEY}\.?(?:\s+-\s+{MONEY})?(?:(?!\s-\s)[^|])*?)\s+)?'
                   r'-\s+(.*?)\s*(https?://\S+)?\s*$')
 AI_RANK = ['native', 'daily', 'mentioned', 'none']
 AI_WORD = {'native': 'AI-native', 'daily': 'AI daily', 'mentioned': 'AI mentioned', 'none': 'No AI'}

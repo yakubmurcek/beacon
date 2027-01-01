@@ -248,7 +248,7 @@
    "jobs": ["job-scout", "job-ad-check"]},
   {"id": "job-pay", "area": "business", "title": "What your work pays",
    "what": "For each job you could take: what people really earn by region and year, where your ask sits among them, and what the labour office's ads offer. A nightly job keeps the state's open data and computes it.",
-   "parts": ["outreach.pay-scale", "outreach.pay-regions", "outreach.pay-ads", "outreach.pay-finds", "outreach.pay-tile"],
+   "parts": ["outreach.pay-roles", "outreach.pay-scale", "outreach.pay-regions", "outreach.pay-years", "outreach.pay-ads", "outreach.pay-finds", "outreach.pay-tile"],
    "code": ["jobsearch/market.py", "jobsearch/pay.py"], "jobs": ["job-market"]},
   {"id": "money", "area": "business", "title": "Money and other apps inside Beacon",
    "what": "Budget, Lighthouse and the build log run on other boxes and open under Beacon's name.",

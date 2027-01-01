@@ -101,6 +101,20 @@ class Summary(unittest.TestCase):
                                        '2025': [900, 40230, 59510, 82901, 111073, 143386]})
         self.assertEqual(rows[pay.ALL], {'2025': [25500, 50000, 70000, 100000, 140000, 180000]})
 
+    def test_the_newest_regional_file_wins_and_the_finer_headcount_stays(self):
+        xlsx(self.p('ispv/Mos_254_mzs.xlsx'), [NEW, ['2512 Vývojáři', 0.888, 82901, 104.1, 40230, 59510, 111073, 143386]])
+
+        def rows():
+            return pay.build(self.raw, DEV)['survey']['rows']['2512']['132']['2025']
+
+        self.assertEqual(rows(), [888, 40230, 59510, 82901, 111073, 143386])  # the same pay: not the 900 of the regional file
+        with open(self.p('mpsv/other/rscp-2026-06-05.json')) as f:
+            body = json.load(f)
+        body['polozky'][0]['medianMzda'] = 84000
+        with open(self.p('mpsv/other/rscp-2026-09-05.json'), 'w') as f:
+            json.dump(body, f)
+        self.assertEqual(rows(), [900, 40230, 59510, 84000, 111073, 143386])
+
     def test_advertised_pay_counts_every_ad_but_only_a_full_months_pay(self):
         ads = pay.build(self.raw, DEV)['ads']
         self.assertEqual((ads['day'], ads['total']), ('2026-12-25', 6))
@@ -150,6 +164,9 @@ class View(unittest.TestCase):
             '45 tis. Kč + bonus': (45000, 45000),
             '55 000 - 65 000 Kč': (55000, 65000), '55 000 Kč - 65 000 Kč': (55000, 65000),
             '55 tis. - 65 tis. Kč': (55000, 65000),
+            '55000 Kč': (55000, 55000), '80000-100000 Kč': (80000, 100000), '55 000 až 65 000 Kč': (55000, 65000),
+            'od 55 000 do 65 000 Kč': (55000, 65000), '55 až 65 tis. Kč': (55000, 65000), '55 000 Kč do 14 dnů': (55000, 55000),
+            'až 65 000 Kč': None, 'do 65 000 Kč': None,  # the most it pays says nothing about the least
             'nad 200 000 Kč': None, '9\u201312 mil. Kč/měs (asi chyba)': None,
             '60\u2013100 tis. (za hodinu)': None, '6 000 Kč/MD': None, '': None,
         }.items():
@@ -176,6 +193,10 @@ class View(unittest.TestCase):
             '(Ostrava) 55 000 - 65 000 Kč - Fits': ('55 000 - 65 000 Kč', 'Fits'),
             '(Ostrava) 55 000 Kč - 65 000 Kč - Fits - well': ('55 000 Kč - 65 000 Kč', 'Fits - well'),
             '(Ostrava) 55 000 Kč - 3 days at home': ('55 000 Kč', '3 days at home'),
+            '(Ostrava) 50k - Fits': ('50k', 'Fits'),
+            '(Ostrava) 80000-100000 Kč - Fits': ('80000-100000 Kč', 'Fits'),
+            '(m/f) Senior (Ostrava) - Fits': ('', 'Fits'),
+            '(m/f) Java 21 (Ostrava) 55 000 Kč - Fits': ('55 000 Kč', 'Fits'),
             '(Ostrava) - 45 tis. Kč + bonus': ('', '45 tis. Kč + bonus'),
         }
         for line, want in lines.items():
@@ -243,11 +264,12 @@ MATH = os.path.join(ROOT, 'web', 'pay-math.js')
 
 
 class Page(unittest.TestCase):
-    JS = '''const { against, earnLess, steps } = await import(process.argv[1]);
+    JS = '''const { against, earnLess, linePath, steps } = await import(process.argv[1]);
 const row = [900, 40000, 60000, 80000, 110000, 140000];
 console.log(JSON.stringify({ less: [30000, 40000, 50000, 80000, 110000, 150000].map((x) => earnLess(row, x).words),
   steps: steps([['132', 1, 25000, 0], ['19', 1, 29999, 0], ['19', 1, 300000, 0], ['19', 1, 0, 0]], '132')
     .filter((x) => x.all), low: steps([['132', 1, 16000, 0]], '132')[0],
+  line: linePath([[0, 5], [1, 6], null, [3, 7], null, [5, 8], [6, 9]]),
   against: [[80000, 100000], [20000, 40000], [50000, 70000]].map(([a, b]) => against(a, b, 60000)) }));'''
 
     def test_where_a_pay_sits_and_the_steps_of_the_ads(self):
@@ -262,6 +284,7 @@ console.log(JSON.stringify({ less: [30000, 40000, 50000, 80000, 110000, 150000].
         self.assertEqual([(x['words'], x['tick']) for x in got['steps']], [
             ('Under 30,000 Kč', '<30k'), ('140,000 Kč or more', '140k+')])
         self.assertEqual((got['low']['words'], got['low']['all']), ('Under 30,000 Kč', 1))  # 16,000 Kč is not "20,000 to 29,999"
+        self.assertEqual(got['line'], 'M0 5L1 6M3 7h0M5 8L6 9')  # a year without a figure breaks the line
         self.assertEqual(got['against'], ['Above the middle', 'Below the middle', 'Around the middle'])
 
 

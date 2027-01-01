@@ -1319,7 +1319,7 @@ archive (`JOB_MARKET_DATA`, never in git) into `market/summary.json` in the data
 
 | Part | Kind of pay | Source and limits |
 |---|---|---|
-| `survey.rows[role][region][year]` = `[people, d1, q1, half, q3, d9]` | surveyed: gross a month with bonuses, private sector | ISPV / RSCP yearly tables, 2017 on (the older `.xls` are not read). `people` is how many employees the figure stands for, not a sample size; under 500 the page marks it. The survey leaves small groups out: such a region shows the whole country and says so |
+| `survey.rows[role][region][year]` = `[people, d1, q1, half, q3, d9]` | surveyed: gross a month with bonuses, private sector | ISPV / RSCP yearly tables, 2017 on (the older `.xls` are not read). The newest regional file's pay wins; while the pay is unchanged the table's exact headcount stays. `people` is how many employees the figure stands for, not a sample size; under 500 the page marks it. The survey leaves small groups out: such a region shows the whole country and says so |
 | `ads.rows[role]` = `[[region, people wanted, pay from, open to non-EU workers]]` | advertised: the lowest pay the ad offers, `0` = none for a full-time month | the labour office's full file of one day. Most IT ads there are filed for work permits, so the pay is a floor. An ad that names only a town gets the region the other ads give it |
 | `filed` | none | vacancies per month from the daily change files, from March 2026 (before it they hold about 70 records a day); `kept` of `days` files were published |
 

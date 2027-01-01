@@ -186,7 +186,7 @@ def _names(raw, folder, pattern):
 
 def survey(raw, roles):
     """{role: {region: {year: [people, d1, q1, half, q3, d9]}}} from the yearly tables (.xlsx since 2017; the older .xls
-    are not read) and, for a year that has no table, from the regional file the nightly archive keeps."""
+    are not read) and from the regional file the nightly archive keeps each time it changes: the newest one's pay wins."""
     out = {r: defaultdict(dict) for r in roles}
     regions = {v[2].lower(): k for k, v in REGIONS.items()} | {'cr': ALL}
     for m in _names(raw, 'ispv', SURVEY):
@@ -202,7 +202,9 @@ def survey(raw, roles):
             points = [x.get(k) for k in RSCP_POINTS]
             if x.get('sfera') == 'MZDOVA' and role in out and region in REGIONS and all(points):
                 people = round((x.get('pocetZamestnancuMzda') or 0) * 1000)
-                out[role][region].setdefault(x['obdobi'], [people, *map(round, points)])
+                row, had = [people, *map(round, points)], out[role][region].get(x['obdobi'])
+                if not had or had[1:] != row[1:]:  # the same pay: the table's headcount is exact, this file's in hundreds
+                    out[role][region][x['obdobi']] = row
     return {role: dict(rows) for role, rows in out.items()}
 
 
@@ -304,18 +306,22 @@ def _market(base):
 
 
 NOT_A_MONTH = re.compile(r'chyb|hodin|hour|/\s*(h|md|day)\b|man-?day|rozpočet|budget|jednorázov|mil\.|\bnad\b', re.IGNORECASE)
-AMOUNT = r'\d{1,3}[ .,\u00a0]\d{3}|\d{2,3}'
-STATED = re.compile(rf'(?<!\d)({AMOUNT})(?:\s*(?:tis\.?|Kč|CZK)?\s*[-\u2013]\s*({AMOUNT}))?\s*(tis|Kč|CZK)', re.IGNORECASE)
+AMOUNT = r'\d{1,3}[ .,\u00a0]\d{3}|\d{2,6}'
+STATED = re.compile(
+    rf'(\b(?:až|do)\s+)?(?<!\d)(?<!\d[ .,\u00a0])({AMOUNT})'
+    rf'(?:\s*(?:tis\.?|Kč|CZK)?\s*(?:[-\u2013]|až|do)\s*({AMOUNT}))?\s*(tis|Kč|CZK)',
+    re.IGNORECASE,
+)
 
 
 def monthly(text):
     """(from, to) a month that a short pay note states, or None: '80-100 tis. Kč' -> (80000, 100000). A day or hourly
-    rate, a project's budget and a note that doubts itself are no monthly pay."""
+    rate, a project's budget and a note that doubts itself are no monthly pay; "až 65 000 Kč" names only the most."""
     m = None if NOT_A_MONTH.search(text) else STATED.search(text)
-    if not m:
+    if not m or m.group(1):
         return None
-    unit = 1000 if m.group(3).lower() == 'tis' else 1
-    low, high = (int(re.sub(r'\D', '', x)) * unit for x in (m.group(1), m.group(2) or m.group(1)))
+    unit = 1000 if m.group(4).lower() == 'tis' else 1
+    low, high = (int(re.sub(r'\D', '', x)) * unit for x in (m.group(2), m.group(3) or m.group(2)))
     return (low, high) if MONTHLY[0] <= low <= high <= MONTHLY[1] else None
 
 

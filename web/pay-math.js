@@ -37,3 +37,13 @@ export function steps(rows, region) {
   }
   return out;
 }
+
+/** The path of a line over points, null where there is no figure: the line breaks there instead of guessing, and a figure
+ * alone between two gaps is a dot. @param {([number, number] | null)[]} points */
+export function linePath(points) {
+  return points.map((p, i) => {
+    if (!p) return '';
+    const before = points[i - 1], after = points[i + 1];
+    return `${before ? 'L' : 'M'}${p[0]} ${p[1]}${before || after ? '' : 'h0'}`;
+  }).join('');
+}
