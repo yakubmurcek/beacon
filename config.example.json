@@ -177,6 +177,11 @@
   "agent": {
     "voice": "a calm, brief assistant",
     "gate_wake": "devbox:7655",
+    "gate_app": {
+      "_about": "The merge gate's own GitHub App (client/gatekey.py): its number and the path of its private key on the gate's machine, never in a vault other machines read. 0 = none: no branch is locked to the gate.",
+      "id": 0,
+      "key": "~/.config/beacon/merge-gate.pem"
+    },
     "publish_gated": [
       "snow-game"
     ],

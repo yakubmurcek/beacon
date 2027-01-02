@@ -62,6 +62,18 @@ def p(key):
     return os.path.expanduser(CONFIG['paths'][key])
 
 
+GATE_CHECK = 'merge gate'  # the check only the merge gate's own GitHub App may report (client/gatekey.py)
+
+
+def gate_app() -> tuple[int, str] | None:
+    """(app number, path of its private key) from settings `agent.gate_app`; None when the gate has no app of its own."""
+    app = (CONFIG.get('agent') or {}).get('gate_app')
+    number, key = (app.get('id'), app.get('key')) if isinstance(app, dict) else (None, None)
+    if not isinstance(number, int) or number <= 0 or not isinstance(key, str) or not key:
+        return None
+    return number, os.path.expanduser(key)
+
+
 def merge_lists() -> tuple[list[str], list[str]]:
     """(his own repos, client repos) from settings `agent.merge_default`, lowercase names without the owner. Both empty
     when either list is missing or is no list of names: then nobody knows whose a repo is."""

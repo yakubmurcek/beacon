@@ -85,6 +85,7 @@ import zoneinfo
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import agentrun  # the one policy every Beacon agent starts under (task 2043)
+import gatekey  # (the gate's own key: what GitHub lets merge)
 import settings  # noqa: E402  (hub/settings.py: the deployment's names)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -3596,7 +3597,9 @@ def all_green(checks, need):
 
 
 def rollup(pr, env):
-    return (gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}).get('statusCheckRollup') or []
+    """The PR's checks but the gate's own (client/gatekey.py), which waits for what this answers."""
+    got = (gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}).get('statusCheckRollup') or []
+    return [c for c in got if gatekey.CHECK not in (c.get('name'), c.get('context'))]
 
 
 def dependabot_current(pr, rules, env, tried):
@@ -3614,7 +3617,37 @@ def dependabot_current(pr, rules, env, tried):
 
 def merge_pr(url, head, env):
     """Squash-merge exactly this head; '' once it is merged, else why not. A call that failed or hung is checked on
-    GitHub: a merge that landed anyway counts as one (the day's cap, the revert breaker, the task)."""
+    GitHub: a merge that landed anyway counts as one (the day's cap, the revert breaker, the task). With a key of its
+    own the gate first opens the lock on this head, and shuts it again when the merge did not land. A key that fails
+    is no reason to stop: where `main` is locked GitHub refuses the merge, and the reason says so."""
+    slug, keyed = '/'.join(url.split('/')[3:5]), gatekey.configured()
+    shut = gatekey.open_lock(slug, head) if keyed else ''
+    if keyed and not shut:
+        lock_seen(url, env)
+    why = squash(url, head, env)
+    if why and keyed and not shut:
+        left = gatekey.shut_lock(slug, head)
+        why += f' (and the lock on it stayed open: {left})' if left else ''
+    return f'{why} ({shut})' if why and shut else why
+
+
+def lock_seen(url, env):
+    """GitHub works out anew whether a PR may merge a moment after a check lands, and `gh pr merge` refuses until it
+    has: wait for that, half a minute at most."""
+    for _ in range(10):
+        try:
+            state = (gh_json(['pr', 'view', url, '--json', 'mergeStateStatus'], env) or {}).get('mergeStateStatus')
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+            return
+        if state not in RULE_WAITS:
+            return
+        SLEEP(3)
+
+
+SLEEP = time.sleep  # swapped in tests
+
+
+def squash(url, head, env):
     try:
         r = subprocess.run([GH, 'pr', 'merge', url, '--squash', '--delete-branch', '--match-head-commit', head], env=env,
                            capture_output=True, text=True, timeout=120, check=False)
@@ -3808,7 +3841,35 @@ def rule_waits(pr, env):
     """Why a green PR can't merge yet by GitHub's own account ('' = it can): no review is spent on it and its head
     stays untried, so the pass after the comment is resolved merges it."""
     got = gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}
-    return RULE_WAITS.get(str(got.get('mergeStateStatus')), '')
+    state = str(got.get('mergeStateStatus'))
+    if state == 'BLOCKED' and gatekey.configured() and locked(pr, env):
+        # Blocked until the gate's own check is there, so GitHub's word says nothing: look for the comment itself.
+        return 'an open review comment blocks it' if open_threads(pr, env) else ''
+    return RULE_WAITS.get(state, '')
+
+
+def locked(pr, env):
+    return branch_locked('/'.join(pr['url'].split('/')[3:5]), pr['baseRefName'], env)
+
+
+def branch_locked(slug, base, env):
+    """This branch takes only what the gate's app opened (`repo-standard lock`)."""
+    app = (settings.gate_app() or (0, ''))[0]
+    return any(c.get('context') == gatekey.CHECK and c.get('integration_id') == app
+               for r in gh_json(['api', f"repos/{slug}/rules/branches/{base}?per_page=100"], env) or []
+               if r.get('type') == 'required_status_checks'
+               for c in (r.get('parameters') or {}).get('required_status_checks') or [])
+
+
+THREADS = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
+  pullRequest(number: $n) { reviewThreads(first: 100) { nodes { isResolved } } } } }"""
+
+
+def open_threads(pr, env):
+    owner, name, _, n = pr['url'].split('/')[3:7]
+    got = gh_json(['api', 'graphql', '-f', f'query={THREADS}', '-f', f'owner={owner}', '-f', f'name={name}',
+                   '-F', f'n={n}'], env)
+    return any(not t['isResolved'] for t in got['data']['repository']['pullRequest']['reviewThreads']['nodes'])
 
 
 def automerge_one(pr, rules, env, tried, waiting=None):
@@ -3927,12 +3988,30 @@ def automerge():
         step(f'auto-merge {slug}', automerge_repo, slug, env, rules)
 
 
+def lock_watch(rules, log, env):
+    """A lock that was on and is gone alarms once: somebody took it off on GitHub, and until it is back anyone who can
+    write to the repo can merge around the gate. Checked every pass, day and night."""
+    if not gatekey.configured():
+        return
+    repo, seen = rules['repo'], log.setdefault('_locked', {})
+    try:
+        now = branch_locked(repo, rules.get('base', 'main'), env)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return  # unread is not unlocked
+    if seen.get(repo) and not now:
+        send(['--key', f'gate-lock-{repo}', f"🔓 {repo.rsplit('/', 1)[-1]}: the lock on main is off, so a pull request "
+              f'can be merged without the merge gate. Put it back: scripts/repo-standard lock {repo}'])
+    seen[repo] = now
+
+
 def automerge_repo(slug, env, rules=None):
     """One pass over one repo, under its own rules file or the built-in rule it is handed."""
     rules = rules or github_rules(slug, env)
     if not rules:
         return
     path, log, today = merged_today(rules)
+    lock_watch(rules, log, env)
+    save_log(path, log)
     if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
         save_log(path, log)
         return
@@ -4033,7 +4112,8 @@ def on_base(sha, rules, env):
     return got.get('status') in ('behind', 'identical')
 
 
-MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on )')  # both wordings: old cards still wait
+# every wording: old cards still wait. With a key of the gate's own, GitHub's button is locked and his word opens it.
+MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on |answer “merge” for )')
 MERGE_REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
 
 
@@ -4098,7 +4178,8 @@ def merge_ask(prs, since):
     names = ', '.join(f'“{plain_title(pr)}”' for pr, _ in prs)
     whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
     days = days_waited(since) if since else 0
-    return (f"⏳ Needs you: press Merge on {short(names, 200, '…”')}?\n" + '\n'.join(pr['url'] for pr, _ in prs) + '\n'
+    ask = 'answer “merge” for' if gatekey.configured() else 'press Merge on'
+    return (f"⏳ Needs you: {ask} {short(names, 200, '…”')}?\n" + '\n'.join(pr['url'] for pr, _ in prs) + '\n'
             + (f'It has waited {days} working days. ' if days else '') + f'The merge gate leaves it to you: {whys}.')
 
 

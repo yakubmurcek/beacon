@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location('repo_standard', os.path.join(ROOT, 'scripts', 'repo_standard.py'))
@@ -400,6 +401,45 @@ class Drift(unittest.TestCase):
     def test_applied_repo_matches(self):
         self.applied()
         self.assertEqual(rs.drift(REPO), [])
+
+    def gate(self, *reported):
+        """The settings name the gate's app, which reported these checks on main."""
+        patch = mock.patch.dict(rs.settings.CONFIG['agent'], {'gate_app': {'id': 42, 'key': '/k.pem'}})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.gh.files[f'repos/{REPO}/commits/main/check-runs'] = json.dumps({'check_runs': [{'name': n} for n in reported]})
+
+    def test_lock_adds_the_gates_check_from_its_app_and_changes_nothing_else(self):
+        self.applied()
+        before = json.loads(json.dumps(self.gh.rulesets[1]))
+        self.gate('merge gate')
+        self.assertEqual(rs.drift(REPO), ['main is not locked to the merge gate (run lock)'])
+        self.assertEqual(rs.lock(REPO, say=lambda _: None), 0)
+        after = self.gh.rulesets[1]
+        checks = rs.rule(after, 'required_status_checks')['parameters']['required_status_checks']
+        self.assertEqual(checks[-1], {'context': 'merge gate', 'integration_id': 42})
+        self.assertEqual(checks[:-1], rs.rule(before, 'required_status_checks')['parameters']['required_status_checks'])
+        self.assertEqual([r for r in after['rules'] if r['type'] != 'required_status_checks'],
+                         [r for r in before['rules'] if r['type'] != 'required_status_checks'])
+        self.assertEqual(rs.drift(REPO), [])
+        rs.apply(REPO, 'tool', say=lambda _: None)  # the standard applied again keeps the lock
+        self.assertTrue(rs.gate_required(self.gh.rulesets[1]))
+
+    def test_lock_makes_a_ruleset_where_there_is_none(self):
+        self.gate('merge gate')
+        self.assertEqual(rs.lock(REPO, say=lambda _: None), 0)
+        self.assertEqual(required(self.gh.rulesets[1]), ['merge gate'])
+        self.assertEqual(self.gh.rulesets[1]['bypass_actors'], [])
+
+    def test_lock_refuses_before_the_gates_key_was_seen_working(self):
+        self.applied()
+        with self.assertRaises(SystemExit):
+            rs.lock(REPO)  # no app in the settings
+        self.gate()
+        writes = len(self.gh.writes())
+        with self.assertRaises(SystemExit):
+            rs.lock(REPO)  # its app never reported here: every merge would wait forever
+        self.assertEqual(len(self.gh.writes()), writes)
 
     def test_a_web_app_needs_its_e2e_check(self):
         self.applied('web')

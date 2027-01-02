@@ -8,6 +8,10 @@
       main (no bypass, PR, required checks up to date, no deletion or force push). Repo side: a PR adding what main
       lacks (check, PR rules, gitleaks, Dependabot, `.agent/automerge.json`, README "How we ship").
       The ruleset requires only checks a workflow on main already runs: run it again once that PR is merged.
+  repo-standard lock OWNER/REPO
+      Main takes only what the merge gate opened: its ruleset also requires the check only the gate's own GitHub App
+      can report (client/gatekey.py). Refused until that app has reported in the repo once. Taken off only by the
+      owner in the browser (Settings > Rules); the gate alarms when that happens.
   repo-standard check OWNER/REPO | --all [--json] [--report TASK]
       Drift from the standard, one line each; exit 1 when any. A private repo is "unprotected" (rulesets need
       GitHub Pro). --all: the owner's own repos pushed in the last 14 days, minus `repo_standard.exempt`.
@@ -182,6 +186,12 @@ def main_ruleset(repo: str) -> Any:
 def rule(ruleset: Any, kind: str) -> Any:
     rules: list[Any] = dig(ruleset, 'rules') or []
     return next((r for r in rules if r['type'] == kind), None)
+
+
+def gate_required(ruleset: Any) -> bool:
+    """Only the merge gate's own app can open this branch."""
+    app = settings.gate_app()
+    return bool(app) and settings.GATE_CHECK in contexts(ruleset, app[0])
 
 
 def contexts(ruleset: Any, app: int | None = None) -> list[str]:
@@ -557,6 +567,41 @@ def write_ruleset(repo: str, body: dict[str, Any], current: Any, dry: bool, say:
     return 0
 
 
+def lock(repo: str, say: Callable[[str], None] = print) -> int:
+    """Adds the merge gate's check to main's ruleset (made when there is none) and touches nothing else in it."""
+    repo, app = checked(repo), settings.gate_app()
+    if not app:
+        raise SystemExit('the settings name no agent.gate_app: the gate has no key of its own yet')
+    current = main_ruleset(repo)
+    if gate_required(current) and not current.get('bypass_actors'):
+        say(f'{repo}: main is already locked to the merge gate')
+        return 0
+    seen = api(f'repos/{repo}/commits/main/check-runs?app_id={app[0]}&per_page=100')
+    runs: list[Any] = dig(seen, 'check_runs') or []
+    if settings.GATE_CHECK not in [r['name'] for r in runs]:
+        raise SystemExit(f"the gate's app has not reported on {repo}'s main: run `client/gatekey.py test {repo}` on the "
+                         "gate's machine first, or the lock would hold every merge, the gate's too")
+    body: dict[str, Any] = ({k: current[k] for k in ('name', 'target', 'enforcement', 'conditions', 'rules')} if current
+            else ruleset_body([], False))
+    rules = [r for r in body['rules'] if r['type'] != 'required_status_checks']
+    had: dict[str, Any] = dig(rule(body, 'required_status_checks'), 'parameters') or {}
+    listed: list[Any] = had.get('required_status_checks') or []
+    others = [c for c in listed if c['context'] != settings.GATE_CHECK]
+    rules.append({'type': 'required_status_checks', 'parameters': {
+        'do_not_enforce_on_create': False, **had, 'strict_required_status_checks_policy': True,
+        'required_status_checks': [*others, {'context': settings.GATE_CHECK, 'integration_id': app[0]}]}})
+    body = {**body, 'rules': rules, 'bypass_actors': []}
+    if current:
+        api(f"repos/{repo}/rulesets/{current['id']}", 'PUT', body)
+    else:
+        api(f'repos/{repo}/rulesets', 'POST', body)
+    if not gate_required(main_ruleset(repo)):
+        say(f'{repo}: written but not read back: look at Settings > Rules')
+        return 1
+    say(f'{repo}: main now takes only what the merge gate opens')
+    return 0
+
+
 # ------------------------------------------------------------------ drift
 
 def drift(repo: str) -> list[str]:
@@ -654,7 +699,8 @@ def drift_ruleset(rs: Any, have: set[str], rules: Any) -> list[str]:
     rsc: dict[str, Any] = dig(rule(rs, 'required_status_checks'), 'parameters') or {}
     out += ['required checks need not be up to date with main (strict is off)'] if rsc and not rsc.get(
         'strict_required_status_checks_policy') else []
-    req, ours = contexts(rs), contexts(rs, ACTIONS_APP)
+    out += ['main is not locked to the merge gate (run lock)'] if settings.gate_app() and not gate_required(rs) else []
+    req, ours = [c for c in contexts(rs) if c != settings.GATE_CHECK], contexts(rs, ACTIONS_APP)
     out += [f'ruleset requires "{c}" but recent PRs did not all report it: such PRs wait forever'
             for c in ours if c not in have]
     out += [f'"{c}" runs but the ruleset does not require it' for c in STANDARD_CHECKS if c in have and c not in req]
@@ -746,6 +792,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument('--deny', action='append', default=[], help='an extra deny_paths regex for the merge gate')
     a.add_argument('--require', action='append', default=[], help="a check the ruleset requires (the repo's own CI job)")
     a.add_argument('--dry-run', action='store_true')
+    k = sub.add_parser('lock')
+    k.add_argument('repo')
     c = sub.add_parser('check')
     c.add_argument('repo', nargs='?')
     c.add_argument('--all', action='store_true')
@@ -755,6 +803,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == 'apply':
         return apply(args.repo, args.type, {'check_cmd': args.check_cmd, 'deny': args.deny, 'require': args.require},
                      args.dry_run)
+    if args.cmd == 'lock':
+        return lock(args.repo)
     if not args.repo and not args.all:
         p.error('check: give OWNER/REPO or --all')
     repos = own_repos() if args.all else [args.repo]
