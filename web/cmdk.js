@@ -10,7 +10,7 @@
 // stops drawing when the box closes and stands still for reduced motion.
 import { ASK_STARTERS, h, num, s } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
-import { dropProject, pname, projectColor } from './names.js';
+import { pname, projectColor, shortTitle } from './names.js';
 
 const RECENT = 'hub.recent';
 const RECENT_MAX = 6;
@@ -368,7 +368,7 @@ function deepHits(byKind, raw) {
     for (const x of g.hits.filter((y) => !have.has(y.href))) {
       const b = brain?.byHref.get(x.href);
       if (b !== undefined) matched.set(b, 1);
-      add(byKind, g.kind, { kind: g.kind, title: dropProject(x.title, x.project)[0], sub: x.sub || x.status || '', href: x.href, project: x.project, b, score: 0.5 });
+      add(byKind, g.kind, { kind: g.kind, title: shortTitle(x), sub: x.sub || x.status || '', href: x.href, project: x.project, b, score: 0.5 });
     }
   }
 }

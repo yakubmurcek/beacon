@@ -43,6 +43,15 @@ console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12', 'task-42-17000
 process.exit(0);
 """), ['No project', 'No project', 'Snow game', 'Run 12', 'Task 42', 'Task 42 scratch', 'Scratch'])
 
+    def test_a_short_title_keeps_what_the_task_is_about(self):
+        self.assertEqual(self.run_js("""
+const { shortTitle } = await import('file://' + shared.replace('shared.js', 'names.js'));
+const titles = ['Shop: cart works', 'Shop mails replace SMS: urgent ones only', 'Shop map: the map shows', 'Call Eva: 14:00',
+  'Shop (mobile): fix menu', 'Shop - till: fix menu', 'Shop 1.1: try it', 'Shop v2: done'];
+console.log(JSON.stringify(titles.map((title) => shortTitle({ title, project: 'shop' })))); process.exit(0);"""),
+                         ['Cart works', 'Mails replace SMS: urgent ones only', 'The map shows', 'Call Eva: 14:00',
+                          'Mobile: fix menu', 'Till: fix menu', 'Try it', 'Done'])
+
     def test_clean_up_never_offers_to_drop_a_task_planned_ahead(self):
         self.assertEqual(self.run_js("""
 const { isStale } = await import('file://' + shared.replace('shared.js', 'tasks-rules.js'));

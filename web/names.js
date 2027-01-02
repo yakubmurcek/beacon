@@ -101,4 +101,11 @@ export function dropProject(title, slug) {
   const left = lead.slice(name.length).trim();
   return [rest, rest.includes(left) ? '' : left];
 }
-export const shortTitle = (t) => dropProject(t.title, t.project)[0];
+/** What the title said between the project and its colon stays: "Beacon notifications replace Telegram: urgent vs normal"
+ * once read "Urgent vs normal". @param {{ title: string, project: string | null }} t */
+export function shortTitle(t) {
+  const [rest, left] = dropProject(t.title, t.project);
+  const about = left.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');  // "Shop (mobile): …" is about mobile
+  const names = about && !/^v?[\d.]+$/i.test(about);  // a bare version ("Shop 1.1: …") says nothing of it
+  return names ? `${about.charAt(0).toUpperCase()}${about.slice(1)}: ${t.title.slice(-rest.length)}` : rest;
+}
