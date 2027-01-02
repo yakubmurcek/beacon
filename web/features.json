@@ -48,6 +48,7 @@
   {"id": "rank", "from": "rank", "title": "AI Rank scores", "what": "Daily build, ship, users and money numbers behind the rank.", "tables": ["rank_days", "rank_releases", "rank_meta"], "api": ["/api/rank"], "labs": ["rank"]},
   {"id": "steam-hits", "from": "steam-hits", "title": "New Steam hits", "what": "New indie Steam hits and the closest Roblox game for each.", "tables": ["steamhits_snapshot"], "api": ["/api/steamhits"], "labs": ["steam_hits"]},
   {"id": "workflow-states", "from": "workflows", "title": "Every job, its state and runs", "what": "Each background job from the registry with its live state, its past runs and their logs.", "tables": [], "api": ["/api/automations", "/api/job-runs", "/api/job-runs/log", "/api/repairs"]},
+  {"id": "website-demos", "from": "website-demos", "title": "Website demos", "what": "Each demo, its public link, and whether the owner has seen it.", "tables": [], "api": ["/api/demos", "/api/demos/shot"], "labs": ["website_demos"]},
   {"id": "client-apps", "from": "client-apps", "title": "Client apps, up or down", "what": "Each client's app: is it up, and what ran for it.", "tables": [], "api": ["/api/clients"], "labs": ["client_apps"]},
   {"id": "events-found", "from": "events", "title": "Events worth going to", "what": "The weekly scout's events with their scores, and your Going or Not for me.", "tables": [], "api": ["/api/eventscout", "/api/eventscout/event.ics"], "labs": ["networking_events"]},
   {"id": "event-trips", "from": "events", "title": "Rides and beds for an event", "what": "Trains, buses and places to sleep for a trip, asked from the carriers when you open it.", "tables": [], "api": ["/api/eventscout/way"]},
@@ -216,6 +217,9 @@
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
    "parts": ["outreach.leads", "research.list"], "code": ["hub/outreach.py", "hub/callrules.py"], "jobs": []},
+  {"id": "website-demos", "area": "business", "title": "Every website demo, ready to show",
+   "what": "Each demo with a phone screenshot, its public link, the firm it is for and whether the owner has seen it. Each demo's own repo says so.",
+   "parts": ["demos.find", "demos.card"], "code": ["hub/demos.py"], "jobs": []},
   {
    "id": "client-apps",
    "area": "business",

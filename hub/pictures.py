@@ -16,7 +16,7 @@ MAGIC = ((b'\x89PNG', 'png'), (b'\xff\xd8', 'jpg'), (b'GIF8', 'gif'))
 HARVEST_MAX = 8  # pictures a card fetches for itself; PR bodies can hold 20+
 
 
-def gh(path, raw=False):
+def gh(path: str, raw: bool = False) -> bytes | None:
     """`gh api <path>` stdout as bytes, else None (no gh, no login, not found)."""
     cmd = ['gh', 'api', *(['-H', 'Accept: application/vnd.github.raw'] if raw else []), path]
     try:
@@ -26,7 +26,7 @@ def gh(path, raw=False):
     return r.stdout if r.returncode == 0 else None
 
 
-def kind(data):
+def kind(data: bytes) -> str | None:
     for sig, ext in MAGIC:
         if data.startswith(sig):
             return ext

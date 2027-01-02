@@ -756,7 +756,7 @@ report. `GET /api/project?k=` needs his login or the token. Labs source `my_time
 
 ## Navigation: five main tabs, one group row
 
-Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
+Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Leads, Market, Demos, Research, Money, Meetings, Events, Clients) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
@@ -1703,6 +1703,23 @@ never opens a client's database; it joins three things owned elsewhere:
 
 Reads need the owner's login or the tasks token, since file names say what a client works on. The Labs source
 `client_apps` carries counts only. A new client app = a watch that prints that JSON, a pipeline, a settings block.
+
+## Demos: http://beacon/demos
+
+Every website demo in one place, to pull up on a phone when the owner walks into a firm: a phone screenshot (tap = the
+site), the firm or trade, whether the firm's owner has seen it, and the offer page. `hub/demos.py`, `web/demos.*`.
+
+**Each demo's repo is the one source.** The site stays there, and a `demos.json` at its root, on the default branch, says
+what the repo holds (the fields are in `hub/demos.py`'s docstring). The hub asks GitHub for that file in every unarchived
+repo of `owner.github` in one query, so there is no list to keep here and no checkout to sync.
+
+Add a demo: put it in its repo's `demos.json` with a 390 x 700 screenshot next to it, merge. It shows within a few minutes.
+After a visit, write the day into its `shown`. Without one, the firm's status on Outreach decides (replied,
+meeting, client or rejected = seen; a message only sent is not); a firm listed there under another name needs `lead`.
+
+A demo without a `url` says it has no public link, and one whose link stopped answering says so too. A `demos.json` that
+can't be read is named on the page. When GitHub does not answer, the last list stays with its age. Reads need the owner's login or the tasks
+token. Labs source `website_demos` carries counts only.
 
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 
