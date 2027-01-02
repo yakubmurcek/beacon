@@ -196,7 +196,8 @@ class Demos:
 
     def items(self) -> Obj:
         """The Labs source: counts only, because the names say whom he is about to approach (the page needs his login)."""
-        demos = self.view()['demos']
+        got = self.view()
+        demos = got['demos']
 
         def row(title: str, rows: list[Obj], said: str) -> Obj:
             links = sum(1 for d in rows if d['opens'])
@@ -206,4 +207,12 @@ class Demos:
         seen = sum(1 for d in firms if d['shown'])
         rows = [row('Made for a firm', firms, f'{seen} of {len(firms)} shown to the owner · ')] if firms else []
         rows += [row('Samples by trade', samples, '')] if samples else []
-        return {'kind': 'items', 'count': len(demos), 'items': rows}
+        gaps: list[Obj] = []
+        if got['failed']:
+            known = 'the counts are from an earlier read' if got['at'] else 'so how many demos there are is unknown'
+            gaps.append({'title': 'GitHub did not answer', 'tone': 'warn', 'href': '/demos', 'sub': known})
+        if got['problems']:
+            gaps.append({'title': 'Some demos are missing here', 'tone': 'warn', 'href': '/demos',
+                         'sub': f"{len(got['problems'])} repos with a fault in their {FILE}"})
+        count = {} if got['failed'] and not got['at'] else {'count': len(demos)}  # never a 0 nobody counted
+        return {'kind': 'items', **count, 'items': gaps + rows}

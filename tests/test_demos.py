@@ -79,6 +79,26 @@ class TheList(unittest.TestCase):
         for private in ('Example Shop', 'Zoo', 'Brno', 'shop.example.com', 'me/a'):
             self.assertNotIn(private, json.dumps(got))
 
+    def test_labs_never_gives_a_count_nobody_made(self):
+        d = hub(node('a', SHOP))
+        good, d.read = d.read, mock.Mock(side_effect=OSError('down'))
+        with self.assertLogs('beacon.demos', 'WARNING'):
+            got = d.items()
+        self.assertNotIn('count', got)
+        self.assertEqual([(i['title'], i['sub']) for i in got['items']],
+                         [('GitHub did not answer', 'so how many demos there are is unknown')])
+        d.read, d.cache = good, demos.SWR()
+        d.items()
+        d.read, d.cache = mock.Mock(side_effect=OSError('down')), demos.SWR()
+        with self.assertLogs('beacon.demos', 'WARNING'):
+            got = d.items()
+        self.assertEqual((got['count'], got['items'][0]['sub']), (1, 'the counts are from an earlier read'))
+
+    def test_labs_says_when_a_broken_file_hides_demos(self):
+        got = hub(node('a', SHOP), node('secret-firm', text='{')).items()
+        self.assertEqual((got['count'], got['items'][0]['title']), (1, 'Some demos are missing here'))
+        self.assertNotIn('secret-firm', json.dumps(got))
+
 
 class GitHub(unittest.TestCase):
     def test_every_page_of_repos_is_read(self):
