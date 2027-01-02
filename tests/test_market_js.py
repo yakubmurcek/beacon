@@ -272,6 +272,15 @@ await withTools('?tab=tools&niche=boats&offer=1');
 say([shown().includes('firms can pay'), shown().includes('All trades')]);
 """), [True, False])
 
+    def test_an_answer_kept_from_before_the_research_does_not_hide_the_tab(self):
+        self.assertEqual(self.run_js(self.CITY + self.OFFERED + """
+localStorage.getItem = (k) => (k === 'hub.snap.market' ? JSON.stringify(reply('Big')) : null);
+location.search = ''; await web('market.js');
+const kept = [rows(), Boolean(at('tab:tools'))];
+calls.find((c) => c.url.includes('/api/market?')).say(200, { ...reply('Big'), tools: TOOLS }); await later();
+say([kept, [rows(), Boolean(at('tab:tools'))]]);
+"""), [['abc', False], ['abc', True]])
+
     def test_a_city_without_the_research_has_no_such_tab(self):
         self.assertEqual(self.run_js(self.CITY + """
 await open('?tab=tools');
