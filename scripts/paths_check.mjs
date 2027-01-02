@@ -93,6 +93,16 @@ const PATHS = [
     await page.getByRole('article').getByRole('button', { name: 'Plugged in' }).click();
     await answered(asked, 'Plugged in');
   }],
+  ['the card a link names, not the one on top', DESKTOP, async (page) => {
+    const asked = await ask('Rename the test drawer?', ['Rename', 'Leave it']);
+    await ask('Lock the test cupboard?', ['Lock it', 'Leave it'], { blocking: true });  // stands above it
+    await open(page, `${HUB}/decisions`);  // the page keeps this list and paints it first next time
+    await see(page.getByRole('article').getByRole('heading'));
+    await open(page, `${HUB}/decisions?new=${asked.id}`);
+    await see(page.getByRole('article').getByRole('heading', { name: asked.question }));
+    await page.getByRole('article').getByRole('button', { name: 'Rename' }).click();
+    await answered(asked, 'Rename');
+  }],
   ['a mail he fixes on its card before it goes out', PHONE, async (page) => {
     const asked = await ask('Send the test mail to the guests?', ['Send', 'Skip'], { draft: 'Hi all,\nsee you on Monday.' });
     await open(page, `${HUB}/decisions#/q/${asked.id}`);
