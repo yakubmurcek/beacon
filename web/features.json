@@ -235,8 +235,8 @@
    "jobs": []
   },
   {"id": "market", "area": "business", "title": "Who could want a new website",
-   "what": "One city at a time: the firms in a list that stays, beside a picture of them (niches, map, funnel, what they are built with). Each firm says how its site looks, loads, sells and how old it is. One tap has an agent draft the letter. Each phone number says whether he may call it. Places ranks the countries and cities worth selling to next.",
-   "parts": ["market.hero", "market.niches", "market.map", "market.list", "market.ai", "market.firm", "market.places"], "code": ["hub/marketmap.py", "hub/places.py"], "jobs": []},
+   "what": "One city at a time: the firms in a list that stays, beside a picture of them (niches, map, funnel, what they are built with). Each firm says how its site looks, loads, sells and how old it is. One tap has an agent draft the letter. Each phone number says whether he may call it. Tools says which trades could buy a calculator, a configurator or live 3D, and where none was seen. Places ranks the countries and cities worth selling to next.",
+   "parts": ["market.hero", "market.niches", "market.map", "market.list", "market.ai", "market.firm", "market.places", "market.tools"], "code": ["hub/marketmap.py", "hub/places.py", "hub/sitetools.py"], "jobs": []},
   {"id": "events", "area": "business", "title": "Events worth going to, found every week",
    "what": "The best events of the next weeks, for clients or for a job, a map with the cheapest and fastest way there and a bed for the night, a six-week calendar, and your plan: what you go to and whether you signed up. How the list was made is folded under it.",
    "parts": ["events.after", "events.plan", "events.worth", "events.trips", "events.weeks", "events.list", "events.how"], "code": ["hub/eventscout.py", "hub/trips.py"], "jobs": ["event-scout"]},
