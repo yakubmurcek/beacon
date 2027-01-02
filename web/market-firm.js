@@ -97,11 +97,16 @@ export function reason(f) {
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }
 
-/** A firm may list two numbers in one field: each is its own link, or neither can be called. A slash parts two whole
- * numbers; inside one ("602/123 456") it is only how it is written. @returns {string[]} */
-export function phones(f) {
-  const whole = (n) => n.replaceAll(/\D/g, '').length >= 9;
-  return String(f.phone || '').split(/[;,]/).flatMap((n) => (n.split('/').every(whole) ? n.split('/') : [n])).map((n) => n.trim()).filter(Boolean).slice(0, 2);
+/** May he call them, and why (hub/callrules.py, the same answer as on Leads), with the numbers. A number is a link only
+ * when it may be dialled: after a no there is none on the page. */
+export function callLine(f) {
+  const c = f.call, list = f.phones || [];
+  if (!c && !list.length) return null;
+  const from = c?.from ? `Number from: ${c.from.toLowerCase()}` : '', said = c?.said ? `Noted ${dayMonth(c.at)}${c.note ? `: ${c.note}` : ''}` : '';
+  return h('section', { class: `mk-call ${c?.state || 'check'}`, 'aria-label': 'Calling them with an offer' }, ic(c?.state === 'no' ? 'ban' : 'phone'), h('div', null,
+    h('p', null, h('b', null, c?.word || 'Can’t check'), list.map((n) => (n.url ? h('a', { href: n.url }, n.text) : h('span', null, n.text)))),
+    h('p', { class: 'why' }, c?.why || 'This number can’t be looked up among the firms that said no.'),
+    h('p', { class: 'mk-small' }, [from, said].filter(Boolean).join(' · '), c ? outLink(c.rules, 'out', 'The rules (Czech)') : null)));
 }
 
 /** Who they are and where else to look, as words. */
@@ -109,7 +114,7 @@ function head(f, niche, city) {
   const out = { target: '_blank', rel: 'noopener noreferrer' }, link = (href, word, own = {}) => (href ? h('a', { href, ...own }, word) : null);
   return h('header', { class: 'mk-d-head' }, h('h2', null, f.name),
     h('p', { class: 'mk-meta' }, h('span', null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')), link(f.url, f.host || 'Website', out), link(mapsLink(f, city), 'Maps', out),
-      link(f.ico && registerLink(f.ico), 'Register', out), ...phones(f).map((n) => link(`tel:${n.replaceAll(/[^\d+]/g, '')}`, n))));
+      link(f.ico && registerLink(f.ico), 'Register', out)));
 }
 
 /** No fault and no money to tell of: how closely we looked. Only the firms to write to had their whole site read. */
@@ -120,7 +125,7 @@ function nothing(f) {
 
 function body(f, niche, city) {
   const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, f.rebuilding?.says ? 'Their site says a new one is on its way: ask before you offer one' : '', ...(f.watch || []), niche?.limit].filter(Boolean).map(cap).filter((x, i, all) => all.indexOf(x) === i);
-  return [head(f, niche, city), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
+  return [head(f, niche, city), callLine(f), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
     list(f.demand?.busy === 'full' ? 'Looks full now' : 'Room for more clients', space(f), 'show'),
     bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, nothing(f)),
     f.wants === 'yes' ? list('They want customers', [cap(f.wants_why || 'Their site says so')], 'show') : null,
@@ -148,7 +153,10 @@ export function firmPanel({ onClose, onStep, where }) {
     const stops = /** @type {HTMLElement[]} */ ([...el.querySelectorAll('a[href], button:not(:disabled)')]), edge = e.shiftKey ? stops[0] : stops.at(-1);
     if (document.activeElement === edge || !el.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? stops.at(-1) : stops[0])?.focus(); }
   }
+  let again = () => {};
+  addEventListener('visibilitychange', () => { if (!document.hidden && now) again(); });   // a no written down on Leads meanwhile
   async function load(id, niche, city) {
+    again = () => void load(id, niche, city);
     try {
       const f = await api(marketUrl('firm', { id }));
       if (now === id) inside.replaceChildren(...body(f, niche, city)); if (now === id) act(nextMove(f, () => void load(id, niche, city)));

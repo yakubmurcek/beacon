@@ -41,6 +41,7 @@ class Job:
     name: str
     setup: str  # the owner's setup repo on this box, '' without one
     store: Any  # the hub's database (hub/store.py)
+    loose: Any = None  # the open PRs (hub/loose.py)
 
     def env(self, app: str) -> dict[str, str]:
         """What this job's unit sets for it."""
@@ -114,7 +115,7 @@ def answers_limit(job: Job) -> str:
             f"closed after {number(live, 'IDLE_H', env):g} h idle")
 
 
-# ------------------------------------------------------------ the task agent's workers
+# ------------------------------------------------------------ the task agent's runs
 
 def for_later(bodies: list[str]) -> int:
     """How many of these tasks name a `Not before` still ahead (`tasks handoff --at`): no worker takes them yet."""
@@ -127,27 +128,36 @@ def tasks_queue(job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
     proof(text, "WAITS = ('parked', 'needs-spec')", "and not cli.not_yet(t.get('body'))]", 'return work(ready[0]')
     with job.store.connect() as con:
-        rows = con.execute("SELECT body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
+        rows = con.execute("SELECT id, body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
                            "AND tags NOT LIKE '%\"parked\"%' AND tags NOT LIKE '%\"needs-spec\"%'").fetchall()
-    held = for_later([r[0] or '' for r in rows])
-    workers = sum('TASK_AGENT_SHARD' in e for e in unit_env(os.path.join(job.setup, 'apps', 'task-agent')).values()) or 1
-    return (waiting(len(rows) - held) + (f', {held} for later' if held else '')
-            + (f', {workers} workers' if workers > 1 else '') + ', one task each')
+    now = [{'id': r[0], 'body': r[1]} for r in rows if not for_later([r[1] or ''])]
+    held = limits.held_tasks(now, job.loose.own_pr() if job.loose else None)
+    if held is None:
+        raise ValueError('GitHub is unread, so which tasks are held is not known')
+    later = len(rows) - len(now)
+    return (waiting(len(now) - len(held)) + (f', {later} for later' if later else '')
+            + (f', {len(held)} held until the open PRs are finished' if held else '') + ', one run each')
 
 
 def tasks_once(_job: Job) -> str:
     proof(limits.source_text(limits.TASK_AGENT), "{'status': 'doing', 'if_status': 'todo', 'claim':")
     proof(limits.source_text(TASKS), 'WHERE id = ? AND status = ifnull(?, status)')
-    return 'A task is taken once, by one worker'
+    return 'A task is taken once, by one run'
+
+
+def ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 < n % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
 def tasks_again(_job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
-    proof(text, 'again = (died == 0', "if len(failed_runs(task.get('comments') or [])) > len(AGAIN):",
+    proof(text, 'again = (died == 0', "{'status': 'todo', 'tags': [t for t in now['tags'] if t != TAG]}",
           'if len(seen.get(str(tid), [])) >= RETRIES_A_DAY:')
-    pauses = [f'{product(x) / 60:g}' for x in guards.found(r'^AGAIN = \((.+)\)$', text).split(',')]
-    return (f"Failed: back to you, or again after {', then '.join(pauses)} min, {len(pauses) + 1} runs at most. "
-            f"Cut off: once more. Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day")
+    pauses = limits.tries(text)
+    last = len(pauses) + 1
+    when = ' and '.join(filter(None, (', '.join(map(str, pauses[:-1])), str(pauses[-1]))))
+    return (f"Failed: again after {when} min, the {ordinal(last)} is yours. Cut off: once more. "
+            f"Could not start: {number(text, 'RETRIES_A_DAY'):g} times a day")
 
 
 def tasks_limit(job: Job) -> str:
@@ -158,7 +168,7 @@ def tasks_limit(job: Job) -> str:
     day = [words for n, words in ((number(text, 'MAX_RUNS_A_DAY', env), '{:g} runs a day'),
                                   (number(text, 'DAILY_USD', env), '${:g} of work a day')) if n < guards.NO_CAP
            for words in [words.format(n)]]
-    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all workers together'
+    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all runs together'
     week = number(text, 'WEEK_PCT', env)
     caps = (' and '.join(day) or 'no daily limit') + whose
     return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {caps}. "
@@ -250,9 +260,9 @@ RULES: dict[str, dict[str, Rule | None]] = {
 }
 
 
-def view(name: str, setup: str, store: Any) -> list[dict[str, str]]:
+def view(name: str, setup: str, store: Any, loose: Any = None) -> list[dict[str, str]]:
     """A job's rules as they are now; [] for a job nobody has read the rules of yet."""
-    job, out = Job(name, setup, store), list[dict[str, str]]()
+    job, out = Job(name, setup, store, loose), list[dict[str, str]]()
     for kind, rule in RULES.get('task-agent' if WORKER.match(name) else name, {}).items():
         if rule is None:
             out.append({'kind': kind, 'text': 'Not there yet', 'state': 'none'})

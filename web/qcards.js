@@ -298,6 +298,7 @@ export function quoteCopy(ctx) {
   for (const quote of ctx.querySelectorAll('blockquote')) {
     const chip = h('button', { class: 'quote-copy', type: 'button', onclick: async (ev) => {
       ev.stopPropagation();
+      // biome-ignore lint/performance/useDomNodeTextContent: what he sees is what he copies, line breaks kept
       const ok = await copyText([...quote.children].filter((x) => x !== chip).map((x) => x.innerText).join('\n\n').trim());
       chip.textContent = ok ? 'Copied' : 'Select it by hand';
       setTimeout(() => { chip.textContent = 'Copy text'; }, 1500);
@@ -343,11 +344,42 @@ export function stepsBlock(q) {
   return el;
 }
 
+/** His words in each card's draft box: a repaint, the next card, an undo or a failed send keep them.
+ * @type {Map<number, string>} */
+const drafts = new Map();
+
+/** A text that goes out in his name (`tasks ask --draft`): he reads it on the card and fixes it there before he taps
+ * Send (2026-11-23: "maybe edit it myself, a few words"). @param {any} q */
+export function draftBox(q) {
+  if (!q.draft) return null;
+  const box = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: '8', maxlength: '20000', spellcheck: 'true',
+    'aria-label': 'The text that goes out', placeholder: 'Empty: nothing goes out' }));
+  box.value = drafts.get(q.id) ?? q.draft_final ?? q.draft;
+  box.addEventListener('input', () => drafts.set(q.id, box.value));
+  // He approves the whole text: one that does not fit its box says there is more, until he is at its end.
+  const tip = h('span', { class: 'qdraft-tip' });
+  const say = () => { tip.textContent = box.scrollHeight - box.scrollTop - box.clientHeight > 8 ? 'More below ↓' : 'Edit it right here'; };
+  for (const on of ['input', 'scroll']) box.addEventListener(on, say);
+  new ResizeObserver(say).observe(box);
+  return h('label', { class: 'qdraft' },
+    h('span', { class: 'qdraft-head' }, h('span', {}, '✏️ Goes out like this'), tip), box);
+}
+
+/** What his answer carries: the draft's text as it stands in the box, nothing on a card without one.
+ * @param {Element} el the card @returns {{ draft?: string }} */
+export function draftLeft(el) {
+  const box = /** @type {HTMLTextAreaElement | null} */ (el.querySelector('.qdraft textarea'));
+  return box ? { draft: box.value } : {};
+}
+
+/** The cursor is in a draft: a repaint would take it out from under him (his words are kept either way). */
+export const drafting = () => !!document.activeElement?.matches('.qdraft textarea');
+
 async function answerQuestion(q, text, el, onChange, onUndo) {
   const own = el.querySelector('.answer-own input');
   const note = own && own.value.trim() && own.value.trim() !== text ? own.value.trim() : null;
   try {
-    await api(`/api/questions/${q.id}/answer`, { answer: text, note });
+    await api(`/api/questions/${q.id}/answer`, { answer: text, note, ...draftLeft(el) });
     el.classList.add('answered');
     toast(`Sent: ${text}`, async () => {
       try { await api(`/api/questions/${q.id}/reopen`, {}); } catch (e) { showError(e); }
@@ -501,6 +533,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     // A by-hand card reads why → do this → done; any other card shows what to look at first.
     q.steps?.length && ctx && details.length <= STEPS_CONTEXT && ctx,
     !(q.steps?.length && details.length <= STEPS_CONTEXT) && ctx && (details.length > LONG_CONTEXT ? h('details', { class: 'more-info' }, h('summary', {}, 'More details'), ctx) : ctx),
+    draftBox(q),
     forAgent && h('details', { class: 'more-info' }, h('summary', {}, 'For the agent'),
       shortLinks(h('div', { class: 'md qcontext', html: markdown(forAgent) }))),
   ].filter(Boolean));

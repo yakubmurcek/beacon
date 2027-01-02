@@ -12,13 +12,15 @@ GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "st
 Workflows shows its hard limits too (hub/safety.py). The merge gate's switches (the kill switch, a reverted merge, the merges
 of the last 24 h) live in its state on its own box: that box's collector sends them with every push
 (collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
-without one it says "inside merge hours" and that the switches are not reported. Only
-this checkout's rules file (main, as deployed); a repo of another checkout with its own automerge.json is not shown.
+without one it says "inside merge hours" and that the switches are not reported. This checkout's rules file (main, as
+deployed) and the built-in rule of his projects that have none (docs/automerge.starter.json) are shown; a repo of another
+checkout with its own automerge.json is not.
 `tests/test_limits.py` fails when a new hour comparison or daily cap appears in the hub or the task agent inside a
 function or constant not listed here (COVERS); a new one inside a listed function is for the review to catch.
 """
 import ast
 import json
+import math
 import os
 import re
 import time
@@ -28,15 +30,18 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from featuremap import WORKER, unit_env, units_dir
-from settings import CONFIG, TIMEZONE
+from settings import CONFIG, TIMEZONE, merge_lists
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
+MERGE_DEFAULT = os.path.join(ROOT, 'docs', 'automerge.starter.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
+AGENTRUN = os.path.join(ROOT, 'client', 'agentrun.py')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 TRIPS = os.path.join(ROOT, 'hub', 'trips.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
+MARKET = os.path.join(ROOT, 'jobsearch', 'market.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 SALES = os.path.join(ROOT, 'hub', 'sales.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
@@ -63,6 +68,7 @@ COVERS: dict[str, set[str]] = {
     'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'}, 'sales.py': {'friday_notice'},
     'trips.py': {'DAILY', 'worth', 'there'},  # worth, there: the hour a train leaves or arrives, not when a job may act
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
+    'market.py': {'missing'},
 }
 
 
@@ -165,6 +171,28 @@ def gate_now(inside: bool, lo: int, hi: int, cap: int, repo: str, ctx: Ctx) -> t
     return 'open', f'Merging · until {hhmm(hi)} · {done} of {cap} in 24 h'
 
 
+def merge_default(hour: int, ctx: Ctx) -> list[Limit]:
+    """The gate's built-in rule (client/task-agent `default_repos`): which of his projects it covers and when. No line
+    where the settings list no project: it is off there."""
+    own, clients = merge_lists()
+    own = [n for n in own if n not in clients]
+    if not own:
+        return []
+    with open(MERGE_DEFAULT, encoding='utf-8') as f:
+        rules = cast(dict[str, Any], json.load(f))
+    lo, hi = need(rules.get('hours'), 'merge hours')
+    state, now = now_words(merge_open(lo, hi, hour), 'Inside merge hours', 'Outside merge hours', hi, lo)
+    gate = ctx.get('gate')
+    if isinstance(gate, dict) and cast(dict[str, Any], gate).get('stopped'):
+        state, now = 'broken', 'Switched off · nothing merges until it is started again'
+    many = f"{len(own)} project{'' if len(own) == 1 else 's'} listed as yours, each unless it has its own rules"
+    return [{'id': 'merge-default', 'icon': '🧩', 'title': 'Your other projects',
+            'rule': f"Merges {hhmm(lo)} to {hhmm(hi)}, every day · {many} · at most {need(rules.get('per_day'), 'merges a day')} "
+                    'a day in each · only when its tests ran green · money, messages to people, sign-in, deleting and '
+                    f"access wait for you · so do client sites ({len(clients)}) and any project not listed",
+            'state': state, 'now': now, 'source': os.path.relpath(MERGE_DEFAULT, ROOT)}]
+
+
 def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     if not os.path.exists(AUTOMERGE):  # a deployment whose repo merges nothing by itself
         return []
@@ -198,21 +226,66 @@ def day_words(runs: float, usd: float) -> str:
     return f"{many or 'no limit on runs'} · {much or 'no limit on work'}"
 
 
+def agent_units() -> list[dict[str, str]]:
+    """The settings of the general agent's units (not the one for tapped moves), from the setup repo's `apps/task-agent`."""
+    return [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+
+
+def tries(text: str) -> list[int]:
+    """The pauses, in minutes, before the task agent tries a failed run again (its `AGAIN`); one failure more is his."""
+    m = re.search(r'^AGAIN = \(([\d *,]+)\)$', text, re.M)
+    if not m or 'if failed > len(AGAIN)' not in text:
+        raise ValueError('the pauses after a failed run not found')
+    return [math.prod(int(n) for n in part.split('*')) // 60 for part in m.group(1).split(',') if part.strip()]
+
+
+def finish_only() -> bool:
+    """The agent's unit lets only tasks whose own PR is open start (client/task-agent FINISH_ONLY)."""
+    return any(e.get('TASK_AGENT_FINISH_ONLY') == '1' for e in agent_units())
+
+
+MOVE = re.compile(r'^Beacon move: \S+$', re.M)  # a move he tapped (client/task-agent TAPPED)
+
+
+def held_tasks(rows: list[Any], own_pr: list[int] | None) -> set[int] | None:
+    """Of these tasks handed to the agent (id, body), the ones it leaves on purpose while it only finishes open PRs: no PR of
+    their own is open (`own_pr`, hub/loose.py), and he did not tap them. Nobody while that switch is off; None = not known,
+    GitHub is unread."""
+    asked = {int(r['id']) for r in rows if not MOVE.search(str(r['body'] or ''))} if finish_only() else set[int]()
+    if asked and own_pr is None:
+        return None
+    return asked - set(own_pr or [])
+
+
 def worker_caps(text: str) -> str:
-    """The workers' caps as their units set them (the setup repo's `apps/task-agent`, what systemd runs), else the
-    code's defaults. No unit to read here: the defaults, and that the machine's own are not known. Workers that differ:
-    the highest, the one that still runs when the others have stopped."""
+    """The agent's caps as its unit sets them (what systemd runs), else the code's defaults. No unit to read here: the
+    defaults, and that the machine's own are not known. Units that differ: the highest, the one that still runs when the
+    others have stopped."""
     runs, usd, week = (float(need(env_default(text, name)[0], what)) for name, what in (
         ('MAX_RUNS_A_DAY', 'runs a day'), ('DAILY_USD', 'work a day'), ('WEEK_PCT', 'share of the week')))
-    units = [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+    units = agent_units()
     if not units:
         return f'Its caps are not known here · without its own: {day_words(runs, usd)}'
     words = day_words(max(float(e.get('TASK_AGENT_MAX_RUNS') or runs) for e in units),
                       max(float(e.get('TASK_AGENT_DAILY_USD') or usd) for e in units))
     pct = max(float(e.get('TASK_AGENT_WEEK_PCT') or week) for e in units)
-    whose = '' if words.startswith('no daily') else ', all workers together'
+    whose = '' if words.startswith('no daily') else ', all runs together'
     return (f'{words[0].upper()}{words[1:]}{whose} · stops when '
             f"{'the' if pct >= 100 else f'{pct:g} % of the'} week's plan is used up")
+
+
+def at_once(text: str) -> str:
+    """How many runs go side by side: as many as the day's money (client/task-agent `room`) and the box's free memory
+    (`admit`) have room for."""
+    def gb(name: str, var: str, what: str) -> str:
+        default = need(env_default(text, name)[0], what)
+        return f"{max([float(e[var]) for e in agent_units() if e.get(var)] or [float(default)]) / 1024:.1f} GB"
+    share, kept = gb('RUN_MB', 'TASK_AGENT_RUN_MB', 'memory a run'), gb('RESERVE_MB', 'TASK_AGENT_RESERVE_MB', 'memory kept')
+    ceiling = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", source_text(AGENTRUN))
+    usd = max([float(e['TASK_AGENT_RUN_USD']) for e in agent_units() if e.get('TASK_AGENT_RUN_USD')]
+              or [float(need(ceiling and ceiling.group(1), 'work a run'))])
+    return (f"as many at once as fit in the day's money (each sets aside the {usd:g} USD it may spend) and in free memory: each "
+            f'sets aside what runs on its product took ({share} until known), {kept} always stays free')
 
 
 def tapped_moves(text: str) -> list[Limit]:
@@ -234,12 +307,14 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
     week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
+    only = 'Only finishes open PRs, new tasks wait · ' if finish_only() else ''
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'{worker_caps(text)} · a run that could not start is tried again at most {retries} times in 24 h',
+             'rule': f'{only}{worker_caps(text)} · {at_once(text)} · a run that could not start is tried again '
+                     f'at most {retries} times in 24 h',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
                                       if week else ''), 'source': 'client/task-agent'}, *tapped_moves(text)]
 
@@ -297,6 +372,15 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
 
 
+def job_market(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly market archive (jobsearch/market.py): from which hour a missing file is an alarm."""
+    c = constants(MARKET)
+    return [{'id': 'job-market', 'icon': '📈', 'title': 'Job market archive',
+             'rule': f"Alarms when the night's vacancy file is not here by {hhmm(need(c.get('PUBLISHED'), 'the hour'))} · "
+                     f'or when no change file came for over {need(c.get("GAP"), "days")} days',
+             'state': 'info', 'now': '', 'source': 'jobsearch/market.py'}]
+
+
 def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
     """The nightly job that pays for search by meaning: its cap a run, from the script the box runs."""
     if not os.path.exists(BRAIN_EMBED):  # a deployment without that index
@@ -333,9 +417,11 @@ def sales_notice(_hour: int, _ctx: Ctx) -> list[Limit]:
 
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
-    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('merge-gate', 'Merge gate', merge_gate), ('merge-default', 'Merge rule', merge_default),
+    ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
+    ('job-market', 'Job market archive', job_market),
     ('sales-week', 'Sales week notice', sales_notice),
     ('event-rides', 'Event rides', event_rides),
     ('brain-embed', 'Brain search by meaning', brain_embed),

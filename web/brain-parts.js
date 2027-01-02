@@ -66,7 +66,7 @@ export const fold = (text) => Array.from(String(text || '')).map((c) => {
  * @param {string | null | undefined} text @param {string[]} ws folded word starts */
 export function marked(text, ws) {
   const full = String(text || '');
-  if (!ws || !ws.length) return [full];
+  if (!ws?.length) return [full];
   const low = fold(full), out = [];
   let at = 0;
   for (const m of low.matchAll(/[\p{L}\p{N}]+/gu)) {

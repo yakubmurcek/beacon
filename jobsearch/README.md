@@ -107,6 +107,7 @@ push their own output files.
 | `scout/found.md` | the scout's picks, under `## date` | scout |
 | `ads-live.json` | `{ads: {url: {state, why, posted, checked, closed_since}}}` | ad check |
 | `ai-levels.json` | `{levels: {url: {level, quote}}}`: how much AI the ad asks for, in its own words | an agent, as it reads a new ad |
+| `market/summary.json` | what the work pays, computed from the market archive | `pay.py` |
 | `companies.json` | `{sites: {name: url}}`: firms' websites, for logos | agents |
 
 ### The scout's night
@@ -139,12 +140,29 @@ night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, re
 
 `jobsearch/market.py` keeps the Czech state's open data every night, raw: every open vacancy in the country with its
 pay (one full file a day), what changed that day (files back to 2024-10-31) and the yearly pay survey by occupation
-and region. It catches up on change files it missed; a full file is gone once the next replaces it, so it retries. With `JOB_MARKET_DATA` set, the scout and the ad check also keep each
+and region. It catches up on change files it missed; a full file is gone once the next replaces it, so it retries, and the run
+fails when the night's full file is not there after 04:00 or no change file came for over 2 days (the source itself skips
+single days: noted, not failed). With `JOB_MARKET_DATA` set, the scout and the ad check also keep each
 board answer they read in `raw/boards/`, one file a run, since an ad's text and pay are gone once it closes. The folder
 must be outside this repo: the state's files name employers' contact people.
 
 ```
 JOB_MARKET_DATA=~/job-market-data python3 jobsearch/market.py --dry
+```
+
+### What the work pays
+
+The **Pay** tab beside the firms: pick a job and a region, drag the pay you want to ask, and see how many of 100 people in
+that job earn less. `jobsearch/pay.py` computes it into `market/summary.json` in the data folder; `market.py` runs it at the
+end of its night. The summary holds counts and pay only, no employer and no ad text.
+
+- **Surveyed pay** is what people really earn (the state's pay survey, private sector, with bonuses). **Advertised pay** is
+  the lowest pay an ad at the labour office offers. They are never averaged or drawn in one chart;
+  only the scout's picks carry a line for the surveyed middle of their job, when the title names one.
+- `[market]` in `profile.toml`: `region` (the one it opens on), `ask` (per job code), `roles` (other CZ-ISCO codes).
+
+```
+JOB_SEARCH_DATA=~/job-search JOB_MARKET_DATA=~/job-market-data python3 jobsearch/pay.py
 ```
 
 ### The page

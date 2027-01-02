@@ -22,19 +22,19 @@ function ranked(list, sort) {
   return [...list].sort((a, b) => (at(a) === at(b) ? 0 : (at(a) - at(b)) * (low ? 1 : -1)));
 }
 
-/** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
-function row(f, niche, agent, { href, on, i, mixed, open }) {
+/** @param {any} f @param {any} niche @param {string} agent @param {{ refused: boolean, href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
+function row(f, niche, agent, { refused, href, on, i, mixed, open }) {
   const free = f.state === 'hacked' ? '' : roomy(f), wrong = [...(free ? [free] : []), ...faults(f)], said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
   return h('a', { class: `mk-row k-${f.segment}${on ? ' on' : ''}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, 'data-id': f.id, 'aria-current': on ? 'true' : null, style: `--i:${i % STEP}`,
     onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
   h('span', { class: 'mk-thumb', style: hue(niche) }, ic(nicheIcon(niche)), f.screens ? picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: '', loading: 'lazy' }) : null),
-  h('span', { class: 'mk-row-b' }, h('strong', null, f.name), h('small', null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')),
+  h('span', { class: 'mk-row-b' }, h('strong', null, f.name), h('small', null, refused ? h('b', { class: 'mk-nocall' }, 'Don’t call') : null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')),
     said ? h('em', { class: 'said' }, ic(f.wants === 'no' ? 'cross' : 'pen'), said) : wrong.length ? h('em', null, wrong[0]) : null),
   mixed ? h('span', { class: 'mk-row-r', title: kindOf(f.segment).label }, mark(f.segment)) : null);
 }
 
-/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, bar: HTMLElement, empty: () => HTMLElement }} o */
-export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
+/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, refused: (id: string) => boolean, bar: HTMLElement, empty: () => HTMLElement }} o */
+export function firmList({ onOpen, onSort, href, niche, agent, refused, bar, empty }) {
   const rows = h('div', { class: 'mk-rows' }), end = h('div', { class: 'mk-rows-end', 'aria-hidden': 'true' }), scroll = h('div', { class: 'mk-scroll', tabindex: -1 }, rows, end), head = h('div', { class: 'mk-list-head' });
   const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, bar, head, scroll);
   /** @type {any[]} */ let list = [];
@@ -42,7 +42,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
   const more = (to = shown + STEP) => {
     const from = shown;
     shown = Math.min(list.length, to);
-    rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, mixed, open: () => onOpen(f.id) })));
+    rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { refused: refused(f.id), href: href(f.id), on: f.id === now, i, mixed, open: () => onOpen(f.id) })));
     end.hidden = shown >= list.length;
   };
   /** Scrolls the list, and only the list, until the row shows. @param {HTMLElement} r */

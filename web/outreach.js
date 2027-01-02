@@ -4,6 +4,7 @@
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
+import { payTile, readPay, renderPay, writePay } from './outreach-pay.js';
 import { JOBS, onHold, unsent } from './unsent.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 // lead rows drawn before "Show more": a computer scrolls the list in its own column, on a phone the overview stands
@@ -172,8 +173,9 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 
 function readHash() {
   const [v, qs] = location.hash.slice(1).split('?');
-  st.view = v === 'research' ? 'research' : 'leads';
+  st.view = v === 'research' || v === 'pay' ? v : 'leads';
   const p = new URLSearchParams(qs || '');
+  if (st.view === 'pay') readPay(p);
   st.project = p.get('p') || '';
   st.stage = p.get('g') || TO_STAGE[p.get('s') || ''] || '';  // s: the old status filter, read as its stage
   st.lead = p.get('l') || '';
@@ -182,7 +184,8 @@ function readHash() {
 }
 function writeHash() {
   const p = new URLSearchParams();
-  if (st.project) p.set('p', st.project);
+  if (st.view === 'pay') writePay(p);
+  else if (st.project) p.set('p', st.project);
   if (st.view === 'leads') {
     if (st.stage) p.set('g', st.stage);
     const f = Object.entries(st.facets).filter(([, v]) => v).map(([k, v]) => `${k}~${v}`).join('|');
@@ -573,7 +576,7 @@ function feedsTile() {
 }
 
 function overview() {
-  return h('aside', { class: 'side2' }, unsentTile(), upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
+  return h('aside', { class: 'side2' }, unsentTile(), upNext(), neverTile(), waitTile(), jobsHere() ? payTile({ ic, go: () => jobTab('pay') }) : null, whereTile(), feedsTile());
 }
 function renderSide() {
   const slot = $('side');
@@ -584,9 +587,21 @@ function renderSide() {
   for (const x of document.querySelectorAll('.lr')) x.classList.toggle('on', x.getAttribute('data-id') === st.lead);
 }
 
+// the job search's two tabs: the firms to write to, and what the work pays (outreach-pay.js)
+const jobsHere = () => (!st.project || st.project === JOBS) && data.projects.some((p) => p.id === JOBS);
+function jobTab(view) {
+  Object.assign(st, { view, project: JOBS, stage: '', lead: '', q: '', facets: {}, shown: STEP });
+  render();
+  scrollTo(0, 0);
+}
+function jobTabs() {
+  return h('div', { class: 'pay-tabs', role: 'tablist', 'aria-label': 'Job search' }, [['leads', 'building', 'Firms'], ['pay', 'chart', 'Pay']].map(([view, icon, word]) =>
+    h('button', { type: 'button', role: 'tab', class: st.view === view ? 'on' : '', 'aria-selected': String(st.view === view), 'data-k': `jobs:${view}`, onclick: () => { if (st.view !== view) jobTab(view); } }, ic(icon), word)));
+}
+
 function renderLeads(v) {
   v.append(h('div', { class: 'bzw' },
-    h('div', { class: 'bhead' }, h('h1', null, 'Who to reach'), funnel()),
+    h('div', { class: 'bhead' }, h('h1', null, 'Who to reach'), st.project === JOBS ? jobTabs() : null, funnel()),
     h('div', { class: 'bz', onclick: (e) => { if (st.lead && !e.target.closest('button, a, input, textarea, label, .lpanel, .facets')) closeLead(); } },
       leftColumn(), h('div', { class: 'sideslot', id: 'side' }))));
   renderList();
@@ -943,7 +958,7 @@ function hideSelChip() { if (selChip) { selChip.remove(); selChip = null; } }
 document.addEventListener('selectionchange', () => {
   const sel = document.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
-  const body = text && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.mail-body');
+  const body = text && sel.anchorNode?.parentElement?.closest('.mail-body');
   const r = body && data && leadOf(st.lead);
   if (!r || !(r.moves || []).some((m) => m.id === 'rewrite') || (r.agent && r.agent.status !== 'done')) { hideSelChip(); return; }
   const box = sel.getRangeAt(0).getBoundingClientRect();
@@ -1033,7 +1048,7 @@ function viewLinks() {
 }
 function viewTabs() {
   for (const [a, v] of viewLinks()) {
-    const on = v === st.view;
+    const on = v === (st.view === 'pay' ? 'leads' : st.view);  // the pay tab is part of the job search's leads
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     const n = String((v === 'research' ? data.research : data.leads).length);
@@ -1067,7 +1082,8 @@ function drawView() {
     const want = leadOf(st.lead);
     if (want && !st.stage) st.stage = stageOf(want);  // a link to a lead opens its stage
     renderLeads(v);
-  } else renderResearch(v);
+  } else if (st.view === 'pay') renderPay(v, { ic, tabs: jobTabs(), changed: writeHash });
+  else renderResearch(v);
   [...v.querySelectorAll('.tscroll, .dscroll, .side2')].forEach((x, i) => { x.scrollTop = scrolls[i] || 0; });
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }

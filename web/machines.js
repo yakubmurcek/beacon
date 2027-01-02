@@ -310,7 +310,7 @@ function limitCard(l) {
 }
 
 function limitsPanel(list) {
-  if (!list || !list.length) return null;
+  if (!list?.length) return null;
   return h('section', { class: 'panel limits', id: 'limits' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'When the jobs may act')), h('ul', { class: 'limit-list' }, list.map(limitCard)));
 }
@@ -370,7 +370,7 @@ function nameRow(n) {
 }
 
 function namesView() {
-  if (!names || !names.at) {
+  if (!names?.at) {
     const home = window.BEACON.hub.agent_home || HUB;
     return h('section', { class: 'panel' }, emptyState('🏷️', 'The names check has not reported yet.',
       `It runs on ${home} and lists every tailnet name here after its first run. `,

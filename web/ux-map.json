@@ -900,7 +900,7 @@
    "page": "outreach",
    "label": "Summary numbers",
    "kind": "card",
-   "selector": "#view > section.hero",
+   "selector": "#view .bhead",
    "when": "#leads and #research"
   },
   {
@@ -908,7 +908,7 @@
    "page": "outreach",
    "label": "Status filter",
    "kind": "filters",
-   "selector": "section.hero .legend",
+   "selector": ".bhead .fun",
    "when": "#leads"
   },
   {
@@ -924,7 +924,7 @@
    "page": "outreach",
    "label": "Needs you button",
    "kind": "list",
-   "selector": "section.hero .needs",
+   "selector": ".tile:has(.tlink[href=\"/decisions\"])",
    "when": "#leads, only when decisions wait"
   },
   {
@@ -932,7 +932,7 @@
    "page": "outreach",
    "label": "Kept fresh by",
    "kind": "card",
-   "selector": "section.feeds",
+   "selector": ".tile:has(.fgrid)",
    "when": "#leads"
   },
   {
@@ -940,7 +940,7 @@
    "page": "outreach",
    "label": "Project cards",
    "kind": "filters",
-   "selector": ".pcards",
+   "selector": ".tile:has(.pbs)",
    "when": "#leads"
   },
   {
@@ -948,7 +948,7 @@
    "page": "outreach",
    "label": "Search",
    "kind": "filters",
-   "selector": "#view > .filters",
+   "selector": ".lsearch, .rsearch",
    "when": "#leads and #research"
   },
   {
@@ -964,7 +964,7 @@
    "page": "outreach",
    "label": "Lead cards",
    "kind": "list",
-   "selector": "#list.leads",
+   "selector": ".tscroll #list",
    "when": "#leads"
   },
   {
@@ -972,7 +972,7 @@
    "page": "outreach",
    "label": "One lead",
    "kind": "card",
-   "selector": "article.lead",
+   "selector": "#list .lr",
    "when": "#leads"
   },
   {
@@ -988,7 +988,7 @@
    "page": "outreach",
    "label": "Lead detail",
    "kind": "view",
-   "selector": "#lead-drawer",
+   "selector": ".lpanel",
    "when": "open after tapping a lead"
   },
   {
@@ -996,8 +996,64 @@
    "page": "outreach",
    "label": "Mail draft",
    "kind": "card",
-   "selector": ".ld-mail",
+   "selector": ".mail2",
    "when": "in the lead detail, when a draft exists"
+  },
+  {
+   "id": "outreach.pay-roles",
+   "page": "outreach",
+   "label": "Job picker",
+   "kind": "filters",
+   "selector": ".pay-roles",
+   "when": "#pay"
+  },
+  {
+   "id": "outreach.pay-scale",
+   "page": "outreach",
+   "label": "Your ask among the people in the job",
+   "kind": "card",
+   "selector": ".pay-card .pay-scale",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-regions",
+   "page": "outreach",
+   "label": "Pay by region",
+   "kind": "list",
+   "selector": ".pay-card.survey .pay-rows",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-years",
+   "page": "outreach",
+   "label": "Pay over the years",
+   "kind": "card",
+   "selector": ".pay-card .pay-line",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-ads",
+   "page": "outreach",
+   "label": "Ads at the labour office",
+   "kind": "card",
+   "selector": ".pay-card.ads",
+   "when": "#pay, with a pay summary in"
+  },
+  {
+   "id": "outreach.pay-finds",
+   "page": "outreach",
+   "label": "Picks that say their pay",
+   "kind": "list",
+   "selector": ".pay-card.finds",
+   "when": "#pay, once the scout has picks"
+  },
+  {
+   "id": "outreach.pay-tile",
+   "page": "outreach",
+   "label": "What the work pays tile",
+   "kind": "card",
+   "selector": ".pay-tile",
+   "when": "#leads, with a pay summary in"
   },
   {
    "id": "outreach.change-part",
@@ -1012,7 +1068,7 @@
    "page": "research",
    "label": "Research list",
    "kind": "list",
-   "selector": "#list.docs",
+   "selector": "#shelves",
    "when": "#research"
   },
   {
@@ -1440,7 +1496,15 @@
    "page": "market",
    "label": "One niche, opened",
    "kind": "card",
-   "selector": ".mk-one",
+   "selector": "#niche",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.places",
+   "page": "market",
+   "label": "Countries and cities to sell in next",
+   "kind": "card",
+   "selector": ".mk-placesview",
    "when": "with a market file in, open for the owner's login only"
   },
   {

@@ -292,6 +292,49 @@ PROBLEMS = [
 ]
 
 
+def _country(code, name, score, scores, **more):
+    return {'code': code, 'name': name, 'score': score, 'language': 'Example', 'scores': scores, **more}
+
+
+def _source(text, year, **more):
+    return {'text': text, 'year': year, 'url': 'https://example.com/facts', **more}
+
+
+# Where to sell next (hub/places.py): two invented countries, one with every answer, one where much was not found.
+PLACES = {
+    'made': '2030-01-01', 'warn': {'email': 'The law at home may count too.', 'price': 'Asking prices.'},
+    'limits': ['Every place here is invented.'],
+    'countries': [
+        _country('HL', 'Hillland', 40, {'answers': 30, 'speaks': 20},
+                 contact={'email': 'no', 'phone': 'no', 'post': 'yes', 'how': 'Letters only.', 'basis': 'secondary source'},
+                 facts={'answers': {'text': 'No evidence found'}, 'demand': _source('Website share not found', 2028)}),
+        _country('NL', 'Northland', 80, {'answers': 40, 'speaks': 90},
+                 contact={'email': 'yes', 'email_sole_trader': 'no', 'phone': 'yes', 'post': 'yes', 'visit': 'unclear',
+                          'how': 'Offer a way out.', 'law': 'Act 1', 'basis': 'law read', 'url': 'https://example.com/law',
+                          'read': '2030-01-01'},
+                 facts={'answers': _source('No reports', 2027, evidence='indirect'),
+                        'speaks': _source('90% talk in English', 2027),
+                        'money': {'year': 2029, 'url': 'https://example.com/prices', 'sources': [{}, {}]},
+                        'demand': _source('', 2028, value=70, small_firms=90000),
+                        'competition': _source('12 per 1,000', 2028, value=12)})],
+    'cities': [
+        {'slug': 'northport', 'name': 'Northport', 'country': 'NL', 'score': 80, 'gate': 'open', 'why': 'Rich', 'catch': 'Far',
+         'price_eur': 2105, 'firms': 50000, 'firms_year': 2028, 'rank_range': [1, 3], 'time_difference_h': -1,
+         'travel': {'hours': 7.2, 'how': 'plane', 'fare_one_way_eur': 25}, 'trade_counts': {'builder': 900, 'dental': 90},
+         'trade_counts_basis': 'estimate'},
+        {'slug': 'southport', 'name': 'Southport', 'country': 'NL', 'score': 70, 'gate': 'open',
+         'why': 'Near, EUR 1,500 a site', 'catch': 'Small', 'price_eur': 1500, 'firms': 9000,
+         'travel': {'hours': 3.5, 'how': 'car'}},
+        {'slug': 'hilltown', 'name': 'Hilltown', 'country': 'HL', 'score': 45, 'gate': 'no cold mail', 'why': 'Close',
+         'catch': 'No mail', 'travel': {'hours': 1, 'how': 'car'}, 'missing': ['price']},
+        {'slug': 'farville', 'name': 'Farville', 'country': 'HL', 'score': 20, 'gate': 'no cold mail', 'cut': 'Dropped: no mail',
+         'catch': 'No mail', 'travel': {'hours': None, 'how': 'overseas'}}],
+    'next': [{'slug': 'southport', 'why': 'The cheapest to test'}],
+    'head_to_head': [{'slug': 'southport', 'wins_if': 'they answer', 'killed_by': 'price',
+                      'test': {'what': 'call builders', 'how_many': 40, 'go': '3 say yes', 'stop': 'none does'}}],
+}
+
+
 def write(brain, doc, base=None, slug='exampleton'):
     """Puts the market where the hub looks for it in a brain checkout; returns that folder."""
     folder = os.path.join(brain, 'knowledge', 'reference', 'outreach', 'market')
@@ -300,6 +343,8 @@ def write(brain, doc, base=None, slug='exampleton'):
         json.dump(doc, f, ensure_ascii=False)
     with open(os.path.join(folder, '_problems.json'), 'w', encoding='utf-8') as f:
         json.dump({n['id']: PROBLEMS for n in doc['niches']}, f)
+    with open(os.path.join(folder, '_places.json'), 'w', encoding='utf-8') as f:
+        json.dump(PLACES, f)
     if isinstance(base, dict):
         with open(os.path.join(folder, f'{slug}.base.json'), 'w', encoding='utf-8') as f:
             json.dump(base, f)

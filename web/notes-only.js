@@ -66,7 +66,7 @@ async function openNote(id, q) {
   const back = h('a', { class: 'back', href: q ? `#/?q=${encodeURIComponent(q)}` : '#/' }, q ? '← Answers' : '← All notes');
   if (!n) return $('view').replaceChildren(back, failed(/not found/i.test(bad) ? 'No such note here.' : bad, () => void openNote(id, q)));
   const body = h('article', { class: 'md', html: noteHtml(n.text, () => null) });
-  if (q && asked.q === q && asked.got && asked.got.marks) markInside(body, asked.got.marks);
+  if (q && asked.q === q && asked.got?.marks) markInside(body, asked.got.marks);
   $('view').replaceChildren(h('section', { class: 'doc' }, h('div', { class: 'doc-head' }, back, meta(n), h('h1', {}, n.title), h('p', { class: 'muted' }, n.blurb)), body));
   scrollTo(0, 0);
 }

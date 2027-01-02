@@ -163,6 +163,13 @@ class RulesTest(unittest.TestCase):
                             'kind': 'setup', 'project': 'linux-setup'})
         self.assertEqual(self.qs.get(q['id'])['answered_via'], 'rule')
 
+    def test_no_rule_ever_answers_a_card_with_a_draft(self):
+        ask = {'question': 'Send the weekly mail?', 'options': ['Send'], 'kind': 'send', 'project': 'habit-app'}
+        self.qs.answer(self.qs.create(ask)['id'], {'answer': 'Send', 'standing': True}, via='cli')
+        asked = len(self.model.calls)
+        q = self.qs.create({**ask, 'draft': 'Hi all'})
+        self.assertEqual((self.qs.get(q['id'])['status'], len(self.model.calls)), ('open', asked))
+
     def test_unsure_means_he_is_asked(self):
         self.model.match = False
         self.ask_answer('Which shell config tool for the box setup script?')

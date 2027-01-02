@@ -44,7 +44,7 @@
 .ai-page .row.tight .note { margin-right: auto; }
 .ai-page .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ai-page .chip { font: 600 12px/1 var(--sans); padding: 4px 8px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
-.ai-page .chip em { font-style: normal; font-weight: 500; opacity: .7; }
+.ai-page .chip em { font-style: normal; font-weight: 500; }
 .ai-page .chip.model { border-color: var(--c); background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
 .ai-page .chip.effort { color: var(--muted); }
 .ai-page .chip.warn { border-color: var(--warn); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); }

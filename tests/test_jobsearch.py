@@ -339,7 +339,7 @@ class Cards(unittest.TestCase):
             {'Riverside Finance', 'Bluebird Studio', 'Northwind Labs', 'Harbor Analytics', 'Pinecrest AI', 'Oakline'},
         )
         self.assertEqual(self.view['projects'][0]['name'], 'Job search')
-        self.assertEqual([f['job'] for f in self.view['feeds']], ['job-scout', 'job-ad-check'])
+        self.assertEqual([f['job'] for f in self.view['feeds']], ['job-scout', 'job-ad-check', 'job-market'])
 
     def test_a_deployment_adds_its_own_jobs_to_the_built_in_ones(self):
         ref = os.path.join(self.tmp.name, 'brain', 'knowledge', 'reference', 'outreach')
@@ -349,7 +349,7 @@ class Cards(unittest.TestCase):
                     "                       {'job': 'mail-sync', 'what': 'Brings mail in'}]}\n"
                     "def readers(o):\n    return []\n")
         view = Outreach(os.path.join(self.tmp.name, 'brain'), self.tmp.name).use_job_search(EXAMPLE).view()
-        self.assertEqual([f['job'] for f in view['feeds']], ['job-scout', 'job-ad-check', 'mail-sync'])
+        self.assertEqual([f['job'] for f in view['feeds']], ['job-scout', 'job-ad-check', 'job-market', 'mail-sync'])
 
     def test_a_drafted_application_shows_its_mail_and_offers_a_rewrite(self):
         north = self.cards['Northwind Labs']

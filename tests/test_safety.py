@@ -47,10 +47,11 @@ class Safety(unittest.TestCase):
         self.put('apps/event-scout/event-scout', EVENTS)
         self.put('hosts/box/files/app-store-metrics.py', STORE)
         self.put('hosts/box/files/app-store-metrics.service', '[Service]\nTimeoutStartSec=30min\n')
+        self.own_pr: list[int] | None = []  # what hub/loose.py says
         self.con = sqlite3.connect(':memory:')
         self.addCleanup(self.con.close)
         self.con.execute('CREATE TABLE questions (status TEXT, applied_at REAL)')
-        self.con.execute('CREATE TABLE tasks (status TEXT, tags TEXT, body TEXT)')
+        self.con.execute('CREATE TABLE tasks (id INTEGER PRIMARY KEY, status TEXT, tags TEXT, body TEXT)')
 
     def put(self, path, text):
         path = os.path.join(self.setup, path)
@@ -59,7 +60,8 @@ class Safety(unittest.TestCase):
             f.write(text)
 
     def rows(self, name):
-        return {r['kind']: r for r in safety.view(name, self.setup, mock.Mock(connect=lambda: self.con))}
+        return {r['kind']: r for r in safety.view(name, self.setup, mock.Mock(connect=lambda: self.con),
+                                               mock.Mock(own_pr=lambda: self.own_pr))}
 
     def test_every_rule_still_has_its_code(self):
         for name in safety.RULES:
@@ -71,18 +73,26 @@ class Safety(unittest.TestCase):
         self.assertIn('Nothing waiting', self.rows('answer-dispatcher')['queue']['text'])
         self.con.executemany('INSERT INTO questions VALUES (?, ?)', [
             ('answered', None), ('answered', None), ('answered', 1), ('open', None)])
-        self.con.executemany('INSERT INTO tasks VALUES (?, ?, ?)', [
+        self.con.executemany('INSERT INTO tasks (status, tags, body) VALUES (?, ?, ?)', [
             ('todo', '["claude"]', ''), ('todo', '["claude"]', 'Not before 2999-01-01'), ('todo', '["claude", "parked"]', ''),
             ('todo', '[]', ''), ('doing', '["claude"]', '')])
         self.assertIn('2 waiting', self.rows('answer-dispatcher')['queue']['text'])
         self.assertIn('1 waiting, 1 for later', self.rows('task-agent')['queue']['text'])
+        self.con.execute("INSERT INTO tasks (status, tags, body) VALUES ('todo', '[\"claude\"]', '')")
+        mine = self.con.execute('SELECT max(id) FROM tasks').fetchone()[0]
+        with mock.patch.object(safety.limits, 'agent_units', return_value=[{'TASK_AGENT_FINISH_ONLY': '1'}]):
+            self.own_pr = [mine]
+            self.assertIn('1 waiting, 1 for later, 1 held until the open PRs are finished',
+                          self.rows('task-agent')['queue']['text'])
+            self.own_pr = None
+            self.assertEqual(self.rows('task-agent')['queue']['state'], 'unread')
 
     def test_the_boxs_own_values_win(self):
         self.assertIn('30 runs a day', self.rows('task-agent')['limit']['text'])
-        self.put('apps/task-agent/task-agent-2.service', '[Service]\nEnvironment=TASK_AGENT_SHARD=1/2\n'
+        self.put('apps/task-agent/task-agent.service', '[Service]\n'
                  'Environment=TASK_AGENT_MAX_RUNS=100000\n'
                  'Environment=TASK_AGENT_DAILY_USD=100000\nEnvironment=TASK_AGENT_TIMEOUT=600\n')
-        text = self.rows('task-agent-2')['limit']['text']
+        text = self.rows('task-agent')['limit']['text']
         self.assertIn('10 min', text)
         self.assertIn('no daily limit', text)
         self.put('apps/claude-remote-control/answer-dispatcher.service', 'Environment=APPLIER_RUNS_PER_HOUR=7\n'

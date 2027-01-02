@@ -15,6 +15,7 @@ The second view, how the pages connect, is read from the pages' own code (`page_
 link to which page. What he tapped that did nothing (`dead_taps`, from hub/ux.py's events) is his use of Beacon, so
 the server adds it only for his login or the agents' token.
 """
+import collections
 import datetime
 import json
 import logging
@@ -42,7 +43,7 @@ WEB = os.path.join(limits.ROOT, 'web')
 WORDS = os.path.join(WEB, 'factory.json')
 CLIENT = os.path.join(limits.ROOT, 'client')
 DISPATCHER, CARDS_CHECK = 'answer-dispatcher', 'cards-check'
-RELAY = 'decisions-reply'  # client/task-agent `reply` signs his answer to a worker so
+RELAY = 'decisions-reply'  # client/task-agent `reply` signs his answer to a run so
 WORKER = re.compile(rf'{AGENT}(-\d+)?')
 DAY, WEEK = 86400, 7 * 86400
 NOT_PICKED = 15 * 60  # web/tasks.js QUEUE_GRACE: queued this long with nothing started since is "not picked up"
@@ -55,7 +56,7 @@ HEART = {'chats': 'your-chats', 'tasks': 'for-agent', 'agents': 'workers', 'merg
          'decisions': 'deck', 'answers': 'dispatcher'}
 DEAD_DAYS = 14
 RUN_MODEL = r"^MODEL = .*'([\w-]+)'\)"  # client/agentrun.py: what every run starts with unless its unit says otherwise
-QUEUED = """SELECT body, updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
+QUEUED = """SELECT id, body, updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
              AND tags NOT LIKE '%"parked"%' AND tags NOT LIKE '%"needs-spec"%'"""
 
 
@@ -70,6 +71,13 @@ def count(n: int, one: str, many: str | None = None) -> str:
 def used(n: int, words: str, none: str) -> Obj:
     """A way or an outcome: green when it happened lately, grey when nothing says whether it works."""
     return lamp('ok', words, n) if n else lamp('unknown', none, 0)
+
+
+def stops_only(mode: str) -> str:
+    """What a narrowed enforce stops, from the words after it: `enforce alone pay` is pay in chats nobody typed in."""
+    words = mode.split()[1:]
+    kinds = ', '.join(w for w in words if w != 'alone')
+    return ' in '.join(x for x in (kinds, 'chats nobody typed in' if 'alone' in words else '') if x)
 
 
 def not_yet(body: str, now: float) -> bool:
@@ -192,7 +200,7 @@ class Reads:
         return dict(gate) if gate and seen and self.now - seen < limits.GATE_FRESH else {}
 
     def run_ids(self) -> set[str]:
-        """The short ids of the workers' own chats: they sign notes and questions as a chat, not as the agent."""
+        """The short ids of the runs' own chats: they sign notes and questions as a chat, not as the agent."""
         with self.f.store.connect() as con:
             rows = con.execute('SELECT text FROM task_comments WHERE author = ? AND text LIKE ?',
                                (AGENT, PICKUP + '%')).fetchall()
@@ -202,7 +210,7 @@ class Reads:
         return short_id(author) in (self.runs or ())
 
     def rows(self, job: str) -> list[Obj]:
-        """A job's rows as its machines report it; `task-agent` stands for all the workers."""
+        """A job's rows as its machines report it; `task-agent` stands for all its units."""
         if job != AGENT:
             return self.jobs.get(job, [])
         return [r for n, rs in self.jobs.items() if WORKER.fullmatch(n) for r in rs]
@@ -223,11 +231,11 @@ class Reads:
         return lamp('ok', ok, n) if 'ok' in fresh else lamp('unknown', "Its machine can't tell if it runs", n)
 
     def agents(self, ok: str, n: int | None = None) -> Obj:
-        """A part the workers' jobs carry out."""
+        """A part the task agent carries out."""
         return self.job(AGENT, ok, n)
 
     def off(self) -> Obj | None:
-        """The switches that keep a worker from starting anything, as their box reports them."""
+        """The switches that keep a run from starting, as their box reports them."""
         return (lamp('bad', 'All agents are stopped') if self.switches.get('stopped')
                 else lamp('bad', 'Paused: nothing starts by itself') if self.switches.get('paused') else None)
 
@@ -251,7 +259,7 @@ class Reads:
         return 'replies' if card['kind'] == 'ending' else 'agents' if by in (AGENT, ROUTER) or self.by_worker(by) else 'chats'
 
     def asked(self, *by: str, words: str = '{} this week') -> Obj | None:
-        """This week's cards that came from `by`: agents (router, workers, gate), chats, replies."""
+        """This week's cards that came from `by`: agents (runs, gate), chats, replies."""
         if self.cards is None or self.runs is None:
             return None
         n = sum(self.came_from(c) in by for c in self.cards)
@@ -307,10 +315,16 @@ class Reads:
         with self.f.store.connect() as con:
             rows = con.execute('SELECT machine, mode FROM gate_log WHERE ts > ? ORDER BY ts', (self.now - WEEK,)).fetchall()
         n, mode = len(rows), {str(r['machine']): str(r['mode']) for r in rows}  # each machine's newest word
-        only = sum(m != 'enforce' for m in mode.values())
-        if only:
-            where = '' if only == len(mode) else f' on {only} of {len(mode)} machines'
-            return lamp('bad', f'Only watches{where}, stops nothing: {count(n, "risky step")} this week', n)
+
+        def where(some: int) -> str:
+            return '' if some == len(mode) else f' on {some} of {len(mode)} machines'
+        only = sum(not m.startswith('enforce') for m in mode.values())
+        part = collections.Counter(stops_only(m) for m in mode.values() if m.startswith('enforce '))  # (`enforce delete alone`)
+        says = [f'Only watches{where(only)}, stops nothing'] if only else []
+        says += [f'Stops only {what}{where(some)}; the rest is only watched' for what, some in sorted(part.items())]
+        if says:
+            says[1:] = [x[0].lower() + x[1:] for x in says[1:]]
+            return lamp('bad', f'{"; ".join(says)}: {count(n, "risky step")} this week', n)
         return used(n, f'{count(n, "risky step")} this week', 'No risky step seen this week')
 
     # ------------------------------------------------------------ tasks
@@ -328,22 +342,23 @@ class Reads:
     def p_hand_over() -> Obj:
         return lamp('you', 'On every task that is not done')
 
-    def p_router(self) -> Obj:
-        n = self.one('SELECT count(DISTINCT task_id) FROM task_comments WHERE author = ? AND at > ?', ROUTER, self.now - DAY)
-        return self.agents(f'{count(n, "task")} sorted in the last day', n)
-
     def p_queue(self) -> Obj | None:
         if self.agent is None:
             return None
         with self.f.store.connect() as con:
             rows = con.execute(QUEUED).fetchall()
-        since = [float(r['updated_at']) for r in rows if not not_yet(str(r['body'] or ''), self.now)]
+        rows = [r for r in rows if not not_yet(str(r['body'] or ''), self.now)]
+        held = limits.held_tasks(rows, (self.loose or {}).get('own_pr'))
+        if held is None:
+            return lamp('unknown', 'GitHub not read, so which tasks are held is not known')
+        since = [float(r['updated_at']) for r in rows if int(r['id']) not in held]
         n, old = len(since), sum(at < self.now - NOT_PICKED for at in since)
         if old and self.running is None:
             return None
         if old and not self.running and self.now - (self.f.tasks.last_pickup() or 0) > NOT_PICKED:
             return lamp('bad', f'{count(old, "task")} waiting, and no agent picks them up', old)
-        return lamp('ok', f'{n} waiting for a free worker' if n else 'Nothing waits', n)
+        words = [f'{n} waiting for a run'] * bool(n) + [f'{len(held)} held until the open PRs are finished'] * bool(held)
+        return lamp('ok', ', '.join(words) or 'Nothing waits', n)
 
     p_for_agent = p_queue
 
@@ -352,17 +367,13 @@ class Reads:
                      "AND tags NOT LIKE '%\"parked\"%'")
         return lamp('you', f'{count(n, "task")} on your list', n)
 
-    def p_ask_first(self) -> Obj | None:
-        n = self.open_by(ROUTER)
-        return None if n is None else self.agents(f'{n} waiting for you', n)
-
     # ------------------------------------------------------------ agents
 
     def p_workers(self) -> Obj | None:
         if self.running is None:
             return None
         n = len(self.running)
-        return self.off() or self.agents(f'{n} of {len(self.rows(AGENT))} working now', n)
+        return self.off() or self.agents(f'{n} working now', n)
 
     def p_sweeper(self) -> Obj:
         return self.agents('Looks every minute')
@@ -427,9 +438,12 @@ class Reads:
         return lamp('you', f'{n or "None"} waiting for you', n)
 
     def p_no_way(self) -> Obj:
-        n = self.prs('no_path')
+        n, unread = self.prs('no_path'), self.prs('path_unread')
         if n is None:
             return lamp('unknown', 'GitHub has not answered yet')
+        if unread:
+            stuck = f'{count(n, "PR")} nothing can merge, ' if n else ''
+            return lamp('bad' if n else 'unknown', f'{stuck}{unread} not read yet', n)
         return lamp('bad', f'{count(n, "PR")} nothing can merge', n) if n else lamp('ok', 'Every open PR has a way in', 0)
 
     # ------------------------------------------------------------ decisions
@@ -519,7 +533,6 @@ class Reads:
     def facts(self, pid: str) -> list[Fact]:
         """Chips read from the file that holds each limit; one that can't be read is left out."""
         reads: dict[str, tuple[Callable[[], Fact], ...]] = {
-            'router': (lambda: self.ai(limits.TASK_AGENT, r"'TASK_AGENT_ROUTE_MODEL', '([\w-]+)'"),),
             'agent-chats': (self.worker_model,),
             'workers': (self.worker_model, self.minutes),
             'gate': (lambda: self.ai(guards.AGENTRUN, r"^    'review': \{.*'model': '([\w-]+)'"), self.hours),
@@ -544,7 +557,7 @@ class Reads:
         return ['ai', name]
 
     def worker_model(self) -> Fact:
-        """The model the workers' own units set, else the one every run starts with."""
+        """The model the agent's own unit sets, else the one every run starts with."""
         own = {e['TASK_AGENT_MODEL'] for n, e in self.units.items() if WORKER.fullmatch(n) and e.get('TASK_AGENT_MODEL')}
         return ['ai', model_name(own.pop())] if len(own) == 1 else self.ai(guards.AGENTRUN, RUN_MODEL)
 

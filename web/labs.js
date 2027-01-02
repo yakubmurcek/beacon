@@ -176,7 +176,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   };
 
   function columns(card, pts, unit) {
-    if (!pts || !pts.length) { card.appendChild(el('p', 'lc-empty', 'No numbers yet.')); return card; }
+    if (!pts?.length) { card.appendChild(el('p', 'lc-empty', 'No numbers yet.')); return card; }
     const max = Math.max(...pts.map((p) => p.value), 0) || 1;
     const many = pts.length > 10;
     const wrap = el('div', 'lc-cols' + (many ? ' many' : ''));

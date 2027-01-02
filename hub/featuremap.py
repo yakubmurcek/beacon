@@ -9,7 +9,7 @@ hub/ux.py), files in this repo, and background jobs as the machines report them 
 
 Everything a card shows is read when the page asks:
 - each feature: the state of its jobs (ok / failing / not seen), and the last time he saw or tapped one of its parts;
-- the task agent, drawn as a flow: worker jobs and their state, the router's model, the worker model (pinned in
+- the task agent, drawn as a flow: its launcher and its state, the model a run starts with (pinned in
   `client/task-agent` or not), the run caps the worker units really run with (the owner's setup repo,
   `apps/task-agent/*.service`, next to the workflow registry; a unit's Environment beats the code's default), the queue,
   the tasks stuck in doing, and the open PRs with and without a merge path (hub/loose.py).
@@ -58,7 +58,8 @@ IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*(?:\(\s*)?['"]\./([\w.-]+\.js)['"]
 ENTRY = re.compile(r'<script[^>]*\bsrc="([\w-]+\.js)"')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 STUCK_HOURS = 48  # hub/loose.py STALL_HOURS: the same line Team draws
-WORKER = re.compile(r'^task-agent(-\d+)?$')  # the shard workers; task-agent-moves works page taps, drawn apart
+# the launcher (-N: the fixed workers it replaced); task-agent-moves works page taps, drawn apart
+WORKER = re.compile(r'^task-agent(-\d+)?$')
 Obj = dict[str, Any]
 
 
@@ -87,10 +88,10 @@ def env_name(text: str, name: str) -> str | None:
 
 
 def worker_model(text: str) -> str | None:
-    """The model a worker run is started with, when the code pins one (router and health pings aside)."""
+    """The model a run is started with, when the code pins one (the login check's ping aside)."""
     for m in re.finditer(r"'--model',\s*([A-Za-z_'\"][\w'\"-]*)", text):
         v = m.group(1)
-        if v not in ('ROUTE_MODEL', "'haiku'"):
+        if v != "'haiku'":
             return v.strip("'\"")
     return None
 
@@ -617,6 +618,7 @@ class FeatureMap:
         prs: list[Obj] = list(getattr(self.loose, 'prs', None) or []) if self.loose else []
         read = bool(self.loose) and getattr(self.loose, 'prs', None) is not None
         return {'read': read, 'open': len(prs), 'no_path': sum(p.get('path') == 'none' for p in prs),
+                'path_unread': sum(p.get('path') == 'unread' for p in prs),
                 'red': sum(bool(p.get('red')) for p in prs)}
 
     def task_agent(self, jobs: dict[str, list[Obj]], now: float) -> Obj:
@@ -639,9 +641,7 @@ class FeatureMap:
                         'bad': sum(w['status'] not in ('ok', 'running') for w in workers),
                         'machines': sorted({str(w['machine']) for w in workers}),
                         'last_run': max((w['last_run'] or 0 for w in workers), default=None) or None},
-            'router': {'model': code_default(text, 'ROUTE_MODEL'), 'per_run': code_default(text, 'ROUTE_PER_RUN') or
-                       (m.group(1) if (m := re.search(r'^ROUTE_PER_RUN\s*=\s*(\d+)', text, re.M)) else None),
-                       'every': 'minute'},
+            'memory': {'run_mb': code_default(text, 'RUN_MB'), 'kept_mb': code_default(text, 'RESERVE_MB')},
             'model': {'pinned': worker_model(text)},
             'caps': {'runs_a_day': None if runs and int(runs) >= 10000 else runs, 'runs_code_default': default_runs,
                      'runs_from': 'units' if len(caps) == 1 and caps[0] else 'code',
@@ -720,7 +720,7 @@ class FeatureMap:
             import safety  # here, not on top: it reads the worker units through this module
             setup = os.path.dirname(os.path.dirname(self.units())) if self.units() else ''
             for j in out['jobs']:  # its queue, repeats, retries and hard limits, read from its own files now
-                j['safety'] = safety.view(j['name'], setup, self.store)
+                j['safety'] = safety.view(j['name'], setup, self.store, self.loose)
         except Exception as e:  # a hand edit in the registry must not take the page down
             print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,

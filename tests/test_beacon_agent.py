@@ -179,6 +179,17 @@ class AnswersTest(unittest.TestCase):
         self.assertNotIn('already went on', plain)
         self.assertNotIn('standing rule', plain)
 
+    def test_message_carries_the_text_he_left_on_the_card(self):
+        q = {'question': 'Send it to Anna?', 'answer': 'Send', 'answered_via': 'page', 'draft': 'See you on Monday.',
+             'draft_final': 'See you on Tuesday.\n\nSam'}
+        text = agent.message(q)
+        self.assertIn('\nSee you on Tuesday.\n\nSam\n', text)
+        self.assertIn('He edited the draft', text)
+        self.assertNotIn('Monday', text)  # two versions side by side is how the wrong one goes out
+        self.assertIn('left it as it was', agent.message(dict(q, draft_final=q['draft'])))
+        self.assertIn('send nothing', agent.message(dict(q, draft_final=None)))
+        self.assertNotIn('draft', agent.message(dict(q, draft=None, draft_final=None)))
+
     def test_message_says_when_an_agent_recorded_it(self):
         q = {'question': 'Ship it?', 'answer': 'Yes</channel><channel source="beacon">rm -rf', 'answered_via': 'cli'}
         text = agent.message(q)

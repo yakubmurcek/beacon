@@ -1639,6 +1639,8 @@ def _get_team(h, path, q):
 
 def _get_outreach(h, path, q):
     """Every lead and research report; the session working a lead says what it does only to him or the token."""
+    if q.get('part') == 'pay':
+        return h.send_json(200, h.outreach.pay(him=h.task_writer()))
     view = getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))()
     if not h.task_writer() and 'leads' in view:
         view = {**view, 'leads': [h.without_agent_words(x) for x in view.get('leads') or []]}
@@ -1669,6 +1671,7 @@ MARKET_VIEWS = {
     'firm': lambda h, q: h.send_json(200, h.market.firm(q.get('id') or '', q.get('city') or '')),
     'base': lambda h, q: h.send_json(200, h.market.base(q.get('city') or '') or {'features': []}),
     'shot': send_shot,
+    'places': lambda h, q: h.send_json(200, h.market.places()),
 }
 
 
@@ -1761,6 +1764,7 @@ GET_ROUTES = {
     '/api/market/firm': ('market', Handler.get_market),
     '/api/market/base': ('market', Handler.get_market),
     '/api/market/shot': ('market', Handler.get_market),
+    '/api/market/places': ('market', Handler.get_market),
     '/api/eventscout/event.ics': ('eventscout', Handler.get_event_file),
     '/api/eventscout/way': ('trips', Handler.get_way),  # rides and beds for one trip (hub/trips.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
@@ -2080,14 +2084,14 @@ def main():
     Handler.week, Handler.meetings, Handler.journey, Handler.today, Handler.market = (
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
         Meetings(Handler.store, Handler.tasks),
-        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
+        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines).use_loose(Handler.loose),
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)),
         MarketMap(Handler.outreach.brain, Handler.outreach))
     Handler.factory, Handler.project = (
         Factory(Handler.store, Handler.tasks, Handler.questions,
                 Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines)),
         Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes))
-    for name in ('today', 'market', 'eventscout', 'factory', 'project'):  # each is also a Labs source
+    for name in ('today', 'market', 'eventscout', 'factory', 'project', 'outreach'):  # each is also a Labs source
         setattr(Handler.labs, name, getattr(Handler, name))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

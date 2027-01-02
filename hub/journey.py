@@ -3,7 +3,7 @@
 code), when, and how long it waited for whom.
 
 Nothing here is typed by hand and no model is called. Every step is read from what the work left behind:
-  - the task's notes: the router's choice, the pickup, the hand-off to the merge gate, the gate's no, how it closed;
+  - the task's notes: the pickup, the hand-off to the merge gate, the gate's no, how it closed;
   - his questions on the task: asked and answered at (hub/questions.py);
   - the run's own session: its minutes and actions (hub/store.py);
   - its pull request on GitHub: checks, size, merged at. GitHub takes a second, so a page never waits for it: the
@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 import guards
 import limits
 import safety
-from featuremap import unit_env, units_dir
+from featuremap import units_dir
 from settings import OWNER_ID, OWNER_NAME, TIMEZONE
 from tasks import IDEA_TAG, PICKUP
 
@@ -163,6 +163,12 @@ class Journey:
                  units: Callable[[], str] = units_dir):
         self.store, self.tasks, self.questions, self.machines = store, tasks, questions, machines
         self.github, self.units = github or GitHub(), units
+        self.loose: Any = None
+
+    def use_loose(self, loose: Any) -> 'Journey':
+        """The open PRs (hub/loose.py), so the page knows which tasks the agent holds on purpose."""
+        self.loose = loose
+        return self
 
     # ------------------------------------------------------------ one task
 
@@ -194,31 +200,26 @@ class Journey:
         comments = cast(list[Obj], t['comments'])
         out: list[Obj] = []
         runs: set[str] = set()
-        allowed, tries = guards.run_limits(), 0
+        allowed = guards.run_limits()
         for i, c in enumerate(comments):
             text, author = str(c['text']), str(c['author'])
             if is_pickup(c):
                 m = RUN_NOTE.search(text)
-                sid, worker = (m.group(1), worker_no(m.group(2))) if m else ('', 1)
+                sid = m.group(1) if m else ''
                 runs.add(sid)
-                tries += 1
-                pick, work = self.run_steps(c, ids.get(sid, ''), worker, comments[i + 1:], live)
-                work['meters'] = meters(work, tries, allowed, time.time())
+                pick, work = self.run_steps(c, ids.get(sid, ''), comments[i + 1:], live)
+                work['meters'] = meters(work, allowed, time.time())
                 out += [pick, work]
             elif s := read_note(c):
-                tries = 0 if s['who'] == YOU else tries  # his word starts the count anew
                 out.append(s)
             elif author.startswith(SESSION) and PR_URL.search(text) and not runs:
-                runs.add(short_id(author))  # the first version came from a chat of his, not from a worker
+                runs.add(short_id(author))  # the first version came from a chat of his, not from a run
                 out.append(self.chat_step(c, ids.get(short_id(author), ''), comments[i:], t['created_at']))
         return out
 
-    def run_steps(self, c: Obj, session: str, worker: int, after: list[Obj],
-                  live: dict[str, Obj]) -> tuple[Obj, Obj]:
-        """A worker's pickup and the work after it."""
-        of = worker_count(self.units())
-        pick = step(CODE, 'pickup', c['at'], 'Picked up', 'A free worker takes it',
-                    chips=[['👷', f'worker {worker} of {of}' if of else f'worker {worker}']])
+    def run_steps(self, c: Obj, session: str, after: list[Obj], live: dict[str, Obj]) -> tuple[Obj, Obj]:
+        """A run's pickup and the work after it."""
+        pick = step(CODE, 'pickup', c['at'], 'Picked up', 'A run of its own takes it')
         work = step(AI, 'work', c['at'] + 1, 'Builds', 'An AI builds it and tests it')
         self.measure(work, session, live)
         mine = [x for x in after if session and str(x['author']).endswith(short_id(session))]
@@ -264,7 +265,8 @@ class Journey:
         running = self.running()
         waits = self.waiting_tasks({r['id'] for r in running})
         first = [*[r['id'] for r in running[-1:]], *[w['id'] for w in waits], *done, *picked]
-        return {'now': now, 'workers': worker_count(self.units()), 'running': running, 'queue': self.queued(),
+        ready, held = self.queued()
+        return {'now': now, 'running': running, 'queue': ready, 'held': held,
                 'waiting': {**self.questions.on_him(), 'team': len(self.waiting(picked))},
                 'waits': waits[:WAITS], 'waits_all': len(waits), 'days': self.days(now), 'recent': recent,
                 'open': next(iter(first), None),
@@ -286,7 +288,7 @@ class Journey:
                 'running': any(s.get('running') for s in j['steps'])}
 
     def picked(self, now: float, done: bool = False) -> list[int]:
-        """The tasks a worker took lately, newest first; `done`: only finished ones, by when they closed."""
+        """The tasks the agent took lately, newest first; `done`: only finished ones, by when they closed."""
         sql = ('SELECT c.task_id, max(c.at) AS at, t.status, t.closed_at FROM task_comments c JOIN tasks t ON t.id = c.task_id '
                'WHERE c.author = ? AND c.text LIKE ? AND c.at > ? GROUP BY c.task_id ORDER BY at DESC')
         with self.store.connect() as con:
@@ -296,7 +298,7 @@ class Journey:
         return [int(r['task_id']) for r in rows]
 
     def waiting(self, picked: list[int]) -> list[Obj]:
-        """What the team itself asked him and he has not answered: questions of the router, the gate and the workers'
+        """What the team itself asked him and he has not answered: questions of the gate and the agent's
         runs (a card of a chat he drives himself is not the team's)."""
         with self.store.connect() as con:
             rows = con.execute('SELECT text FROM task_comments WHERE author = ? AND text LIKE ?',
@@ -319,7 +321,7 @@ class Journey:
         return list(out.values())
 
     def running(self) -> list[Obj]:
-        """Every worker at work: its number, its task and since when."""
+        """Every run at work: its task and since when."""
         live = {short_id(x['id']) for m in self.store.live_now()['machines'] for x in m['sessions']
                 if x.get('state') == 'working'}
         out: list[Obj] = []
@@ -329,16 +331,19 @@ class Journey:
             for c in reversed([c for c in notes if is_pickup(c)]):
                 if (m := RUN_NOTE.search(c['text'])) and m.group(1) in mine:
                     out.append({'id': t['id'], 'title': t['title'], 'project': t['project'], 'kind': kind_of(t),
-                                'worker': worker_no(m.group(2)), 'since': c['at']})
+                                'since': c['at']})
                     break
         return sorted(out, key=lambda r: r['since'])
 
-    def queued(self) -> int:
-        """Tasks handed to the agent that a worker may take now: not the ones held for a later day or minute."""
+    def queued(self) -> tuple[int | None, int | None]:
+        """Tasks handed to the agent: those a run may take now (not the ones for a later day or minute), and those held on
+        purpose until the open PRs are finished (`limits.held_tasks`). Both None: GitHub is unread,
+        so nobody knows which are which."""
         waits = {'parked', 'needs-spec'}
-        bodies = [str(t['body'] or '') for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
-                  if 'claude' in t['tags'] and not waits & set(t['tags'])]
-        return len(bodies) - safety.for_later(bodies)
+        rows = [t for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
+                if 'claude' in t['tags'] and not waits & set(t['tags']) and not safety.for_later([str(t['body'] or '')])]
+        held = limits.held_tasks(rows, self.loose.own_pr() if self.loose else None)
+        return (None, None) if held is None else (len(rows) - len(held), len(held))
 
     def days(self, now: float) -> list[Obj]:
         """Agent tasks finished on each of the last 30 local days, today last."""
@@ -369,18 +374,6 @@ class Journey:
 def short_id(session: object) -> str:
     """`Claude Code:ed1a4298-…` or `Claude Code ed1a4298` -> `ed1a4298`."""
     return re.split(r'[: ]', str(session))[-1][:8]
-
-
-def worker_no(name: str | None) -> int:
-    """`task-agent-4` -> 4, the first worker (`task-agent`) -> 1."""
-    m = re.search(r'-(\d+)$', name or '')
-    return int(m.group(1)) if m else 1
-
-
-def worker_count(folder: str) -> int:
-    """How many workers share the queue: n of `TASK_AGENT_SHARD=i/n` in the units systemd runs; 0 when unknown."""
-    shards = [e['TASK_AGENT_SHARD'] for e in unit_env(folder).values() if '/' in e.get('TASK_AGENT_SHARD', '')]
-    return max((int(x.split('/')[1]) for x in shards), default=0)
 
 
 def is_pickup(c: Obj) -> bool:
@@ -472,7 +465,9 @@ def agent_step(text: str, at: float) -> Obj | None:
     if GATE_NO.match(text):
         return step(CODE, 'gate_no', at, 'Gate says no', 'The gate leaves the click to you', gate_reason(text))
     if STOPPED.match(text):
-        return step(CODE, 'stopped', at, 'Run stops', 'The run stopped and gave the task back',
+        retried = 'tries again by itself' in text or 'one more try' in text
+        return step(CODE, 'stopped', at, 'Run stops',
+                    'The run stopped and starts again by itself' if retried else 'The run stopped and gave the task back',
                     'The reason is on the task.', note=text[:400])
     if text.startswith('⏸️ The plan'):
         return step(CODE, 'stopped', at, 'Pauses', 'The usage limit is reached',
@@ -504,11 +499,11 @@ def tidy(steps: list[Obj]) -> list[Obj]:
     return out
 
 
-def meters(work: Obj, tries: int, allowed: Obj, now: float) -> list[Obj]:
-    """What one run used of what it may use: which run, how long, how much. A limit that could not be read shows none;
+def meters(work: Obj, allowed: Obj, now: float) -> list[Obj]:
+    """What one run used of what it may use: how long, how much. A limit that could not be read shows none;
     time a run stood still does not count for the limit, so more than all of it is not shown."""
     took = round(((work['until'] or now) - work['at']) / 60)
-    used = (('Run', tries, allowed.get('tries'), ''), ('Time', took, allowed.get('minutes'), 'min'),
+    used = (('Time', took, allowed.get('minutes'), 'min'),
             ('Usage', round(float(work.get('usd') or 0), 2), allowed.get('usd'), '$'))
     return [{'label': label, 'used': n, 'of': of, 'unit': unit} for label, n, of, unit in used if of and 0 < n <= of]
 

@@ -9,8 +9,11 @@ so a deployment lists only what differs and a fresh clone runs on the example al
 import datetime
 import json
 import os
+import re
 import time
 import zoneinfo
+from collections.abc import Callable
+from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(ROOT, 'config.example.json')
@@ -57,6 +60,46 @@ def local(at: float | None = None) -> datetime.datetime:
 def p(key):
     """A path from the `paths` section, with ~ expanded."""
     return os.path.expanduser(CONFIG['paths'][key])
+
+
+def merge_lists() -> tuple[list[str], list[str]]:
+    """(his own repos, client repos) from settings `agent.merge_default`, lowercase names without the owner. Both empty
+    when either list is missing or is no list of names: then nobody knows whose a repo is."""
+    lists = (CONFIG.get('agent') or {}).get('merge_default')
+    out: list[list[str]] = []
+    for key in ('own', 'clients'):
+        names = lists.get(key) if isinstance(lists, dict) else None
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            return [], []
+        out.append([str(n).rsplit('/', 1)[-1].lower() for n in names])
+    return out[0], out[1]
+
+
+def whose_repo(name: str) -> str:
+    """'own', 'client' or 'unsure': may the merge gate's built-in rule cover this repo? The client list wins, and a repo
+    in neither list is unsure: not covered."""
+    own, clients = merge_lists()
+    name = name.rsplit('/', 1)[-1].lower()
+    return 'client' if name in clients else 'own' if name in own else 'unsure'
+
+
+# A CI job whose name says it runs tests, and a code file that is a test itself, not a fixture or a document: `x.test.ts`,
+# `test_x.py`, `x_test.go`, `XTests.swift`.
+TEST_JOB = re.compile(r'(?<![a-z])(e2e|smoke|pytest|vitest|tests?)(?![a-z])|'
+                      r'(^|/ ?)(unit|check)( ?\(.*\))?$', re.I)
+NOT_TESTS = re.compile(r'deploy|preview|release|publish|lint|format|scan|audit|secret|leak|title', re.I)
+TEST_FILE = re.compile(r'((^|/)__tests__/[^/]+\.[cm]?[jt]sx?|(^|/)test_[^/]+\.py|_test\.(py|go|dart)|'
+                       r'\.(test|spec)\.([cm]?[jt]sx?|vue|svelte|dart|php|lua|luau)|Tests?\.(swift|java|kt|cs))$')
+
+
+def runs_tests(jobs: list[str], tree: Callable[[], Any]) -> bool:
+    """Does one of these CI jobs run the repo's tests: it is named for them (or is the repo standard's one `check`), and
+    the same commit has test files (`tree`: GitHub's file tree, read only when a name fits)? A name alone proves
+    nothing, and one that also says deploy, lint or scan does not count ("deploy to test"). One answer for the merge
+    gate's built-in rule (client/task-agent) and for the open PRs with no way to merge (hub/loose.py)."""
+    if not any(TEST_JOB.search(job.strip()) and not NOT_TESTS.search(job) for job in jobs):
+        return False
+    return any(f.get('type') == 'blob' and TEST_FILE.search(str(f.get('path'))) for f in (tree() or {}).get('tree') or [])
 
 
 def corpus_db():

@@ -41,6 +41,7 @@
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, settled, VIEWS } from './browser.mjs';
+import { signedIn } from './signed_in.mjs';
 
 const [, , HUB = 'http://127.0.0.1:4829', ...flags] = process.argv;
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
@@ -680,14 +681,15 @@ const uxFound = new Set();
 const uxOn = (path) => UXMAP.filter((p) => p.page === 'shell' || '/' + p.page === path);
 const own = ownLines();
 if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: update LIVE in this script');
+const door = await signedIn(HUB);  // pages show what he sees, not "not allowed"
 const browser = await launch();
 const problems = [];
+const took = [];  // [seconds, page and size]: the slowest are named, so a page that eats the night's time limit is seen before it does
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a browser context of its own
   for (const mode of MODES) {
-    // the test hub's token stands in for the owner's tailnet login: pages show what he sees, not "not allowed"
-    const auth = process.env.TASKS_TOKEN ? { extraHTTPHeaders: { Authorization: `Bearer ${process.env.TASKS_TOKEN}` } } : {};
-    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT }, auth);
+    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT });
+    await ctx.addCookies([door.cookie]);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -700,9 +702,10 @@ await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a b
     for (const path of ONLY) {
       bodies.length = 0;  // a body that never ends holds up its own page once, not every page after it
       const label = `${path} (${STATE ? STATE + ' data, ' : ''}${view.name}, ${mode.theme}, ${mode.lang})`;
+      const since = Date.now();
       let m;
       for (let tries = 1; !m; tries++) {  // the page may reload itself mid-measure (an app update after a deploy)
-        try { await open(page, HUB + path); m = await page.evaluate(measure, [COUNT, LIVE]); } catch (e) {
+        try { await open(page, door.url + path); m = await page.evaluate(measure, [COUNT, LIVE]); } catch (e) {
           if (tries === 3) throw e;
           await page.waitForTimeout(4000);
         }
@@ -743,11 +746,12 @@ await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a b
           try { bad = await page.evaluate(penCopy, 500); } catch (e) {
             if (tries === 3) throw e;
             await page.waitForTimeout(4000);
-            await open(page, HUB + path);
+            await open(page, door.url + path);
           }
         }
         for (const b of bad) problems.push(`${label}: the feedback picture, scrolled 500px: ${b}`);
       }
+      took.push([Math.round((Date.now() - since) / 1000), `${path} ${view.name}`]);
     }
     for (const e of errors) problems.push(`(${view.name}, ${mode.theme}, ${mode.lang}): page error: ${e}`);
     // the shared header: the same boxes on every page
@@ -765,11 +769,13 @@ await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a b
   }
 }));
 await browser.close();
+door.close();
 if (STATE !== 'empty') {  // the full data draws every part a page has; the empty hub may rightly lack lists and cards
   for (const p of UXMAP.filter((x) => !x.when && !uxFound.has(x.id) && (x.page === 'shell' || ONLY.includes('/' + x.page)))) {
     problems.push(`web/ux-map.json: "${p.id}" (${p.label}) matches nothing on its page: its selector ${p.selector} is stale; fix it or say "when" it shows`);
   }
 }
+console.log(`slowest: ${took.sort((a, b) => b[0] - a[0]).slice(0, 5).map(([s, what]) => `${what} ${s} s`).join(', ')}`);
 if (problems.length) {
   console.log([...new Set(problems)].join('\n'));
   console.log(`\n${problems.length} layout problem(s). Fix the page; the header's own look lives in web/hub.css.`);

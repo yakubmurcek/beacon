@@ -216,23 +216,20 @@ function knobs(live) {
   const c = live.caps;
   const k = (label, value, note, tone) => h('div', { class: `map-knob glass ${tone || ''}` },
     h('span', { class: 'map-knob-l' }, label), h('b', {}, value), h('small', {}, note));
-  const pips = h('div', { class: 'map-pips', 'aria-hidden': 'true' },
-    ...Array.from({ length: live.workers.count }, (_, i) => h('i', { class: i < live.workers.bad ? 'bad' : live.tasks.queue ? 'busy' : '' })));
-  const w = k('Workers', `${live.workers.count}`, live.tasks.queue ? `${live.workers.ok} running fine` : 'all asleep: the queue is empty', live.workers.bad ? 'bad' : '');
-  w.insertBefore(pips, w.querySelector('small'));
+  const gb = (mb) => mb ? `${(mb / 1024).toFixed(1)} GB` : '?';
   return h('section', { class: 'map-sec' },
     h('h3', {}, '🎛️ Knobs, as they really run'),
+    live.prs.path_unread ? h('p', { class: 'map-note' }, `${num(live.prs.path_unread)} of the open PRs are not read yet: whether anything can merge them shows in a while.`) : null,
     h('div', { class: 'map-knobs' },
-      w,
-      k('Runs a day', c.runs_a_day ? `${c.runs_a_day}` : 'No cap', c.runs_a_day ? `set in ${c.runs_from === 'units' ? 'the worker units' : 'the code'}`
-        : `the code says ${c.runs_code_default}, the worker units lift it${c.week_pct ? `; only your week quota (up to ${c.week_pct} %) stops them` : ''}`, c.runs_a_day ? '' : 'warn'),
-      k('Worker model', live.model.pinned || 'Not pinned', live.model.pinned ? 'set in the code' : 'runs on Claude Code\'s default for the box', live.model.pinned ? '' : 'warn'),
-      k('Router model', cap(live.router.model || '?'), `${live.router.per_run || '?'} tasks a run, every ${live.router.every}`),
+      k('Runs at once', live.workers.bad ? 'Failing' : 'By memory', live.workers.bad ? 'its last start went wrong, see Jobs'
+        : `one starts while it fits: ${gb(live.memory.run_mb)} each until its product is known, ${gb(live.memory.kept_mb)} stays free`, live.workers.bad ? 'bad' : ''),
+      k('Runs a day', c.runs_a_day ? `${c.runs_a_day}` : 'No cap', c.runs_a_day ? `set in ${c.runs_from === 'units' ? 'its unit' : 'the code'}`
+        : `the code says ${c.runs_code_default}, its unit lifts it${c.week_pct ? `; only your week quota (up to ${c.week_pct} %) stops them` : ''}`, c.runs_a_day ? '' : 'warn'),
+      k('Model', live.model.pinned || 'Not pinned', live.model.pinned ? 'set in the code' : 'runs on Claude Code\'s default for the box', live.model.pinned ? '' : 'warn'),
       k('Gives up after', c.timeout_min ? `${c.timeout_min} min` : '?', 'then the task goes back with a note'),
       k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} in repos where nothing can merge them` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
-    h('p', { class: 'map-note' }, 'Read live from the agent\'s code and its worker units. Changing a knob spends your weekly limit, so it comes as a decision card, not a slider.'));
+    h('p', { class: 'map-note' }, 'Read live from the agent\'s code and its unit. Changing a knob spends your weekly limit, so it comes as a decision card, not a slider.'));
 }
-const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 function watched(f) {
   const rows = [];
@@ -327,9 +324,8 @@ function feedsSec(feeds, where) {
 // ------------------------------------------------------------------ the flow
 
 const LIVE = {
-  router: (n, L) => ({ label: n.label, sub: `${cap(L.router.model || '?')} · every ${L.router.every}`, badge: null, kind: 'violet' }),
   queue: (n, L) => ({ label: n.label, sub: L.tasks.queue ? 'most urgent first' : 'empty right now', badge: L.tasks.queue, kind: L.tasks.queue ? '' : 'idle' }),
-  workers: (_n, L) => ({ label: `${L.workers.count} workers`, sub: L.workers.machines.length ? `on ${L.workers.machines.join(', ')}` : 'no machine reports them', badge: L.workers.count, kind: L.workers.bad ? 'bad' : '' }),
+  workers: (n, L) => ({ label: n.label, sub: L.workers.machines.length ? `on ${L.workers.machines.join(', ')}, as memory allows` : 'no machine reports it', badge: null, kind: L.workers.bad ? 'bad' : '' }),
   gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
   stuck: (n, L) => ({ label: n.label, sub: `untouched ${L.tasks.stuck_hours} h or more`, badge: L.tasks.stuck, kind: L.tasks.stuck ? 'bad' : 'idle' }),
 };
@@ -340,8 +336,8 @@ function nodeText(f, n) {
 
 // node positions, in % of the space: wide screens flow left to right, phones top to bottom
 const POS = {
-  filed: [[7, 50], [50, 6]], router: [[22, 50], [50, 18]], agent: [[40, 18], [18, 32]], yours: [[40, 50], [50, 32]],
-  ask: [[40, 84], [79, 32]], queue: [[57, 18], [24, 48]], workers: [[73, 40], [50, 63]], gate: [[91, 18], [24, 86]], stuck: [[89, 76], [76, 86]],
+  filed: [[8, 40], [50, 6]], agent: [[27, 18], [24, 24]], yours: [[27, 64], [76, 24]],
+  ask: [[52, 82], [50, 88]], queue: [[49, 18], [24, 42]], workers: [[70, 40], [50, 60]], gate: [[91, 18], [17, 82]], stuck: [[89, 76], [83, 82]],
 };
 
 // an edge's look from its declared kind and the live counts: [kind, the words on it]

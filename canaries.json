@@ -275,8 +275,8 @@
    "expect": "a picture leaves most of its height empty",
    "file": "web/rank.js",
    "replace": [
-    "<text x=\"${x(i)}\" y=\"${H - 6}\"",
-    "<text x=\"${x(i)}\" y=\"${T + 30}\""
+    "id=\"rank-chart\" viewBox=\"0 0 ${W} ${H}\"",
+    "id=\"rank-chart\" viewBox=\"0 0 ${W} ${H + 300}\""
    ],
    "pages": "/rank"
   },
@@ -300,7 +300,7 @@
    "file": "web/feedback.js",
    "replace": [
     "if (l === 'sticky') { put(c, { position: 'relative', top: t + 'px' }); return; }",
-    "if (l === 'sticky') { Object.assign(c.style, { position: 'relative', top: t + 'px' }); return; }"
+    "if (l === 'sticky') { put(c, { position: 'relative' }); return; }"
    ],
    "pages": "/tasks"
   },

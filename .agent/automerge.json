@@ -19,6 +19,7 @@
   "rollback": "Rollback: git revert this squash commit on main, then pull on the hub server (web/ shows on reload, hub/ needs a restart of its service). Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
   "deny_paths": [
     "^\\.agent/",
+    "^docs/automerge\\.",
     "^\\.github/",
     "^\\.claude/",
     "^\\.githooks/",

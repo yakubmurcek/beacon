@@ -177,6 +177,14 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn('still shows that dialog', text)
         claim.assert_called_once_with(other)  # one copy for the whole dialog
 
+    def test_the_dialogs_other_answers_bring_their_drafts_too(self):
+        q = {'id': 1, 'question': 'Ship 1?', 'answer': 'Yes'}
+        mail = {'id': 2, 'question': 'Send it?', 'answer': 'Send', 'draft': 'See you Monday.', 'draft_final': 'See you Tuesday.'}
+        text = self.d.answer_prompt(q, [mail, dict(mail, id=3, draft='Hi Bob.', draft_final=None)])
+        self.assertIn('\nSee you Tuesday.\n', text)
+        self.assertNotIn('Monday', text)
+        self.assertIn('send nothing', text[text.index('?3'):])
+
     def test_an_ordinary_resume_reads_as_before(self):
         self.assertNotIn('dialog', self.d.answer_prompt({'id': 1, 'question': 'Q?', 'answer': 'A'}))
 
@@ -226,6 +234,11 @@ class TapAfterWebTest(unittest.TestCase):
             self.cli.hook_ask_answered(ev)
         text = out.getvalue()
         return json.loads(text)['hookSpecificOutput'] if text else None
+
+    def test_a_tap_after_the_web_answer_still_brings_the_text_he_left(self):
+        self.card.update(draft='See you Monday.', draft_final='See you Tuesday.')
+        for tapped in ('Yes', 'No'):
+            self.assertIn('\nSee you Tuesday.\n', self.tap(tapped)['additionalContext'])
 
     def test_a_copy_already_carries_it_on_so_the_chat_must_not(self):
         self.card.update(applied_at=time.time(), taken_by='answer-dispatcher')

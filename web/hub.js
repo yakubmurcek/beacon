@@ -66,7 +66,7 @@
   if (!link || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const FRAMES = 24, STEP = 100;  // one 2.4 s loop
   fetch(link.href).then((r) => (r.ok ? r.text() : null)).then((svg) => {
-    if (!svg || !svg.includes('id="win"')) return;
+    if (!svg?.includes('id="win"')) return;
     const still = svg.replace(/<animate\b[^>]*>/g, '');  // favicon.svg's <animate/> tags are all self-closing
     const frames = [];
     for (let i = 0; i < FRAMES; i++) {
