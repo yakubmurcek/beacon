@@ -129,10 +129,13 @@ def listed(node: Obj) -> tuple[list[Obj], str]:
         raw: object = json.loads(text)
     except ValueError:
         return [], f'{FILE} in {repo} is not valid JSON, so its demos are missing here.'
-    rows = dicts(cast('Obj', raw).get('demos')) if isinstance(raw, dict) else []
+    held = cast('Obj', raw).get('demos') if isinstance(raw, dict) else None
+    if not isinstance(held, list):
+        return [], f'{FILE} in {repo} has no "demos" list, so its demos are missing here.'
+    rows = dicts(cast('object', held))
     good = {d['id']: d for d in (normal(repo, commit, r) for r in rows) if d}
-    lost = len(rows) - len(good)
-    wrong = f'{lost} in {FILE} of {repo} left out: each needs its own id and a name.' if lost or not rows else ''
+    lost = len(cast('list[object]', held)) - len(good)
+    wrong = f'{lost} in {FILE} of {repo} left out: each needs its own id and a name.' if lost else ''
     return list(good.values()), wrong
 
 
@@ -192,11 +195,15 @@ class Demos:
         return self.shots[at]
 
     def items(self) -> Obj:
-        """The Labs source: one row per demo."""
-        def row(d: Obj) -> Obj:
-            link = 'no public link yet' if not d['url'] else 'opens' if d['opens'] else 'its public link did not open'
-            said = 'a sample' if d['sample'] else 'shown to the owner' if d['shown'] else 'not shown yet'
-            return {'title': d['name'], 'tone': 'good' if d['opens'] else 'warn', 'href': d['url'] or '/demos',
-                    'sub': ' · '.join(x for x in (d['trade'], d['town'], said, link) if x)}
-        rows = [row(d) for d in self.view()['demos']]
-        return {'kind': 'items', 'count': len(rows), 'items': rows}
+        """The Labs source: counts only, because the names say whom he is about to approach (the page needs his login)."""
+        demos = self.view()['demos']
+
+        def row(title: str, rows: list[Obj], said: str) -> Obj:
+            links = sum(1 for d in rows if d['opens'])
+            return {'title': title, 'tone': 'good' if links == len(rows) else 'warn', 'href': '/demos',
+                    'sub': f'{len(rows)} in all · {said}{links} of {len(rows)} public links open'}
+        firms, samples = [d for d in demos if not d['sample']], [d for d in demos if d['sample']]
+        seen = sum(1 for d in firms if d['shown'])
+        rows = [row('Made for a firm', firms, f'{seen} of {len(firms)} shown to the owner · ')] if firms else []
+        rows += [row('Samples by trade', samples, '')] if samples else []
+        return {'kind': 'items', 'count': len(demos), 'items': rows}

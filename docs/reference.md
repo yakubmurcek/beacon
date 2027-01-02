@@ -1719,7 +1719,7 @@ meeting, client or rejected = seen); a firm listed there under another name need
 
 A demo without a `url` says it has no public link, and one whose link stopped answering says so too. A `demos.json` that
 can't be read is named on the page. When GitHub does not answer, the last list stays with its age. Reads need the owner's login or the tasks
-token. Labs source `website_demos`.
+token. Labs source `website_demos` carries counts only.
 
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 

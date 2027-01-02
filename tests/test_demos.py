@@ -36,12 +36,13 @@ class TheList(unittest.TestCase):
         self.assertEqual((got['problems'], got['failed']), ([], False))
 
     def test_a_broken_file_or_entry_is_named_and_hides_only_itself(self):
-        got = hub(node('a', text='{'), node('b', SHOP, {'name': 'No id'}, SHOP), node('c', text='[]')).view()
+        got = hub(node('a', text='{'), node('b', SHOP, {'name': 'No id'}, SHOP), node('c', text='[]'),
+                  node('d')).view()  # an empty list is a repo without demos yet, nothing wrong
         self.assertEqual([d['id'] for d in got['demos']], ['me/b/shop'])
         self.assertEqual([p.split(',')[0] for p in got['problems']],
                          ['demos.json in me/a is not valid JSON',
                           '2 in demos.json of me/b left out: each needs its own id and a name.',
-                          '0 in demos.json of me/c left out: each needs its own id and a name.'])
+                          'demos.json in me/c has no "demos" list'])
 
     def test_shown_is_the_files_day_else_what_outreach_knows(self):
         for row, status, want in ((SHOP, 'drafted', (False, '')), (SHOP, 'meeting', (True, '')),
@@ -67,11 +68,15 @@ class TheList(unittest.TestCase):
                 got = d.view()
             self.assertEqual((len(got['demos']), got['failed']), (1, True))
 
-    def test_labs_says_which_ones_he_can_show(self):
-        got = hub(node('a', SHOP, {**SHOP, 'id': 'x', 'name': 'Zoo', 'url': ''})).items()
-        self.assertEqual([(i['tone'], i['sub']) for i in got['items']],
-                         [('good', 'barber · Brno · not shown yet · opens'),
-                          ('warn', 'barber · Brno · not shown yet · no public link yet')])
+    def test_labs_gets_counts_and_never_a_firms_name_town_or_link(self):
+        got = hub(node('a', SHOP, {**SHOP, 'id': 'x', 'name': 'Zoo', 'url': '', 'shown': '2026-12-16'},
+                       {**SHOP, 'id': 'y', 'sample': True})).items()
+        self.assertEqual([(i['title'], i['tone'], i['sub']) for i in got['items']],
+                         [('Made for a firm', 'warn', '2 in all · 1 of 2 shown to the owner · 1 of 2 public links open'),
+                          ('Samples by trade', 'good', '1 in all · 1 of 1 public links open')])
+        self.assertEqual(got['count'], 3)
+        for private in ('Example Shop', 'Zoo', 'Brno', 'shop.example.com', 'me/a'):
+            self.assertNotIn(private, json.dumps(got))
 
 
 class GitHub(unittest.TestCase):
