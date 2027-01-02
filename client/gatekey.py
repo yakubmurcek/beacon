@@ -69,8 +69,9 @@ def call(method: str, path: str, login: str, body: Any = None) -> Any:
     place = path.split('/access_tokens')[0]
     link = http.client.HTTPSConnection(API, timeout=30)
     try:
+        who = {'Authorization': f'Bearer {login}'} if login else {}  # none: the app is only being made
         link.request(method, path, None if body is None else json.dumps(body), {
-            'Authorization': f'Bearer {login}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'merge-gate',
+            **who, 'Accept': 'application/vnd.github+json', 'User-Agent': 'merge-gate',
             'X-GitHub-Api-Version': '2022-11-28'})
         r = link.getresponse()
         text = r.read()

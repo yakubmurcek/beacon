@@ -1745,8 +1745,8 @@ The engineering-standards skill's "Repo workflow standard" as one command, so a 
   its number and key file, `client/gatekey.py`) that may only write checks, and the ruleset requires its check, "merge
   gate", from that app alone. Without the key nothing can report it: a PR shows it as expected and GitHub refuses the merge
   by button, `gh` or API. The gate opens one commit after its checks and review, merges it, and shuts it again when the
-  merge did not land; a push makes a new commit, which is locked. Setting it up: the app installed on the repo, its key on the gate's machine
-  only (never the shared vault), `client/gatekey.py test OWNER/REPO`, then `lock`, which refuses before that test.
+  merge did not land; a push makes a new commit, which is locked. Setting it up: on the gate's machine `client/gatekey_setup.py` serves a page where
+  the owner makes and installs the app in two taps, and the key lands on that machine only (never the shared vault), then `client/gatekey.py test OWNER/REPO`, then `lock`, which refuses before that test.
   What it does not stop: a login with admin rights on the repo can take the rule off, and root on the gate's machine can read
   the key. Both are deliberate acts, not a slip; the gate alarms when a lock it saw is gone. **If the gate breaks**, the owner opens
   the repo's Settings > Rules in the browser, sets the ruleset to Disabled, merges, and sets it back to Active. PRs the gate
