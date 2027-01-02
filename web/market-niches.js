@@ -73,7 +73,7 @@ export function board(niches, list, currency, on) {
 }
 
 /** One niche, opened: what a client pays them, how their sites do, what not to say, and a wall of the sites. */
-export function nicheView(n, list, currency, { onClose, onFirm }) {
+export function nicheView(n, list, currency, { onClose, onFirm, tool = null }) {
   const unread = Math.max(0, (n.listed || 0) - sum(sites(n), (p) => p.n)), wall = shown(list).slice(0, 18), first = list.filter((f) => f.segment === 'first').length;
   return h('div', { class: 'mk-one', id: 'niche' },
     h('header', null, h('button', { type: 'button', class: 'mk-back', 'data-k': 'niche:close', onclick: onClose }, ic('back'), 'All niches'), h('h3', null, n.label), first ? leads(first) : h('b', { class: 'mk-leads look' }, plural(list.length, 'firm'))),
@@ -82,6 +82,7 @@ export function nicheView(n, list, currency, { onClose, onFirm }) {
         h('span', null, cap(n.value_note), MARGIN[n.margin] ? h('em', { class: n.margin }, MARGIN[n.margin]) : null), n.value_url ? outLink(n.value_url, 'out', 'Source') : null) : null,
       h('div', null, h('span', { class: 'mk-k' }, 'Their websites'), split([...sites(n), { name: 'Not checked', n: unread, cls: 'rest' }].filter((p) => p.n > 0), n.label))),
     n.why_now ? h('p', { class: 'mk-now' }, ic('calendar'), h('span', null, h('b', null, 'Why now: '), n.why_now), n.why_now_url ? outLink(n.why_now_url, 'out', 'Source') : null) : null,
+    tool,
     troubles(n.problems),
     n.limit ? h('p', { class: 'mk-limit' }, ic('alert'), h('span', null, cap(n.limit))) : null,
     wall.length ? h('div', { class: 'mk-wall' }, wall.map((f) => h('figure', null, site(f, onFirm), h('figcaption', null, f.name)))) : h('p', { class: 'mk-small' }, 'No pictures of these sites yet. The firms are in the list.'));

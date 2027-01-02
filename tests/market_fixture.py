@@ -335,6 +335,41 @@ PLACES = {
 }
 
 
+# What more than a website to sell (hub/sitetools.py), for invented trades; some of it is broken on purpose.
+TOOLS_TO_SELL = {
+    'made': '2030-01-01', 'verdict': [{'icon': 'calculator', 'says': 'Start with roofers.'}, {'icon': 'cube'}],
+    'kinds': {
+        'calculator': {'label': 'Price calculator', 'what': 'A rough price at once.', 'price': 'From 100',
+                       'price_url': 'https://example.com/price', 'proof': 'weak', 'proof_says': 'only stories.',
+                       'proof_url': 'javascript:x', 'trap': 'Say it is rough.'},
+        'configurator': {'label': 'Configurator', 'what': 'Build it and see it.', 'proof': 'none'},
+        'viewer3d': {'what': 'a kind without a name'},
+    },
+    'trades': {
+        'jewel': {'tool': 'configurator', 'second': 'viewer3d', 'fit': 'strong', 'rank': 2, 'needs': ['rings'],
+                  'why': 'Nobody can picture the ring.'},
+        'roof': {'tool': 'calculator', 'second': 'configurator', 'fit': 'strong', 'rank': 1, 'why': 'Quotes eat the evenings.',
+                 'ask': 'How many quotes a month?', 'show': 'Their own three prices.',
+                 'examples': [{'firm': 'Made-up Roofs', 'url': 'https://example.com/calc', 'does': 'Area in, price out.'},
+                              {'firm': 'No link', 'url': 'javascript:x'}]},
+        'cafe': {'tool': 'calculator', 'fit': 'weak', 'rank': 3, 'why': 'not worth it'},
+        'dental': {'tool': 'viewer3d', 'fit': 'strong', 'rank': 4, 'why': 'its kind is unknown'},
+    },
+    'products': [{'group': 'Cakes', 'kind': 'configurator', 'why': 'Tiers and flavour.', 'taken': 'none found'},
+                 {'group': 'No kind'}],
+    'avoid': [{'what': 'Fences', 'why': 'free ones exist.'}], 'ours': {'says': 'a 3D page.', 'url': 'https://example.com/ours'},
+    'limits': ['A hidden tool is missed.'],
+}
+
+
+def sites(doc):
+    """What was seen on each site: some have a calculator, some link to one elsewhere, some hide prices."""
+    tool = {'kind': 'calculator', 'says': 'Count your price', 'url': 'https://example.com/calc'}
+    return {f['host']: {'pages': 4, 'has': [tool] if i % 5 == 0 else [{**tool, 'away': True}] if i % 4 == 0 else [],
+                        'asks': 'Write to us for a price' if i % 3 == 0 else '', 'does': ['rings'] if i % 2 else []}
+            for i, f in enumerate(doc['firms']) if f['host']}
+
+
 def write(brain, doc, base=None, slug='exampleton'):
     """Puts the market where the hub looks for it in a brain checkout; returns that folder."""
     folder = os.path.join(brain, 'knowledge', 'reference', 'outreach', 'market')
@@ -345,6 +380,10 @@ def write(brain, doc, base=None, slug='exampleton'):
         json.dump({n['id']: PROBLEMS for n in doc['niches']}, f)
     with open(os.path.join(folder, '_places.json'), 'w', encoding='utf-8') as f:
         json.dump(PLACES, f)
+    with open(os.path.join(folder, '_tools.json'), 'w', encoding='utf-8') as f:
+        json.dump(TOOLS_TO_SELL, f)
+    with open(os.path.join(folder, f'{slug}.tools.json'), 'w', encoding='utf-8') as f:
+        json.dump(sites(doc), f)
     if isinstance(base, dict):
         with open(os.path.join(folder, f'{slug}.base.json'), 'w', encoding='utf-8') as f:
             json.dump(base, f)

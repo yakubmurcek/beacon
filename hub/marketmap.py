@@ -6,6 +6,8 @@ The numbers are made outside this repo (a site scorer) and lie in the owner's br
   <brain>/knowledge/reference/outreach/market/<city>.json        firms, niches, funnel, sources (the page's whole content)
   <brain>/knowledge/reference/outreach/market/<city>.base.json   the map under the pins: GeoJSON with district borders,
                                                                  the river, main roads and a `credit`
+  <brain>/knowledge/reference/outreach/market/_tools.json        what more than a website each trade could buy, and
+                                                                 <city>.tools.json: who has it already (hub/sitetools.py)
   <brain>/knowledge/reference/outreach/market/shots/             a picture of some firms' sites
 Every city with a file is in the switch; none is named here. &city=<the file's name> picks one, and without it the city
 with the most firms is shown. Files are read again when they change.
@@ -33,6 +35,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import places
+import sitetools
 from callrules import number_key
 
 log = logging.getLogger('beacon.marketmap')
@@ -51,9 +54,11 @@ WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'nich
 LOST = {'betting': 'betting ads', 'parked': 'an empty page, or the address for sale'}   # else: another site
 UNSAFE = {'lost': 'Old address, not theirs any more', 'hacked': 'Site somebody broke into'}
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
-        'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link')
+        'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link',
+        'offer', 'asks')
 VIEWS = ('desk', 'phone')
 PLACES = '_places.json'      # where to sell next: countries and cities, not one city's firms
+TOOLS = '_tools.json'         # a calculator, a configurator, 3D: which trade could buy which, the same in every city
 PROBLEMS = '_problems.json'  # what troubles the owners, per niche: the same in every city
 LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
 WEB_BEGAN = 1995
@@ -115,9 +120,9 @@ def room(firm: Obj) -> int | None:
     return round(100 * (1 - share)) if isinstance(share, (int, float)) and 0 <= share <= HALF_EMPTY else None
 
 
-def short(firm: Obj, screens: bool = False, made: object = '') -> list[Any]:
+def short(firm: Obj, screens: bool = False, made: object = '', tool: Obj | None = None) -> list[Any]:
     """A firm as one row under COLS, its empty end left off: nine thousand of them travel on every open."""
-    values = {**firm, **said(firm), 'screens': 1 if screens else None, 'age': age(firm, made),
+    values = {**firm, **said(firm), **(tool or {}), 'screens': 1 if screens else None, 'age': age(firm, made),
               'segment': firm.get('segment') or 'unknown', 'ads': 1 if runs_ads(firm) else None}
     row = [values.get(c) for c in COLS]
     while row and row[-1] in (None, '', []):
@@ -219,9 +224,11 @@ class MarketMap:
             return {'city': None}
         agents = self.agents()
         on = {i: a['status'] for i, f in d['firms'].items() if (a := agents.get(self.mark(f, d['city'])))} if agents else {}
+        firms, tools, sites = list(d['firms'].values()), self.tools(), self.sites(slug)
         return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug, 'problems': self.problems(),
+                'tools': {**tools, 'counts': sitetools.tally(firms, sites, tools['trades'])} if tools.get('trades') else None,
                 'cities': [{'slug': s, 'city': c['city'], 'firms': len(c['firms'])} for s, c in self.cities()],
-                'firms': [short(f, self.screens(f), d['made']) for f in d['firms'].values()],
+                'firms': [short(f, self.screens(f), d['made'], self.tool(f, tools, sites)) for f in firms],
                 'agents': on, 'refused': self.refused(d),
                 'base': os.path.isfile(os.path.join(self.folder, f'{slug}.base.json'))}
 
@@ -250,6 +257,24 @@ class MarketMap:
     def places(self) -> Obj:
         return self.read(PLACES, places.clean) or {'countries': [], 'cities': []}
 
+    def tools(self) -> Obj:
+        """The research on tools; a trade whose picture of a working one is there says so."""
+        t = self.read(TOOLS, sitetools.clean) or {}
+        trades = {k: {**x, 'shot': bool(x['examples'] and self.picture(f'tool-{k}.jpg'))}
+                  for k, x in obj(t.get('trades')).items()}
+        return {**t, 'trades': trades} if t else {}
+
+    def sites(self, slug: str) -> Obj:
+        """What was seen on each site of a city to play with: {host: {pages, has, asks}}."""
+        return self.read(f'{slug}.tools.json', sitetools.seen) or {}
+
+    @staticmethod
+    def tool(firm: Obj, tools: Obj, sites: Obj) -> Obj:
+        """{offer, asks}: the kind of tool to offer this firm, and whether its site sends people to write in for a price."""
+        site = obj(sites.get(str(firm.get('host'))))
+        offer = sitetools.offer(firm, site, obj(obj(tools.get('trades')).get(str(firm.get('niche')))))
+        return {'offer': offer or None, 'asks': 1 if offer and site['asks'] else None}
+
     def problems(self) -> Obj:
         return self.read(PROBLEMS, troubles) or {}
 
@@ -265,7 +290,10 @@ class MarketMap:
         firm, d = self.find(firm_id, city)
         agent = self.agents().get(self.mark(firm, d['city']))
         known = {k: v for k, v in firm.items() if k not in ('phone', 'phone_from')}
-        return {**known, **self.call(firm, d['city']), 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
+        sites = self.sites(self.city(city)[0])
+        tool = {**obj(sites.get(str(firm.get('host')))), **self.tool(firm, self.tools(), sites)}
+        return {**known, 'tool': tool, **self.call(firm, d['city']), 'shot': bool(self.shot_path(firm)),
+                'ads': runs_ads(firm), 'agent': agent,
                 'screens': self.screens(firm), 'age': age(firm, d['made']), 'room': room(firm),
                 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
@@ -298,8 +326,16 @@ class MarketMap:
 
     def shot(self, firm_id: str, view: str = '', city: str = '') -> tuple[str, bytes]:
         """(content type, the picture) of one firm's site; LookupError when there is none."""
+        if view == 'tool':   # a working tool of the trade `firm_id`
+            self.city(city)
+            known = firm_id in obj(self.tools().get('trades'))
+            return self.image(self.picture(f'tool-{firm_id}.jpg') if known else '')
         firm = self.find(firm_id, city)[0]
         path = self.stale_path(firm) if view == 'stale' else self.screen_path(firm, view) if view else self.shot_path(firm)
+        return self.image(path)
+
+    @staticmethod
+    def image(path: str) -> tuple[str, bytes]:
         if not path:
             raise LookupError('no picture')
         with open(path, 'rb') as f:
@@ -330,10 +366,27 @@ class MarketMap:
         niches: list[Obj] = d['niches']
         niche = next((n for n in niches if n['id'] == firm.get('niche')), obj(None))
         move = {'id': MOVE, 'label': 'Write the approach letter', 'project': 'business',
-                'brief': brief(firm, niche, d['city'], self.problems().get(str(firm.get('niche'))) or [])}
+                'brief': brief(firm, niche, d['city'], self.problems().get(str(firm.get('niche'))) or [], self.pitch(firm, city))}
         return self.outreach.hand(self.lead(firm, d['city']), move, note, author)
 
+    def pitch(self, firm: Obj, city: str) -> list[tuple[str, str]]:
+        tools, sites = self.tools(), self.sites(self.city(city)[0])
+        kind = self.tool(firm, tools, sites)['offer']
+        return sitetools.facts(kind, sites[str(firm['host'])], tools['trades'][firm['niche']], tools['kinds']) if kind else []
+
     # ------------------------------------------------------------ Labs
+
+    def tool_list(self) -> list[Obj]:
+        """Per trade, all cities together: which tool to sell it, to how many firms, and how many sites have one."""
+        tools = self.tools()
+        sums: dict[str, Obj] = {}
+        for slug, d in self.cities() if tools else []:
+            for niche, n in sitetools.tally(list(d['firms'].values()), self.sites(slug), tools['trades']).items():
+                mine = sums.setdefault(niche, {})
+                mine.update({k: mine.get(k, 0) + v for k, v in n.items()})
+        return [{'trade': k, 'tool': tools['kinds'][t['tool']]['label'], 'why': t['why'], 'firms_to_offer': sums[k]['open'],
+                 'sites_read': sums[k]['read'], 'have_one': sums[k]['have']}
+                for k, t in obj(tools.get('trades')).items() if sums.get(k, {}).get('open')]
 
     def items(self) -> Obj:
         """The Labs list: whom to approach first, best first, with the niche and the first reason of each kind."""
@@ -351,10 +404,10 @@ class MarketMap:
                 'firms': len(d['firms']), 'ai_built': {k: d['ai'].get(k) for k in ('proven', 'likely', 'maybe', 'read')},
                 'niches': [{'niche': n.get('label'), 'money': n.get('money'), 'need': n.get('need'), 'go_first': n.get('first'),
                             'verdict': n.get('verdict')} for n in best],
-                'places': places.brief(self.places())}
+                'places': places.brief(self.places()), 'tools': self.tool_list()}
 
 
-def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
+def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj], tool: list[tuple[str, str]] | None = None) -> str:
     """What the task agent gets: the goal, what we know, and that it only ever writes a draft."""
     unsafe, lost = UNSAFE.get(str(firm.get('state'))), obj(firm.get('lost'))
     facts = [(f'{unsafe}: do not open it' if unsafe else 'Site', firm.get('url') or firm.get('host')),
@@ -373,11 +426,13 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('Seen on', (lost or obj(firm.get('hacked'))).get('seen') if unsafe else ''),
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
-             ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
+             *(tool or []), ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
     look = ('Never open its site, and link to it nowhere: use only the facts above, and say in the letter what was seen and when.'
             if unsafe else
             'Open its site and check every claim above that the letter will use. One that no longer holds is left out.')
     proof = 'comes from the facts above, its site never opened' if unsafe else 'was seen on the site today'
+    offer = (' A tool to offer is named above: offer it on top of the site they have, unless the site itself is the trouble.'
+             if tool else '')
     known = '\n'.join(f'- {k}: {" ".join(str(v).split())}' for k, v in facts if v)
     return f"""## Goal
 A short approach letter to {firm['name']} ({city}) lies ready as a draft on its card in Outreach. Nobody has been contacted.
@@ -391,7 +446,7 @@ A short approach letter to {firm['name']} ({city}) lies ready as a draft on its 
 3. Write the letter in the firm's language, with the owner's writing skill and his cold outreach notes. Start from the owner's
    problem, not from the website: a trouble of the trade above that something seen on this firm says it has too, what it
    costs them, how we would fix it and the number that will show it worked, one easy next step. No sign of any of them:
-   ask about it, never claim it. The site's faults are only the proof. Keep to the rule of the trade above.
+   ask about it, never claim it. The site's faults are only the proof.{offer} Keep to the rule of the trade above.
 4. Save it as a draft on the firm's row in Outreach's hand-kept list, with these facts and links.
 5. Send nothing: no mail, no form, no message. Sending is his own step.
 

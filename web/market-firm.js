@@ -2,6 +2,7 @@
 // phone, what is wrong with it and why they can pay, and one tap that files the approach letter for the agent. All of it
 // open, nothing folded. Nothing here writes to a firm.
 import { $, api, dayMonth, h, num, picture, toast } from './shared.js';
+import { toolLine } from './market-tools.js';
 import { AGENT, AI, at, cap, ic, lack, LOST, madeWith, marketUrl, OLD, outLink, pays, plural, SLOW, STALE, STATES, SURE, UGLY } from './market-parts.js';
 
 export const PHONE = '(max-width: 1000px)';        // there the panel is a sheet over the page
@@ -123,9 +124,9 @@ function nothing(f) {
   return ['first', 'look'].includes(f.segment) ? 'We found nothing wrong with the site.' : 'We only skimmed this site: look at it before you write.';
 }
 
-function body(f, niche, city) {
+function body(f, niche, city, tools) {
   const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, f.rebuilding?.says ? 'Their site says a new one is on its way: ask before you offer one' : '', ...(f.watch || []), niche?.limit].filter(Boolean).map(cap).filter((x, i, all) => all.indexOf(x) === i);
-  return [head(f, niche, city), callLine(f), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
+  return [head(f, niche, city), callLine(f), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f), toolLine(f, tools),
     list(f.demand?.busy === 'full' ? 'Looks full now' : 'Room for more clients', space(f), 'show'),
     bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, nothing(f)),
     f.wants === 'yes' ? list('They want customers', [cap(f.wants_why || 'Their site says so')], 'show') : null,
@@ -134,8 +135,8 @@ function body(f, niche, city) {
 }
 
 /** The firm on the stage; on a phone a sheet over the page, and only there it closes and holds the focus.
- * @param {{ onClose: () => void, onStep: (by: number) => void, where: () => { at: number, of: number } }} opts */
-export function firmPanel({ onClose, onStep, where }) {
+ * @param {{ onClose: () => void, onStep: (by: number) => void, where: () => { at: number, of: number }, tools?: () => any }} opts */
+export function firmPanel({ onClose, onStep, where, tools = () => null }) {
   const inside = h('div', { class: 'mk-d-body' }), close = h('button', { type: 'button', class: 'mk-x', 'aria-label': 'Close', onclick: onClose }, ic('cross')), count = h('span', { class: 'mk-small' });
   const back = h('button', { type: 'button', class: 'mk-x', title: 'The firm before (arrow up)', 'aria-label': 'The firm before', onclick: () => onStep(-1) }, ic('up')), on = h('button', { type: 'button', class: 'mk-x', title: 'The next firm (arrow down)', 'aria-label': 'The next firm', onclick: () => onStep(1) }, ic('down'));
   const foot = h('footer', { class: 'mk-d-foot', hidden: true }), scroll = h('div', { class: 'mk-d-scroll' }, inside), el = h('aside', { class: 'mk-d', id: 'mk-drawer', 'aria-label': 'Firm', hidden: true }, h('div', { class: 'mk-d-bar' }, close, count, back, on), scroll, foot);
@@ -159,7 +160,7 @@ export function firmPanel({ onClose, onStep, where }) {
     again = () => void load(id, niche, city);
     try {
       const f = await api(marketUrl('firm', { id }));
-      if (now === id) inside.replaceChildren(...body(f, niche, city)); if (now === id) act(nextMove(f, () => void load(id, niche, city)));
+      if (now === id) inside.replaceChildren(...body(f, niche, city, tools())); if (now === id) act(nextMove(f, () => void load(id, niche, city)));
     } catch (e) {
       if (now === id) { inside.replaceChildren(h('p', { class: 'error' }, e.message)); act(null); }
     }
