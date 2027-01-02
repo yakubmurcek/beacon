@@ -25,7 +25,7 @@ export const snap = {
 };
 const SNAP = 'hub.snap.', SNAP_AT = 'hub.snapAt';  // SNAP_AT: when each snapshot was last written, by key
 // Kept answers the hub gives only to his login (tests/test_shared_js.py fails when one is missing here).
-const OWN = /^(beacon-map$|usage-map$|usage$|events(-view)?$|factory$|meetings$|clients$|today$|logins$|week|project\.|kn\.|buildlog\.|market$|moves\.)/;
+const OWN = /^(beacon-map$|usage-map$|usage$|events(-view)?$|factory$|meetings$|clients$|demos$|today$|logins$|week|project\.|kn\.|buildlog\.|market$|moves\.)/;
 const ownPage = (k) => OWN.test(k) && !/^(logins$|usage$|moves\.)/.test(k);  // these are only a part of an open page
 let ownShown = false;  // this page shows such an answer
 if (document.documentElement.dataset?.own === undefined) snap.forget();  // the hub marks a page his login opened (server.py static_body)

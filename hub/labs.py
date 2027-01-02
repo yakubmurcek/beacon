@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 
 from backups import Backups
 from clients import Clients
+from demos import Demos
 from eventscout import EventScout
 from factory import Factory
 from featuremap import FeatureMap
@@ -141,6 +142,7 @@ class Labs:
         self.today: Today | None = None  # hub/today.py, set by the server: its my_day source
         self.project: Project | None = None  # hub/project.py, set by the server: its my_time_projects source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
+        self.demos: Demos | None = None  # hub/demos.py, set by the server: its website_demos source
         self.market: MarketMap | None = None  # hub/marketmap.py, set by the server: its market source
         self.outreach: Outreach | None = None  # hub/outreach.py, set by the server: its job_market source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
@@ -272,6 +274,9 @@ class Labs:
 
     def market_map(self):
         return self.market.items() if self.market else {'kind': 'items', 'items': [], 'count': 0}
+
+    def website_demos(self):
+        return self.demos.items() if self.demos else {'kind': 'items', 'items': [], 'count': 0}
 
     def job_market(self):
         return self.outreach.pay_rows() if self.outreach else {'kind': 'items', 'items': [], 'count': 0}
@@ -469,6 +474,9 @@ class Labs:
                    'how many sites are AI-built, and the best niches with money and need 0-100; '
                    '`tools` = what each trade could buy besides a website; the whole map is on /market',
                    lambda s, d: s.market_map()),
+        'website_demos': ('how many website demos he has, for firms and as samples: how many their owners have seen and how '
+                          'many have a working public link. Counts only, the names are on /demos',
+                          lambda s, d: s.website_demos()),
         'job_market': ('what work like his pays: one row per role with the surveyed median pay (what people really earn) in '
                        'his home region and the whole country, and the vacancies at the labour office with their advertised '
                        'lowest pay. Two different kinds of pay: never compare or average them without saying which is which',
