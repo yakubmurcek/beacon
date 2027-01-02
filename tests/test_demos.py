@@ -1,15 +1,15 @@
 """Demos (hub/demos.py, web/demos.js): each repo's demos.json is the one source, and no link is called good that isn't."""
+import importlib
 import json
 import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-import test_tasks  # noqa: F401  (the example settings and the hub's folder on the path)
 from page_in_node import draw
-from test_tasks import LiveHub
+from test_tasks import LiveHub  # puts the hub's folder on the path and points the settings at the example
 
-import demos  # isort: skip
+demos = importlib.import_module('demos')
 
 PNG = b'\x89PNG....'
 SHOP = {'id': 'shop', 'name': 'Example Shop', 'trade': 'barber', 'town': 'Brno', 'url': 'https://shop.example.com',
