@@ -276,7 +276,7 @@ function noteFresh() {
     const only = new URLSearchParams(location.search).get('project');  // a link from Team, or a reload: one project's cards
     if (only && awake().some((q) => projKey(q) === only)) { deck.proj = only; state.sig = null; }
     // the list kept from his last visit was painted first: its top card gives way to today's, unless he is on it already
-    else if (!touched && !halfTyped() && pile()[0]?.id !== deck.cur) { deck.cur = null; state.sig = null; }
+    else if (!want && !touched && !halfTyped() && pile()[0]?.id !== deck.cur) { deck.cur = null; state.sig = null; }
     markSeen(top);
     return;
   }

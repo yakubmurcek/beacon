@@ -34,8 +34,28 @@ for (const questions of JSON.parse(rounds)) {
 console.log(JSON.stringify(out));
 """
 
+# The deck's own start (web/questions.js), cut out and run on a pile [9, 5, 3] with the last visit's top card, 5, painted.
+DECK = """
+import { readFileSync } from 'node:fs';
+const [path, searches] = process.argv.slice(1);
+const src = readFileSync(path, 'utf8');
+const code = src.slice(src.indexOf('const deck = {'), src.indexOf('function jumpFresh'));
+const open = [9, 5, 3].map((id) => ({ id }));
+const start = new Function('awake', 'pile', 'halfTyped', 'projKey', 'state', 'location', 'history', 'localStorage',
+  'addEventListener', code + "deck.cur = 5; noteFresh(); return deck.cur;");
+console.log(JSON.stringify(JSON.parse(searches).map((search) => start(() => open, () => open, () => false, () => '', {},
+  { search, pathname: '/decisions', hash: '' }, { replaceState() {} }, { getItem: () => null, setItem() {} }, () => {}))));
+"""
+
 
 class NewDecisionPillTest(unittest.TestCase):
+    def test_the_deck_opens_on_the_card_the_link_names(self):
+        got = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', DECK,
+                              os.path.join(ROOT, 'web', 'questions.js'), json.dumps(['?new=3', '?new=9', ''])],
+                             capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(json.loads(got.stdout), [3, 9, None])  # no link: today's first card (null), not the last visit's
+
     def test_it_counts_and_never_says_what_is_asked(self):
         def q(i):
             return {'id': i, 'question': f'Send the offer to client {i}?', 'title': 'Client offer'}
