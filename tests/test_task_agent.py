@@ -15,6 +15,7 @@ import time
 import tempfile
 import unittest
 import unittest.mock
+from unittest import mock
 from typing import ClassVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -4577,6 +4578,88 @@ class AutoMergeTest(unittest.TestCase):
         state['mergeStateStatus'] = 'CLEAN'
         self.agent.automerge()
         self.assertEqual(len(self.merged), 1)
+
+    def keyed(self, **say):
+        """The gate with a key of its own on a locked main; returns what it did, in order."""
+        did, real_run, real_json = [], self.agent.subprocess.run, self.agent.gh_json
+        say = {'state': 'BLOCKED', 'threads': [], 'rules': True, 'refused': '', 'key': '', **say}
+        app = {'context': 'merge gate', 'integration_id': 42}
+        rule = {'type': 'required_status_checks', 'parameters': {'required_status_checks': [app]}}
+        def gh_json(args, env):
+            if args[-1] == 'mergeStateStatus':
+                return {'mergeStateStatus': 'CLEAN' if did else say['state']}
+            if '/rules/branches/main' in args[1]:
+                return [rule] if say['rules'] else []
+            if args[1] == 'graphql':
+                nodes = [{'isResolved': x} for x in say['threads']]
+                return {'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': nodes}}}}}
+            return real_json(args, env)
+        def run(cmd, *a, **k):
+            r = real_run(cmd, *a, **k)
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                did.append('merge')
+                r.returncode, r.stderr = (1, say['refused']) if say['refused'] else (0, '')
+            return r
+        self.agent.gh_json, self.agent.subprocess.run, self.agent.SLEEP = gh_json, run, lambda _: None
+        def opened(repo, head):
+            did.append(f'open {repo} {head}')
+            return say['key']
+        for patch in (mock.patch.dict(self.agent.settings.CONFIG['agent'], {'gate_app': {'id': 42, 'key': '/k.pem'}}),
+                      mock.patch.object(self.agent.gatekey, 'open_lock', opened),
+                      mock.patch.object(self.agent.gatekey, 'shut_lock', lambda repo, head: did.append('shut') or '')):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.prs = [self.pr(1, 'fix: a')]
+        return did, say
+
+    def test_a_locked_main_opens_for_the_reviewed_head_only_and_then_merges(self):
+        did, _ = self.keyed()
+        self.agent.automerge()
+        self.assertEqual((len(self.gates), did), (1, ['open o/app sha1', 'merge']))  # its own lock is no reason to wait
+
+    def test_a_review_that_says_no_never_opens_the_lock(self):
+        did, _ = self.keyed()
+        self.agent.agentrun.merge_gate = lambda *a: (False, 'the independent review found: x')
+        self.agent.automerge()
+        self.assertEqual(did, [])
+
+    def test_a_merge_github_refused_shuts_the_lock_again(self):
+        did, _ = self.keyed(refused='no server')
+        self.agent.pr_state = lambda url, env: 'OPEN'
+        self.assertIn('no server', self.agent.merge_pr(self.prs[0]['url'], 'sha1', {}))
+        self.assertEqual(did, ['open o/app sha1', 'merge', 'shut'])
+
+    def test_a_key_that_fails_says_so_when_github_refuses(self):
+        did, _ = self.keyed(refused='policy prohibits', key='the key did not work')
+        self.agent.pr_state = lambda url, env: 'OPEN'
+        self.assertEqual(self.agent.merge_pr(self.prs[0]['url'], 'sha1', {}), 'policy prohibits (the key did not work)')
+        self.assertNotIn('shut', did)
+
+    def test_an_open_review_comment_still_holds_a_locked_pr(self):
+        did, _ = self.keyed(threads=[True, False])
+        self.agent.automerge()
+        self.assertEqual((self.gates, did), ([], []))
+
+    def test_a_blocked_pr_on_a_branch_that_is_not_locked_waits_as_before(self):
+        did, _ = self.keyed(rules=False)
+        self.agent.automerge()
+        self.assertEqual((self.gates, did), ([], []))
+
+    def test_a_lock_taken_off_alarms_once(self):
+        _, say = self.keyed()
+        self.prs = []
+        self.agent.automerge()
+        self.assertEqual(self.sent, [])
+        say['rules'] = False
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len([x for x in self.sent if 'lock on main is off' in x[-1]]), 1)
+
+    def test_his_card_asks_for_his_word_when_githubs_button_is_locked(self):
+        self.keyed()
+        text = self.agent.merge_ask([(self.pr(1, 'fix: a'), 'it touches x')], 0)
+        self.assertTrue(text.startswith('⏳ Needs you: answer “merge” for “A”?'), text)
+        self.assertTrue(self.agent.MERGE_ASK.search(text))
 
     def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
         rules = self.beacon_rules()

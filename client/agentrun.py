@@ -32,6 +32,9 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
+import settings  # (hub/settings.py: the deployment's names)
+
 J = dict[str, Any]  # one task or one check as JSON gives it
 
 USD = float(os.environ.get('TASK_AGENT_RUN_USD', '40'))  # one run's ceiling, API prices (his call 2026-11-25: 10 too low)
@@ -157,6 +160,7 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     running: list[str] = []
     bad: list[str] = []
     items: list[J] = [c for c in cast(list[Any], rollup) if isinstance(c, dict)]
+    items = [c for c in items if settings.GATE_CHECK not in (c.get('name'), c.get('context'))]  # what this decides
     for c in items:
         name = str(c.get('name') or c.get('context') or '?')
         if c.get('__typename') == 'StatusContext':
