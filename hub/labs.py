@@ -475,7 +475,8 @@ class Labs:
                    '`tools` = what each trade could buy besides a website; the whole map is on /market',
                    lambda s, d: s.market_map()),
         'website_demos': ('how many website demos he has, for firms and as samples: how many their owners have seen and how '
-                          'many public links open. Counts only, the names are on /demos', lambda s, d: s.website_demos()),
+                          'many have a working public link. Counts only, the names are on /demos',
+                          lambda s, d: s.website_demos()),
         'job_market': ('what work like his pays: one row per role with the surveyed median pay (what people really earn) in '
                        'his home region and the whole country, and the vacancies at the labour office with their advertised '
                        'lowest pay. Two different kinds of pay: never compare or average them without saying which is which',

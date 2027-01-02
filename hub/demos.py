@@ -57,7 +57,7 @@ SHOTS_KEPT = 200
 TEXTS = ('name', 'trade', 'town', 'lead')
 LINKS = ('url', 'preview', 'offer')
 SENT = ('id', 'repo', 'name', 'trade', 'town', 'sample', 'opens', 'shown_on', *LINKS)  # what the page gets as it is
-SEEN_BY_OWNER = ('sent', 'replied', 'meeting', 'client', 'rejected')  # Outreach statuses of a firm that has the demo
+SEEN_BY_OWNER = ('replied', 'meeting', 'client', 'rejected')  # Outreach statuses of a firm he met or that answered
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 SHOT = re.compile(r'(?!.*\.\.)[\w.-]+(?:/[\w.-]+)*\.(?:png|jpe?g|webp)', re.I)
 TYPES = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
@@ -201,7 +201,7 @@ class Demos:
         def row(title: str, rows: list[Obj], said: str) -> Obj:
             links = sum(1 for d in rows if d['opens'])
             return {'title': title, 'tone': 'good' if links == len(rows) else 'warn', 'href': '/demos',
-                    'sub': f'{len(rows)} in all · {said}{links} of {len(rows)} public links open'}
+                    'sub': f'{len(rows)} in all · {said}{links} of {len(rows)} have a working public link'}
         firms, samples = [d for d in demos if not d['sample']], [d for d in demos if d['sample']]
         seen = sum(1 for d in firms if d['shown'])
         rows = [row('Made for a firm', firms, f'{seen} of {len(firms)} shown to the owner · ')] if firms else []

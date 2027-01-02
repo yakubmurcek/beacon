@@ -45,7 +45,8 @@ class TheList(unittest.TestCase):
                           'demos.json in me/c has no "demos" list'])
 
     def test_shown_is_the_files_day_else_what_outreach_knows(self):
-        for row, status, want in ((SHOP, 'drafted', (False, '')), (SHOP, 'meeting', (True, '')),
+        for row, status, want in ((SHOP, 'drafted', (False, '')), (SHOP, 'sent', (False, '')),
+                                  (SHOP, 'replied', (True, '')), (SHOP, 'meeting', (True, '')),
                                   ({**SHOP, 'shown': '2026-12-16'}, 'drafted', (True, '2026-12-16')),
                                   ({**SHOP, 'shown': 'soon'}, '', (False, '')),
                                   ({**SHOP, 'lead': 'Other'}, 'meeting', (False, ''))):
@@ -72,8 +73,8 @@ class TheList(unittest.TestCase):
         got = hub(node('a', SHOP, {**SHOP, 'id': 'x', 'name': 'Zoo', 'url': '', 'shown': '2026-12-16'},
                        {**SHOP, 'id': 'y', 'sample': True})).items()
         self.assertEqual([(i['title'], i['tone'], i['sub']) for i in got['items']],
-                         [('Made for a firm', 'warn', '2 in all · 1 of 2 shown to the owner · 1 of 2 public links open'),
-                          ('Samples by trade', 'good', '1 in all · 1 of 1 public links open')])
+                         [('Made for a firm', 'warn', '2 in all · 1 of 2 shown to the owner · 1 of 2 have a working public link'),
+                          ('Samples by trade', 'good', '1 in all · 1 of 1 have a working public link')])
         self.assertEqual(got['count'], 3)
         for private in ('Example Shop', 'Zoo', 'Brno', 'shop.example.com', 'me/a'):
             self.assertNotIn(private, json.dumps(got))

@@ -1714,8 +1714,8 @@ what the repo holds (the fields are in `hub/demos.py`'s docstring). The hub asks
 repo of `owner.github` in one query, so there is no list to keep here and no checkout to sync.
 
 Add a demo: put it in its repo's `demos.json` with a 390 x 700 screenshot next to it, merge. It shows within a few minutes.
-After a visit, write the day into its `shown`. Without one, the firm's status on Outreach decides (sent, replied,
-meeting, client or rejected = seen); a firm listed there under another name needs `lead`.
+After a visit, write the day into its `shown`. Without one, the firm's status on Outreach decides (replied,
+meeting, client or rejected = seen; a message only sent is not); a firm listed there under another name needs `lead`.
 
 A demo without a `url` says it has no public link, and one whose link stopped answering says so too. A `demos.json` that
 can't be read is named on the page. When GitHub does not answer, the last list stays with its age. Reads need the owner's login or the tasks
