@@ -1,5 +1,6 @@
 """The merge gate's own key (client/gatekey.py) and what the gate does with it: nothing here reaches GitHub."""
 import base64
+import importlib
 import json
 import os
 import subprocess
@@ -11,9 +12,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'client'))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import agentrun  # noqa: E402
-import gatekey  # noqa: E402
-import settings  # noqa: E402
+agentrun, gatekey, settings = (importlib.import_module(name) for name in ('agentrun', 'gatekey', 'settings'))
 
 
 class Key(unittest.TestCase):
