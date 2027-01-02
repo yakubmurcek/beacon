@@ -21,6 +21,7 @@ const ALIASES = {
   outreach: 'leads sales clients klienti', money: 'budget spending finance peníze', knowledge: 'brain notes mail calls znalosti',
   usage: 'tokens cost limits sessions spotřeba', ai: 'models jobs cost', machines: 'servers boxes jobs stroje',
   power: 'electricity watts elektřina', labs: 'ask chart question', rank: 'leaderboard score', 'usage-map': 'my use clicks taps heatmap features parts tracking', today: 'lighthouse', wall: 'tv lighthouse',
+  demos: 'mockups samples websites ukázky weby',
   map: 'workflows constellations features jobs', research: 'reports studies',
 };
 const PEN = { stroke: 'currentColor', 'stroke-width': '2', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };

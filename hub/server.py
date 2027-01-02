@@ -39,6 +39,7 @@ from backups import Backups
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
+from demos import Demos
 from desk import Desk
 from endings import Endings
 from eventscout import EventScout
@@ -123,6 +124,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/today': 'today.html',  # his pillars in one tap, his hours filled in by themselves (hub/today.py)
               '/project': 'project.html',  # one project: money, shipped, AI use, his time, diary (hub/project.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
+              '/demos': 'demos.html',  # every website demo: link, screenshot, shown to the owner or not (hub/demos.py)
               '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
@@ -245,6 +247,7 @@ class Handler(BaseHTTPRequestHandler):
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     outreach: Outreach | None = None  # set in main(): leads, research and their next moves (hub/outreach.py)
     market: MarketMap  # set in main(): who could want a website in one city (hub/marketmap.py)
+    demos: Demos  # set in main(): every website demo (hub/demos.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     trips: Trips  # set in main(): the way to an event and a bed there (hub/trips.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
@@ -948,6 +951,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.labs.clients.view())
+
+    def get_demos(self, path, q):
+        """The Demos page (hub/demos.py): whom he is about to approach, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        if path != '/api/demos/shot':
+            return self.send_json(200, self.demos.view())
+        try:
+            ctype, body = self.demos.shot(q.get('id') or '')
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        return self.send_bytes(body, ctype, 'private, max-age=86400')
 
     def get_project(self, path, q):
         """One project's page, or every project without `k` (hub/project.py): what the agents wrote back is his to read."""
@@ -1740,6 +1755,8 @@ GET_ROUTES = {
     '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _get_ai),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
+    '/api/demos': ('demos', Handler.get_demos),  # the website demos of every repo (hub/demos.py)
+    '/api/demos/shot': ('demos', Handler.get_demos),
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
     '/api/project': ('project', Handler.get_project),  # one project's own page (hub/project.py)
@@ -2070,8 +2087,8 @@ def main():
     Handler.featuremap = open_map()
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
-    Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
-                                live=Handler.store.live_now).use_job_search().keep_calls(Handler.store)
+    Handler.outreach = outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
+                                           live=Handler.store.live_now).use_job_search().keep_calls(Handler.store)
     Handler.knowledge, Handler.shown = open_brain(loops)
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)
@@ -2088,6 +2105,7 @@ def main():
     # its ai_jobs, beacon_use and beacon_map sources
     Handler.labs.aijobs, Handler.labs.ux, Handler.labs.featuremap = Handler.aijobs, Handler.ux, Handler.featuremap
     Handler.trips, Handler.eventscout = open_events(os.path.join(os.path.dirname(db), 'eventscout'))
+    Handler.demos = Demos(lambda: outreach.leads_view()['leads'])
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey, Handler.today, Handler.market = (
@@ -2100,7 +2118,7 @@ def main():
         Factory(Handler.store, Handler.tasks, Handler.questions,
                 Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines)),
         Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes))
-    for name in ('today', 'market', 'eventscout', 'factory', 'project', 'outreach'):  # each is also a Labs source
+    for name in ('today', 'market', 'eventscout', 'factory', 'project', 'outreach', 'demos'):  # each is also a Labs source
         setattr(Handler.labs, name, getattr(Handler, name))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

@@ -69,6 +69,10 @@
    "label": "Clients",
    "href": "/clients"
   },
+  "demos": {
+   "label": "Demos",
+   "href": "/demos"
+  },
   "meetings": {
    "label": "Meetings",
    "href": "/meetings"
@@ -1279,6 +1283,22 @@
    "kind": "card",
    "selector": "#pj-models",
    "when": "after picking a project"
+  },
+  {
+   "id": "demos.find",
+   "page": "demos",
+   "label": "Find a demo",
+   "kind": "control",
+   "selector": "#dm-q",
+   "when": "a repo with a demos.json"
+  },
+  {
+   "id": "demos.card",
+   "page": "demos",
+   "label": "A demo, tap to open it",
+   "kind": "list",
+   "selector": ".dm-card",
+   "when": "a repo with a demos.json"
   },
   {
    "id": "clients.state",

@@ -137,7 +137,10 @@
   .top .sys a { padding: 0 6px; }
   .top .sys:has(a:nth-child(7)) a { padding: 0 3px; font-size: var(--fs-sm); }  /* seven pages still fit the logo's row */
 }
-@media (min-width: 901px) and (max-width: 960px) { .top .sys a { font-size: var(--fs-sm); } }  /* Team has seven */
+@media (min-width: 901px) and (max-width: 960px) {
+  .top .sys a { font-size: var(--fs-sm); }  /* Team has seven */
+  .top .sys:has(a:nth-child(8)) a { padding: 0 2px; font-size: var(--fs-xs); }  /* Business has eight */
+}
 
 @media (max-width: 900px) {
   /* phones and tablets: the header scrolls away; the main tabs move to a bottom tab bar under the thumb */
@@ -148,6 +151,7 @@
   .top .sys { flex: 1 1 0; min-width: 0; }
   .top .sys a { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); }
   .top .sys:has(a:nth-child(7)) a { padding: 0 2px; font-size: var(--fs-sm); }  /* seven pages on one phone row: smaller, never touching */
+  .top .sys:has(a:nth-child(8)) a { padding: 0 1px; font-size: var(--fs-xs); }  /* eight (Business) */
   .top .tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent 0, black 24px); }
   .top .tabs::-webkit-scrollbar { display: none; }
   .top .tools { order: 10; flex: 1 1 100%; margin-left: 0; height: 36px; }
