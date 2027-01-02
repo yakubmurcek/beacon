@@ -4635,6 +4635,27 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.agent.merge_pr(self.prs[0]['url'], 'sha1', {}), 'policy prohibits (the key did not work)')
         self.assertNotIn('shut', did)
 
+    def test_the_merge_waits_until_github_has_seen_the_open_lock_but_not_for_ever(self):
+        self.keyed()
+        url, waits, states = self.prs[0]['url'], [], ['BLOCKED', 'UNKNOWN', 'CLEAN']
+        self.agent.SLEEP = waits.append
+        self.agent.gh_json = lambda args, env: {'mergeStateStatus': states.pop(0)}
+        self.agent.lock_seen(url, {})
+        self.assertEqual(len(waits), 2)
+        self.agent.gh_json = lambda args, env: {'mergeStateStatus': 'BLOCKED'}
+        self.agent.lock_seen(url, {})
+        self.assertEqual(len(waits), 12)
+        self.agent.gh_json = mock.Mock(side_effect=RuntimeError('HTTP 502'))
+        self.agent.lock_seen(url, {})
+        self.assertEqual(len(waits), 12)
+
+    def test_a_lock_that_cannot_be_read_is_no_alarm(self):
+        self.keyed()
+        log = {'_locked': {'o/app': True}}
+        self.agent.gh_json = mock.Mock(side_effect=RuntimeError('HTTP 502'))
+        self.agent.lock_watch(self.RULES, log, {})
+        self.assertEqual((self.sent, log), ([], {'_locked': {'o/app': True}}))
+
     def test_an_open_review_comment_still_holds_a_locked_pr(self):
         did, _ = self.keyed(threads=[True, False])
         self.agent.automerge()

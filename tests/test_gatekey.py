@@ -74,6 +74,40 @@ class Key(unittest.TestCase):
         with mock.patch.object(agentrun, 'ask', lambda *a, **k: out):
             self.assertEqual(agentrun.checks('https://github.com/o/app/pull/1', 'gh', {})[0], 'green')
 
+    def test_every_way_the_setup_can_fail_is_said(self):
+        said = []
+        with mock.patch('builtins.print', lambda *a, **k: said.append(a[0])):
+            self.assertEqual(gatekey.main([]), 2)
+            self.assertEqual(gatekey.main(['test', 'not a repo']), 1)
+        self.assertIn('not an OWNER/REPO', said[-1])
+        with mock.patch.object(gatekey.subprocess, 'run', side_effect=OSError('none')):
+            self.assertIn('openssl did not run', gatekey.open_lock('o/app', 'a' * 40))
+            self.assertIn('openssl did not run', gatekey.shut_lock('o/app', 'a' * 40))
+
+
+class Wire(unittest.TestCase):
+    """One call as it leaves for GitHub, over a stand-in connection."""
+
+    def ask(self, status=200, text=b'{"id": 7}', down=None):
+        self.link = mock.Mock()
+        self.link.getresponse.return_value = mock.Mock(status=status, read=lambda: text)
+        self.link.request.side_effect = down
+        with mock.patch.object(gatekey.http.client, 'HTTPSConnection', return_value=self.link):
+            return gatekey.call('POST', '/app/installations/7/access_tokens', 'login', {'a': 1})
+
+    def test_an_answer_is_read_and_the_line_closed(self):
+        self.assertEqual(self.ask(), {'id': 7})
+        method, path, body, _ = self.link.request.call_args[0]
+        self.assertEqual((method, path, json.loads(body)), ('POST', '/app/installations/7/access_tokens', {'a': 1}))
+        self.link.close.assert_called_once()
+
+    def test_a_refusal_and_an_outage_are_words(self):
+        with self.assertRaisesRegex(gatekey.KeyProblem, 'answered 404'):
+            self.ask(404)
+        with self.assertRaisesRegex(gatekey.KeyProblem, 'did not answer'):
+            self.ask(down=OSError('down'))
+        self.link.close.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
